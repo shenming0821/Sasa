@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import uuid
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / 'bin'
@@ -29,6 +30,8 @@ LEGACY_APP = Path('/Applications/Sasa.app')
 PREVIEW_APP = BIN / 'Sasa Preview.app'
 IDENTITY = Path('Contents/Resources/release.json')
 EXECUTABLE = Path('Contents/MacOS/Sasa')
+GITHUB_REPOSITORY = 'shenming0821/Sasa'
+GITHUB_UPDATE_FEED = f'https://github.com/{GITHUB_REPOSITORY}/releases/latest/download'
 
 
 def run(*args, **kwargs):
@@ -153,8 +156,9 @@ def sign(app):
         signing = 'Sasa Dev' if probe.returncode == 0 else '-'
     with (app / 'Contents/Info.plist').open('rb') as handle:
         identifier = plistlib.load(handle)['CFBundleIdentifier']
-    run('codesign', '--force', '--sign', signing, '--timestamp=none', app / 'Contents/Frameworks/libghostty.dylib')
-    run('codesign', '--force', '--sign', signing, '--timestamp=none', '--identifier', identifier, app)
+    options = ['--timestamp', '--options', 'runtime'] if signing.startswith('Developer ID Application:') else ['--timestamp=none']
+    run('codesign', '--force', '--sign', signing, *options, app / 'Contents/Frameworks/libghostty.dylib')
+    run('codesign', '--force', '--sign', signing, *options, '--identifier', identifier, app)
     run('codesign', '--verify', '--deep', '--strict', app)
 
 
@@ -199,6 +203,12 @@ def build():
         'sourceDigest': source_digest, 'version': '0.1.0', 'schemaVersion': 6,
         'buildNumber': f'{(now.date() - datetime(2026, 1, 1).date()).days + 1}.{now.hour}.{now.minute}', 'builtAt': now.isoformat(),
     }
+    feed = os.environ.get('SASA_UPDATE_FEED', GITHUB_UPDATE_FEED).rstrip('/')
+    if feed:
+        address = urlsplit(feed)
+        if address.scheme != 'https' or not address.hostname or address.username or address.password or address.query or address.fragment:
+            raise RuntimeError('SASA_UPDATE_FEED 需要 HTTPS 静态目录地址。')
+        identity['updateFeed'] = feed
     CANDIDATES.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.build-', dir=CANDIDATES) as temporary:
         temporary = Path(temporary)

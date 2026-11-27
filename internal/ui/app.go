@@ -25,6 +25,7 @@ import (
 type Backend = agent.Backend
 
 type App struct {
+	publicUpdateState
 	paneState
 	taskErrorState
 	startupState
@@ -159,6 +160,11 @@ func (a *App) Run() (runErr error) {
 	defer func() { stopStartup() }()
 	defer close(a.shutdown)
 	defer a.closeWorkspaceResources()
+	a.updateContext, a.cancelUpdate = context.WithCancel(context.Background())
+	defer func() {
+		a.cancelUpdate()
+		a.updateWorkers.Wait()
+	}()
 	mygo.App.WhenReady(func() {
 		a.applySystemTheme()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
@@ -170,6 +176,7 @@ func (a *App) Run() (runErr error) {
 		})
 		a.installLifecycle()
 		a.installSettingsMenu()
+		a.checkPublicUpdate(false)
 		a.installNotificationActions()
 		a.loadCatalogDiskCaches()
 		a.refreshProjects()

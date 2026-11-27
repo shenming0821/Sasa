@@ -63,6 +63,28 @@ Preview 启动和回退重开通过 macOS Launch Services（`/usr/bin/open -n -a
 
 正常发布沿用正式版自己的数据，不合并 Preview 会话或设置。晋升不验证新版可启动（同一程序已在 Preview 验收中运行过），安装后如需撤回经 `./scripts/rollback` 回退；目录交换失败时自动还原上一版应用。异常断电或进程强制终止时，依据事务目录的 `receipt.json`、`previous.app`、`data-before/` 接续人工恢复；当前不提供跨进程崩溃后的自动事务重放。
 
+## 向其他 Mac 分发正式版
+
+构建时默认写入 `https://github.com/shenming0821/Sasa/releases/latest/download`，更新源随构建进入签名包。按原流程验收和晋升，每次本地晋升只更新本机。决定对外发布时，从主目录执行：
+
+```sh
+python3 -B scripts/publish_update.py <已安装的构建ID>
+```
+
+GitHub 发布入口需要登录具有 `shenming0821/Sasa` 发布权限的 `gh`，并且构建对应的源码提交已在 GitHub 上。当前 GitHub 渠道提供 macOS arm64 包。命令创建以构建 ID 命名的 Release 草稿，上传并核对 DMG 和版本清单的摘要，然后标记为公开的 Latest。上传中断后可用相同构建 ID 续传。客户端从 Latest 读清单，通过构建对应的标签下载 DMG。
+
+自建 HTTPS 文件站点仍可通过构建变量 `SASA_UPDATE_FEED` 指定，设为空字符串可关闭检查。发布到静态站点时传入站点的可写目录：
+
+```sh
+python3 -B scripts/publish_update.py <已安装的构建ID> <站点目录>
+```
+
+两种发布入口都核对本机晋升回执、应用文件清单和签名，用应用的签名证书签署 DMG。发布机需要证书的私钥。使用 `Sasa Dev` 自签证书可供小范围试用，首次安装时可能需要用户在 macOS 隐私与安全性设置中确认打开。签名保持一致，后续版本可走应用内更新。
+
+面向普通用户分发时，在构建及晋升环境中将 `SASA_CODESIGN_IDENTITY` 设为钥匙串内完整的 `Developer ID Application: …` 证书名称，以启用安全时间戳和 hardened runtime。对外发布命令加 `--notary-profile <钥匙串内的公证配置名>`，提交 Apple 公证并装订票据，验证成功后才更新公开清单。应用内更新固定校验首次安装版本的签名证书，更换证书需要重新安装。
+
+首次安装时从对应架构的 DMG 将 `Sasa.app` 拖到可写的应用目录。已有未内置更新源的版本也需手动安装这一次。正式版启动及运行满 24 小时会检查公开版本，用户也可选择「Sasa → 检查更新…」。用户选择下载后，Sasa 校验包摘要、磁盘映像及应用签名、架构和构建 ID，在应用所在卷交换应用目录，保留当前会话。「现在重启」走既有退出确认流程，关闭提示则在下次启动生效。
+
 ## 回退
 
 ```sh

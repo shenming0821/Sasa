@@ -11,6 +11,7 @@ func (a *App) startReleaseControl() (func(), error) {
 
 func (a *App) SetRelease(info release.Info, ready func() error) {
 	a.releaseTitle = info.WindowTitle()
+	a.installedRelease = info
 	a.startupReady = ready
 }
 

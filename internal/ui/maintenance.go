@@ -43,6 +43,9 @@ func (a *App) scheduleSave() {
 }
 
 func (a *App) maintain(now time.Time) time.Duration {
+	if !a.nextUpdateCheck.IsZero() && !now.Before(a.nextUpdateCheck) {
+		a.checkPublicUpdate(false)
+	}
 	storageError := a.storageError
 	a.advanceQuit()
 	if a.gitQuitPending && !a.hasGitWrites() {

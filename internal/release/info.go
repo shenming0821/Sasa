@@ -18,6 +18,7 @@ type Info struct {
 	SourceDigest  string `json:"sourceDigest"`
 	Version       string `json:"version"`
 	SchemaVersion int    `json:"schemaVersion"`
+	UpdateFeed    string `json:"updateFeed,omitempty"`
 }
 
 func Current() (Info, error) {
