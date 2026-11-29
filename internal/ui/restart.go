@@ -54,14 +54,7 @@ func (a *App) replacementCommand() (*exec.Cmd, error) {
 	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
 		executable = resolved
 	}
-	args := []string{}
-	if cwd := a.workspaceCwd(); cwd != "" {
-		args = append(args, "-cwd", cwd)
-	}
-	if a.store != nil {
-		args = append(args, "-data-dir", a.store.Directory())
-	}
-	launch, err := replacementArguments(executable, args)
+	launch, err := a.replacementArguments(executable)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +63,11 @@ func (a *App) replacementCommand() (*exec.Cmd, error) {
 	return command, nil
 }
 
-func replacementArguments(executable string, arguments []string) ([]string, error) {
+func (a *App) replacementArguments(executable string) ([]string, error) {
+	var arguments []string
+	if a.store != nil {
+		arguments = append(arguments, "-data-dir", a.store.Directory())
+	}
 	if runtime.GOOS != "darwin" {
 		return append([]string{executable}, arguments...), nil
 	}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shenming0821/Sasa/internal/storage"
 )
 
 func TestRestartUsesLaunchServicesAndPreservesChannelEnvironment(t *testing.T) {
@@ -19,18 +21,27 @@ func TestRestartUsesLaunchServicesAndPreservesChannelEnvironment(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/custom/bin")
 	t.Setenv("CODEX_HOME", "/data/Sasa Preview/codex")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/data/Sasa Preview/claude")
-	arguments := []string{"-cwd", "/project with spaces", "-data-dir", "/data/Sasa Preview"}
+	store, err := storage.Open(filepath.Join(t.TempDir(), "Sasa Preview"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	app := New(nil, "test", "/project with spaces", nil)
+	if err := app.AttachStore(store); err != nil {
+		t.Fatal(err)
+	}
+	app.closeSession(app.session)
 	for _, application := range []string{"/Applications/Sasa.app", "/build/Sasa Preview.app"} {
-		actual, err := replacementArguments(filepath.Join(application, "Contents/MacOS/Sasa"), arguments)
+		actual, err := app.replacementArguments(filepath.Join(application, "Contents/MacOS/Sasa"))
 		expected := []string{"/usr/bin/open", "-n", "-a", application,
 			"--env", "PATH=/usr/bin:/custom/bin", "--env", "CODEX_HOME=/data/Sasa Preview/codex",
 			"--env", "CLAUDE_CONFIG_DIR=/data/Sasa Preview/claude", "--args"}
-		expected = append(expected, arguments...)
+		expected = append(expected, "-data-dir", store.Directory())
 		if err != nil || !reflect.DeepEqual(actual, expected) {
 			t.Fatalf("launch=%q err=%v", actual, err)
 		}
 	}
-	if _, err := replacementArguments("/tmp/Sasa", arguments); err == nil {
+	if _, err := app.replacementArguments("/tmp/Sasa"); err == nil {
 		t.Fatal("non-bundle executable bypassed Launch Services")
 	}
 }
