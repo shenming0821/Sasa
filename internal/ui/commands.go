@@ -133,7 +133,7 @@ func (s *session) conversationRows() []conversationRow {
 		rows[result].processID = ""
 	}
 	s.projectedRows = rows
-	s.navigationEntries = conversationEntries(rows)
+	s.navigationEntries = conversationEntries(rows, nil)
 	s.projectedMessages = make([]*app.Message, len(rows))
 	for index, row := range rows {
 		s.projectedMessages[index] = row.message
@@ -173,33 +173,30 @@ func commandFailed(t *app.Tool) bool {
 	return t.Status == "failed" || (t.ExitCode != nil && *t.ExitCode != 0) || toolResultFailed(t)
 }
 
-// continuing marks the trailing group of a turn that has not reached a final
-// state yet, so the header reads as running even between individual commands.
-func commandSummary(commands []*app.Message, continuing bool) (text string, failed, running bool) {
-	declined, failures := 0, 0
-	var active *app.Tool
+func commandSummary(commands []*app.Message) (text string, failed, running bool) {
+	var summary toolSummary
+	var active, awaiting *app.Tool
 	for _, m := range commands {
-		if commandFailed(m.Tool) {
-			failures++
-		}
-		if m.Tool.Status == "declined" {
-			declined++
-		}
-		if m.Tool.Status == "inProgress" || m.Tool.AwaitingFinal {
+		switch {
+		case m.Tool.AwaitingFinal:
+			awaiting = m.Tool
+		case m.Tool.Status == "inProgress":
 			active = m.Tool
+		default:
+			summary.add(m.Tool)
 		}
 	}
-	failed = failures > 0
-	if active != nil && active.AwaitingFinal {
-		return "等待确认 " + toolCaption(active), failed, false
+	failed = summary.failed > 0
+	if active != nil {
+		return "正在执行 · " + conversationExcerpt(toolCaption(active), 68), failed, true
 	}
-	if active != nil || continuing {
-		return "正在执行命令", failed, true
+	if awaiting != nil {
+		return "等待确认 " + toolCaption(awaiting), failed, false
 	}
-	if declined == len(commands) {
-		return "命令已拒绝", false, false
+	if text = summary.text(); text != "" {
+		return text, failed, false
 	}
-	return "执行了命令", failed, false
+	return "工具调用", false, false
 }
 
 // Process records share the same hierarchy, hover affordance and keyboard disclosure.
@@ -207,7 +204,7 @@ func (a *App) processDisclosure(c *native.Context, label, text string, open *boo
 	theme := c.Theme()
 	caption := func() native.Element {
 		if live {
-			return a.shimmerText(c, text, 13).FontWeight(400)
+			return a.shimmerText(c, text, 13).FontWeight(400).Translate(0, -.5)
 		}
 		return native.Text(c, text).FontSize(13).FontWeight(400).TextColor(theme.TextMuted)
 	}
@@ -263,8 +260,8 @@ func (a *App) commandDisclosure(c *native.Context, label, text string, open *boo
 	a.processDisclosure(c, label, text, open, glyph, live, nil, content)
 }
 
-func (a *App) commandGroup(c *native.Context, commands []*app.Message, continuing bool) {
-	text, _, running := commandSummary(commands, continuing)
+func (a *App) commandGroup(c *native.Context, commands []*app.Message) {
+	text, _, running := commandSummary(commands)
 	if commands[0].Tool.ParentToolID != "" {
 		text = "子任务 · " + text
 	}

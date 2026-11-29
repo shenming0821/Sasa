@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +98,13 @@ func TestDelegationTimelineRestoredCardDetailsAndActions(t *testing.T) {
 	}, 640, 720)
 	tester.SetPreferences(native.Preferences{ReduceMotion: true})
 	tester.Frame()
+	if !tester.HasText("2 个子任务 · 1 准备中 · 1 已完成") || tester.HasText("找出漏测场景") {
+		t.Fatalf("multi-task cards did not start collapsed: %v", tester.Texts())
+	}
+	if err := tester.Click("子任务分组 question"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
 	for _, text := range []string{"找出漏测场景", "Claude Code · provider/model", "已完成", "用时 18秒", "空列表缺少测试", "准备检查文档"} {
 		if !tester.HasText(text) {
 			t.Fatalf("missing %q in %v", text, tester.Texts())
@@ -126,5 +135,140 @@ func TestDelegationTimelineRestoredCardDetailsAndActions(t *testing.T) {
 	}
 	if desktop.session != child {
 		t.Fatal("open did not select the child session")
+	}
+}
+
+type delegationApprovalBackend struct {
+	stubBackend
+	responses chan string
+}
+
+func (backend *delegationApprovalBackend) Respond(id json.RawMessage, _ any) error {
+	backend.responses <- string(id)
+	return nil
+}
+
+func TestDelegationPendingActionsOpenQuestionAndRouteApproval(t *testing.T) {
+	parentBackend := &delegationApprovalBackend{responses: make(chan string, 1)}
+	childBackend := &delegationApprovalBackend{responses: make(chan string, 1)}
+	desktop := New(parentBackend, "", t.TempDir(), nil)
+	if err := desktop.RegisterBackend(agent.Claude, "child", childBackend); err != nil {
+		t.Fatal(err)
+	}
+	updates := make(chan func(), 1)
+	desktop.dispatch = func(update func()) { updates <- update }
+	parent := desktop.session
+	parent.State.ThreadID = "parent"
+	parent.State.Messages = []*app.Message{{ID: "parent-question", Role: "user", Text: "检查配置", TurnID: "parent-turn"}}
+	child := &session{id: parent.id + 1, kind: agent.Claude, runtimeKey: "child", loaded: true, State: app.New(parent.State.Cwd)}
+	child.State.ThreadID, child.State.TurnID, child.State.Busy = "child", "child-turn", true
+	approval := &app.Interaction{Status: "待处理", Request: agent.Interaction{
+		ID: json.RawMessage(`"child-approval"`), ThreadID: "child", TurnID: "child-turn", Method: "item/commandExecution/requestApproval", Command: "git status",
+	}}
+	question := &app.Interaction{Status: "待处理", Request: agent.Interaction{
+		ID: json.RawMessage(`"child-question"`), ThreadID: "child", TurnID: "child-turn", Method: "item/tool/requestUserInput",
+	}}
+	stale := &app.Interaction{Status: "待处理", Request: agent.Interaction{
+		ID: json.RawMessage(`"stale"`), ThreadID: "child", TurnID: "older-turn", Method: "item/commandExecution/requestApproval",
+	}}
+	child.State.Messages = []*app.Message{
+		{ID: "child-prompt", Role: "user", Text: "分析", TurnID: "child-turn"},
+		{ID: "stale", Role: "interaction", Interaction: stale},
+		{ID: "approval", Role: "interaction", Interaction: approval},
+		{ID: "question", Role: "interaction", Interaction: question},
+	}
+	desktop.sessions = append(desktop.sessions, child)
+	desktop.delegation = &delegationState{tasks: []delegation.Task{{
+		ID: "task", Parent: parent.id, ParentThread: "parent", ParentTurn: "parent-turn",
+		Child: child.id, ChildTurn: "child-turn", Title: "核对配置", Status: delegation.Waiting,
+	}}}
+	pending := desktop.delegationInteractions()
+	if len(pending) != 2 || pending[0].label() != "等待审批" || pending[1].label() != "等待回答" {
+		t.Fatalf("incorrect parent pending requests: %+v", pending)
+	}
+	tester := native.NewTester(func(c *native.Context) {
+		native.Column(c).Fill().Children(func() { desktop.delegationAttention(c, desktop.delegationInteractions()) })
+	}, 640, 460)
+	if err := tester.Click("查看子任务审批"); err != nil {
+		t.Fatal(err)
+	}
+	if !tester.HasText("需要批准命令") {
+		t.Fatalf("approval did not open: %v", tester.Texts())
+	}
+	if err := tester.Click(approval.Request.Decisions()[0].Label); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-childBackend.responses:
+		if id != `"child-approval"` {
+			t.Fatalf("wrong child request: %s", id)
+		}
+	case id := <-parentBackend.responses:
+		t.Fatalf("approval was sent to the parent: %s", id)
+	case <-time.After(2 * time.Second):
+		t.Fatal("approval was not sent")
+	}
+	select {
+	case update := <-updates:
+		update()
+	case <-time.After(2 * time.Second):
+		t.Fatal("response completion was not dispatched")
+	}
+	if desktop.session != parent || approval.Status != "已响应" || question.Status != "待处理" {
+		t.Fatal("approval changed the active session or the wrong request")
+	}
+	approval.Status, approval.Error = "发送待核验", "响应回执丢失"
+	tester.Frame()
+	if !tester.HasText("核对配置 · 响应待核验") || !tester.HasText("响应回执丢失") {
+		t.Fatalf("unconfirmed approval disappeared from parent: %v", tester.Texts())
+	}
+	approval.Status, approval.Error = "已响应", ""
+	tester.Frame()
+	if err := tester.Click("回答子任务提问"); err != nil {
+		t.Fatal(err)
+	}
+	if desktop.session != child {
+		t.Fatal("question did not open the child")
+	}
+}
+
+func TestDelegationNoticeSearchAndNavigationUseDisplayedContent(t *testing.T) {
+	for _, kind := range []agent.AgentKind{agent.Codex, agent.Claude} {
+		t.Run(kind.String(), func(t *testing.T) {
+			desktop := New(nil, "", t.TempDir(), nil)
+			desktop.kind = kind
+			desktop.State.ThreadID = "parent"
+			task := delegation.Task{ID: "task123", Title: "核对配置", Status: delegation.Completed, Parent: desktop.id, ParentThread: "parent"}
+			notice := &app.Message{ID: "native-restored-notice", Role: "user", TurnID: "automatic", Text: task.Notice()}
+			desktop.State.Messages = []*app.Message{
+				{ID: "first", Role: "user", TurnID: "first", Text: "查一下"},
+				{ID: "first-answer", Role: "assistant", TurnID: "first", Text: "已派出"},
+				notice,
+				{ID: "automatic-answer", Role: "assistant", TurnID: "automatic", Text: "收到结果"},
+				{ID: "next", Role: "user", TurnID: "next", Text: "继续"},
+			}
+			desktop.delegation = &delegationState{tasks: []delegation.Task{task}}
+			rows := desktop.conversationRows()
+			messages := desktop.projectedMessages
+			notices := desktop.delegationNoticeTexts(messages)
+			entries := conversationEntries(rows, notices)
+			if len(entries) != 2 || entries[0].reply.ID != "first-answer" || entries[1].user.ID != "next" {
+				t.Fatalf("internal notification changed navigation: %+v", entries)
+			}
+			if matches := sessionFindMatches(messages, "核对配置", notices); len(matches) != 1 || messages[matches[0].row] != notice {
+				t.Fatalf("displayed notice was not searchable: %+v", matches)
+			}
+			if matches := sessionFindMatches(messages, "task123", notices); len(matches) != 0 {
+				t.Fatal("raw notification leaked into search")
+			}
+			desktop.find.open, desktop.find.query = true, "核对配置"
+			tester := native.NewTester(func(c *native.Context) { desktop.conversation(c) }, 640, 500)
+			if got := desktop.sessionFindResult(); got != "1/1" {
+				t.Fatalf("find result = %q", got)
+			}
+			if strings.Contains(strings.Join(tester.Texts(), " "), "task123") {
+				t.Fatal("raw notification leaked into the conversation")
+			}
+		})
 	}
 }

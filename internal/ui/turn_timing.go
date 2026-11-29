@@ -68,8 +68,9 @@ func timingText(timing *app.TurnTiming, now time.Time) string {
 	return fmt.Sprintf("%s%d秒", prefix, seconds)
 }
 
-func (s *session) hasTurnProcess(question *app.Message) bool {
-	inTurn, hasReply := false, false
+func (s *session) turnProcess(question *app.Message) (bool, string) {
+	inTurn, hasReply, hasProcess := false, false, false
+	var summary toolSummary
 	for _, message := range s.State.Messages {
 		if message.Role == "user" {
 			if inTurn {
@@ -84,9 +85,13 @@ func (s *session) hasTurnProcess(question *app.Message) bool {
 		if !inTurn || message.ContextCompaction {
 			continue
 		}
+		if question.TurnID != "" && message.TurnID != "" && message.TurnID != question.TurnID {
+			break
+		}
 		if message.Role != "assistant" {
-			if !changeRecord(message) {
-				return true
+			hasProcess = hasProcess || !changeRecord(message)
+			if message.Tool != nil && message.Interaction == nil {
+				summary.add(message.Tool)
 			}
 			continue
 		}
@@ -94,26 +99,34 @@ func (s *session) hasTurnProcess(question *app.Message) bool {
 		// final nonempty reply stays visible even when the process is folded.
 		if message.Text != "" {
 			if hasReply {
-				return true
+				hasProcess = true
 			}
 			hasReply = true
 		}
 	}
-	return false
+	return hasProcess, summary.text()
 }
 
 func (s *session) turnTiming(c *native.Context, message *app.Message, motions ...native.Element) {
 	timing := message.Timing
 	if text := timingText(timing, time.Now()); text != "" {
+		hasProcess, summary := false, ""
+		if !timing.Finished.IsZero() {
+			hasProcess, summary = s.turnProcess(message)
+		}
 		native.Column(c).FillWidth().Gap(10).Children(func() {
-			native.Row(c).Gap(8).AlignItems(native.Center).Children(func() {
-				if !timing.Finished.IsZero() && s.hasTurnProcess(message) {
+			native.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(native.Center).Children(func() {
+				if hasProcess {
 					label := "展开"
 					if s.expandedProcesses[message.ID] {
 						label = "收起"
 					}
 					button := native.ButtonBase(c).Label(label + "执行过程 " + message.ID).
-						Role(native.RoleDisclosure).Expanded(s.expandedProcesses[message.ID]).Padding(0).Gap(8).AlignItems(native.Center)
+						Role(native.RoleDisclosure).Expanded(s.expandedProcesses[message.ID]).Padding(0).Gap(8).AlignItems(native.Center).
+						MinWidth(0)
+					if summary != "" {
+						button.Tooltip(summary)
+					}
 					if button.Clicked() {
 						s.processScrollHold = true
 						s.list.FollowEnd = false
@@ -136,13 +149,20 @@ func (s *session) turnTiming(c *native.Context, message *app.Message, motions ..
 						color = c.Theme().Text
 					}
 					button.TextColor(color).Children(func() {
-						native.Text(c, text).FontSize(13).SingleLine()
+						native.Text(c, text).FontSize(13).SingleLine().Shrink(0)
+						if summary != "" {
+							native.Text(c, "· "+summary).FontSize(12).SingleLine().MinWidth(0)
+						}
 						native.Icon(c, chevron).Label("执行过程箭头 "+message.ID).Size(16, 16).
+							Shrink(0).
 							Rotate(-90*(1-s.processScale(message.ID))).Translate(0, 0.5)
 					})
 
 				} else {
-					native.Text(c, text).FontSize(13).TextColor(c.Theme().TextMuted).SingleLine()
+					native.Text(c, text).FontSize(13).TextColor(c.Theme().TextMuted).SingleLine().Shrink(0)
+					if summary != "" {
+						native.Text(c, "· "+summary).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0)
+					}
 				}
 			})
 			native.Box(c).FillWidth().Height(1).Background(c.Theme().Border.Alpha(.6))

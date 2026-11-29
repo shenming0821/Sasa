@@ -15,7 +15,8 @@ func toolCaption(t *app.Tool) string {
 	if t.DisplayCache.CaptionKey == key && t.DisplayCache.Caption != "" {
 		return t.DisplayCache.Caption
 	}
-	op := computeToolOperationCaption(t)
+	op, path := computeToolOperationCaption(t)
+	t.DisplayCache.OperationPath = path
 	if caption := op; caption != "" {
 		if t.ParentToolID != "" {
 			caption = "子任务 · " + caption
@@ -46,14 +47,14 @@ func toolOperationCaption(tool *app.Tool) string {
 	return tool.DisplayCache.OperationCaption
 }
 
-func computeToolOperationCaption(tool *app.Tool) string {
+func computeToolOperationCaption(tool *app.Tool) (caption, path string) {
 	name := tool.Name
 	if tool.Kind == "commandExecution" {
 		if name == "" {
 			name = "Bash"
 		}
 		if tool.Command != "" {
-			return name + " " + strconv.Quote(strings.Join(strings.Fields(tool.Command), " "))
+			return name + " " + strconv.Quote(strings.Join(strings.Fields(tool.Command), " ")), ""
 		}
 	}
 	var keys []string
@@ -71,18 +72,22 @@ func computeToolOperationCaption(tool *app.Tool) string {
 	case "webfetch":
 		keys = []string{"url"}
 	default:
-		return ""
+		return "", ""
 	}
 	var input map[string]json.RawMessage
 	if json.Unmarshal([]byte(tool.Input), &input) == nil {
 		for _, key := range keys {
 			var value string
 			if json.Unmarshal(input[key], &value) == nil && strings.TrimSpace(value) != "" {
-				return name + " " + strconv.Quote(value)
+				switch key {
+				case "file_path", "path", "filePath":
+					path = value
+				}
+				return name + " " + strconv.Quote(value), path
 			}
 		}
 	}
-	return name
+	return name, ""
 }
 
 func toolResultFailed(tool *app.Tool) bool {

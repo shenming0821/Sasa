@@ -174,14 +174,7 @@ func (a *App) sessionView(c *native.Context, leftShown, rightShown bool) {
 			native.Row(c).FillWidth().Padding(6, 24).Children(func() {
 				b := actionButton(c, fmt.Sprintf("处理待办（%d）", len(pending))).TextColor(t.Text)
 				if b.Clicked() {
-					row := 0
-					for _, m := range a.session.displayMessages() {
-						if m.Interaction == pending[0] {
-							a.list.ScrollTo(row, native.Start)
-							break
-						}
-						row++
-					}
+					a.session.scrollToInteraction(pending[0])
 				}
 				native.Text(c, a.kind.String()+" 需要你的决定").FontSize(12).TextColor(t.TextMuted)
 			})
@@ -196,6 +189,7 @@ func (a *App) sessionView(c *native.Context, leftShown, rightShown bool) {
 		}
 		native.Column(c).FillWidth().Padding(0, 24, 16, 24).Children(func() {
 			readingColumn(c, func() {
+				a.delegationAttention(c.Key("child-attention"), a.delegationInteractions())
 				if a.application().storageError != "" {
 					native.Text(c, a.application().storageError).FontSize(12).TextColor(t.Danger)
 					if actionButton(c, "重试保存").Clicked() {
@@ -247,11 +241,16 @@ func (a *App) conversation(c *native.Context) {
 	a.session.restoreRowOffset(c)
 	rows := a.session.conversationRows()
 	delegated := a.delegationTimeline(rows)
+	pending := a.delegationInteractions()
 	messages := a.session.projectedMessages
+	notices := a.delegationNoticeTexts(messages)
 	if a.find.open {
-		a.sessionFindRescan(messages)
+		a.sessionFindRescan(messages, notices)
 	}
 	entries := a.session.navigationEntries
+	if len(notices) != 0 {
+		entries = conversationEntries(rows, notices)
+	}
 	padding := float32(24)
 	if len(entries) > 1 {
 		padding = 48
@@ -268,15 +267,10 @@ func (a *App) conversation(c *native.Context) {
 		}
 	}
 	thinking := a.thinking()
+	replying := a.streamingReply()
 	timings := a.conversationTimings(rows)
-	lastCommands := -1
-	for i := range rows {
-		if len(rows[i].commands) > 0 {
-			lastCommands = i
-		}
-	}
 	count := len(messages)
-	if thinking {
+	if thinking || replying {
 		count++
 	}
 	a.list.Key = func(i int) any {
@@ -291,7 +285,13 @@ func (a *App) conversation(c *native.Context) {
 			gap := conversationSpacing(rows, i)
 			if i == len(messages) {
 				native.Column(c).FillWidth().Padding(gap, 0, 0, 0).Children(func() {
-					readingColumn(c, func() { a.thinkingIndicator(c) })
+					readingColumn(c, func() {
+						if replying {
+							a.shimmerText(c, "正在生成回复", 15).AlignSelf(native.Start)
+						} else {
+							a.thinkingIndicator(c)
+						}
+					})
 				})
 			} else {
 				row := native.Column(c).FillWidth().Bind(a.rowHandle(messages[i].ID))
@@ -302,12 +302,11 @@ func (a *App) conversation(c *native.Context) {
 						if len(rows[i].changes) > 0 {
 							readingColumn(c, func() { a.changeCard(c.Key(messages[i].ID), rows[i].changes) })
 						} else if len(rows[i].commands) > 0 {
-							continuing := i == lastCommands && i == len(rows)-1 && a.State.Busy && !a.State.Stopping()
-							readingColumn(c, func() { a.commandGroup(c.Key(messages[i].ID), rows[i].commands, continuing) })
+							readingColumn(c, func() { a.commandGroup(c.Key(messages[i].ID), rows[i].commands) })
 						} else {
 							a.message(c, messages[i])
 						}
-						a.delegationTimelineCards(c, delegated[i])
+						a.delegationTimelineCards(c, messages[i].ID, delegated[i], pending)
 						if timings[i] != nil {
 							readingColumn(c, func() {
 								native.Column(c).FillWidth().Padding(16, 0, 0, 0).Children(func() {
@@ -354,11 +353,22 @@ func (a *App) conversation(c *native.Context) {
 				PassThrough().Gradient(t.Background.Alpha(0), t.Background, 180)
 			native.Row(c).Absolute().Left(0).Right(0).Bottom(returnButtonGap).
 				Height(returnButtonSize).Justify(native.Center).PassThrough().Children(func() {
-				b := outlinedButton(c, "返回最新消息").Size(returnButtonSize, returnButtonSize).
+				label, width := "返回最新消息", returnButtonSize
+				if len(pending) > 0 {
+					label = fmt.Sprintf("返回最新消息 · %d 项子任务待办", len(pending))
+					textWidth, _ := c.MeasureText(0, native.Span{Text: label, Size: 12})
+					width = textWidth + 44
+				}
+				b := outlinedButton(c, label).Size(width, returnButtonSize).
 					Radius(returnButtonSize/2).
 					Border(1, t.Border).Shadow(0, 1, 4, 0, native.RGBA(0, 0, 0, 0.06))
 				buttonFace(c, b, t.Background, t.SurfaceHover, t.SurfacePressed, returnButtonSize/2, 0)
-				b.Children(func() { native.Icon(c, downIcon).Size(18, 18) })
+				b.Gap(6).Children(func() {
+					native.Icon(c, downIcon).Size(18, 18)
+					if len(pending) > 0 {
+						native.Text(c, label).SingleLine().FontSize(12)
+					}
+				})
 				if b.Clicked() {
 					a.list.ScrollToEnd()
 				}
@@ -556,8 +566,8 @@ func (a *App) message(c *native.Context, m *app.Message) {
 	readingColumn(c, func() {
 		native.Column(c.Key(m.ID)).FillWidth().Gap(4).Children(func() {
 			if m.Role == "user" {
-				if task, delegated := a.delegationNotice(m.Text); delegated {
-					native.Text(c, "子任务「"+task.Title+"」"+delegationStatusLabel(task)).FontSize(12).TextColor(t.TextMuted)
+				if text := a.delegationNoticeText(m); text != "" {
+					a.markedMessageText(c, m, text).FontSize(12).TextColor(t.TextMuted)
 				} else {
 					a.userMessage(c, m)
 				}

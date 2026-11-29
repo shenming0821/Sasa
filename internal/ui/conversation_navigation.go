@@ -23,13 +23,17 @@ type conversationEntry struct {
 	reply *app.Message
 }
 
-func conversationEntries(rows []conversationRow) []conversationEntry {
+func conversationEntries(rows []conversationRow, notices map[*app.Message]string) []conversationEntry {
 	var entries []conversationEntry
+	hasUser := false
 	for index, row := range rows {
 		message := row.message
 		if message.Role == "user" {
-			entries = append(entries, conversationEntry{row: index, user: message})
-		} else if len(entries) > 0 && message.Role == "assistant" && !message.ContextCompaction {
+			hasUser = notices[message] == ""
+			if hasUser {
+				entries = append(entries, conversationEntry{row: index, user: message})
+			}
+		} else if hasUser && message.Role == "assistant" && !message.ContextCompaction {
 			entry := &entries[len(entries)-1]
 			if message.TurnID == "" || message.TurnID == entry.user.TurnID {
 				entry.reply = message

@@ -199,6 +199,7 @@ func (s *State) Apply(event agent.Event) {
 			DurationMs       *int64          `json:"durationMs"`
 			ProcessID        string          `json:"processId"`
 			ParentToolID     string          `json:"parentToolUseId"`
+			CommandActions   []CommandAction `json:"commandActions"`
 			Changes          []FileChange    `json:"changes"`
 			Tool             string          `json:"tool"`
 			Server           string          `json:"server"`
@@ -312,6 +313,13 @@ func (s *State) Apply(event agent.Event) {
 			t.Kind, t.Command, t.Cwd, t.Status = p.Item.Type, bounded(p.Item.Command), bounded(p.Item.Cwd), p.Item.Status
 			t.ExitCode, t.DurationMs, t.ProcessID = p.Item.ExitCode, p.Item.DurationMs, p.Item.ProcessID
 			t.ParentToolID = bounded(p.Item.ParentToolID)
+			if p.Item.CommandActions != nil {
+				t.CommandActions = slices.Clone(p.Item.CommandActions[:min(len(p.Item.CommandActions), MaxMessages)])
+				for index := range t.CommandActions {
+					action := &t.CommandActions[index]
+					action.Path = clip(action.Path, 4096)
+				}
+			}
 			t.Name = strings.Trim(p.Item.Server+"/"+p.Item.Tool, "/")
 			t.Changes = p.Item.Changes
 			for i := range t.Changes {

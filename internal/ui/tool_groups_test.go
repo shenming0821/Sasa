@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
@@ -40,6 +42,37 @@ func TestToolOperationCaptions(t *testing.T) {
 				t.Fatalf("caption=%q, want %q", actual, example.expected)
 			}
 		})
+	}
+}
+
+func TestTurnSummaryCombinesRuntimeActionsAndCountsUniqueFiles(t *testing.T) {
+	desktop := New(nil, "test", "/workspace", nil)
+	finished := time.Now()
+	question := &app.Message{ID: "summary", Role: "user", TurnID: "turn",
+		Timing: &app.TurnTiming{Started: finished.Add(-42 * time.Second), Finished: finished}}
+	read := readMessage("claude")
+	read.Tool.Input = `{"file_path":"/workspace/a.go"}`
+	item := json.RawMessage(`{"id":"codex","type":"commandExecution","status":"completed","cwd":"/workspace",
+		"commandActions":[{"type":"read","path":"/workspace/a.go"},{"type":"read","path":"b.go"},{"type":"search","path":null}]}`)
+	history, _, err := app.History("/workspace", "thread", []agent.HistoryTurn{{ID: "turn", Status: "completed", Items: []json.RawMessage{item}}})
+	if err != nil || len(history.Messages) != 1 {
+		t.Fatalf("could not restore runtime tool: %v, %v", err, history.Messages)
+	}
+	parsed := history.Messages[0]
+	edit := changeMessage("change", "turn", "/workspace/b.go", "@@ -1 +1 @@\n-old\n+new\n")
+	failed := commandMessage("failed", "failed")
+	desktop.State.Messages = []*app.Message{
+		question, read, parsed, edit, failed, commandMessage("command", "completed"),
+		{ID: "reply", Role: "assistant", TurnID: "turn", Text: "已完成", Done: true},
+		{ID: "next", Role: "user", TurnID: "next", Text: "继续"},
+	}
+	const expected = "1 项失败 · 读取 2 个文件 · 搜索代码 1 次 · 修改 1 个文件 · 执行 1 条命令"
+	if hasProcess, text := desktop.turnProcess(question); !hasProcess || text != expected {
+		t.Fatalf("incorrect summary: %t %q", hasProcess, text)
+	}
+	tester := native.NewTester(func(c *native.Context) { desktop.turnTiming(c, question) }, 780, 160)
+	if !tester.HasText("· "+expected) || !tester.HasText("用时 42秒") {
+		t.Fatalf("folded turn did not show the summary: %v", tester.Texts())
 	}
 }
 
@@ -93,8 +126,9 @@ func TestMixedToolGroupDetailsAndStates(t *testing.T) {
 	desktop := New(nil, "test", "/tmp", nil)
 	command, read := commandMessage("bash", "inProgress"), readMessage("read")
 	messages := []*app.Message{command, read}
-	tester := native.NewTester(func(c *native.Context) { desktop.commandGroup(c, messages, false) }, 650, 650)
-	if !tester.HasText("正在执行命令") || tester.HasText(`Read "/tmp/mayoi102/test.yml"`) {
+	tester := native.NewTester(func(c *native.Context) { desktop.commandGroup(c, messages) }, 650, 650)
+	active, _, _ := commandSummary(messages)
+	if !tester.HasText(active) || tester.HasText(`Read "/tmp/mayoi102/test.yml"`) {
 		t.Fatal("group did not start folded", tester.Texts())
 	}
 	if err := tester.Click("命令组 bash"); err != nil {
@@ -113,15 +147,15 @@ func TestMixedToolGroupDetailsAndStates(t *testing.T) {
 	}
 	command.Tool.Status = "completed"
 	tester.Frame()
-	if !tester.HasText("执行了命令") || !*desktop.commandGroupOpen("bash") {
+	if !tester.HasText("读取 1 个文件 · 执行 1 条命令") || !*desktop.commandGroupOpen("bash") {
 		t.Fatal("completion reset group")
 	}
 	read.Tool.Output = `{"isError":true,"content":[{"type":"text","text":"missing file"}]}`
-	if summary, failed, _ := commandSummary(messages, false); summary != "执行了命令" || !failed {
-		t.Fatal("tool group should omit failure summary and preserve failure state", summary)
+	if summary, failed, _ := commandSummary(messages); summary != "1 项失败 · 执行 1 条命令" || !failed {
+		t.Fatal("tool group lost the read failure", summary)
 	}
 	command.Tool.AwaitingFinal = true
-	if summary, _, _ := commandSummary(messages, false); !strings.HasPrefix(summary, "等待确认 Bash") {
+	if summary, _, _ := commandSummary(messages); !strings.HasPrefix(summary, "等待确认 Bash") {
 		t.Fatal("verification hidden", summary)
 	}
 }
@@ -205,7 +239,7 @@ func TestLongReadCaptionStaysOnOneLine(t *testing.T) {
 			*desktop.commandGroupOpen("long") = true
 			tester := native.NewTester(func(c *native.Context) {
 				native.Column(c).Fill().Children(func() {
-					desktop.commandGroup(c, []*app.Message{read}, false)
+					desktop.commandGroup(c, []*app.Message{read})
 					native.Text(c, "after").Label("after")
 				})
 			}, width, 500)

@@ -710,14 +710,14 @@ func (a *App) sessionFindResult() string {
 // sessionFindRescan refreshes matches for the visible rows once per frame: a
 // changed query selects the first match at or below the viewport top, while
 // streaming keeps the selected hit when it still exists.
-func (a *App) sessionFindRescan(messages []*app.Message) {
+func (a *App) sessionFindRescan(messages []*app.Message, notices map[*app.Message]string) {
 	f := &a.find
 	var previous sessionMatch
 	hadPrevious := f.index >= 0 && f.index < len(f.matches)
 	if hadPrevious {
 		previous = f.matches[f.index]
 	}
-	f.matches = sessionFindMatches(messages, f.query)
+	f.matches = sessionFindMatches(messages, f.query, notices)
 	switch {
 	case len(f.matches) == 0:
 		f.index = 0
@@ -755,13 +755,17 @@ func (a *App) sessionFindRescan(messages []*app.Message) {
 // sessionFindMatches counts a row's occurrences where its rendered text
 // takes them: literal rows match anywhere, while markdown-rendered
 // assistant replies count markable inline hits plus code-block hits.
-func sessionFindMatches(messages []*app.Message, query string) []sessionMatch {
+func sessionFindMatches(messages []*app.Message, query string, notices map[*app.Message]string) []sessionMatch {
 	var matches []sessionMatch
 	for row, m := range messages {
 		if m == nil {
 			continue
 		}
-		ranges := sessionFindRanges(m.Text, query)
+		text := m.Text
+		if notice := notices[m]; notice != "" {
+			text = notice
+		}
+		ranges := sessionFindRanges(text, query)
 		if m.Role == "assistant" {
 			ranges = append(sessionFindMarkRanges(m.Text, query), sessionFindCodeRanges(m.Text, query)...)
 			slices.SortFunc(ranges, func(x, y [2]int) int { return x[0] - y[0] })

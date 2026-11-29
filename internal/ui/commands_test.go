@@ -52,7 +52,7 @@ func TestCommandHoverAndAnimatedDisclosure(t *testing.T) {
 			a := New(nil, "test", "/tmp", nil)
 			commands := []*app.Message{commandMessage("one", "completed"), commandMessage("two", "inProgress")}
 			tt := native.NewTester(func(c *native.Context) {
-				native.Column(c).Fill().Background(c.Theme().Background).Children(func() { a.commandGroup(c, commands, false); native.Text(c, "after").Label("after") })
+				native.Column(c).Fill().Background(c.Theme().Background).Children(func() { a.commandGroup(c, commands); native.Text(c, "after").Label("after") })
 			}, 600, 400)
 			tt.SetPreferences(native.Preferences{ReduceMotion: reduced})
 			tt.Move(590, 390)
@@ -101,7 +101,7 @@ func TestCommandHoverAndAnimatedDisclosure(t *testing.T) {
 			commands[1].Tool.Status = "completed"
 			commands = append(commands, commandMessage("three", "completed"))
 			tt.Frame()
-			if *a.commandGroupOpen("one") || !tt.HasText("执行了命令") {
+			if *a.commandGroupOpen("one") || !tt.HasText("执行 3 条命令") {
 				t.Fatal("updates overrode manual choice")
 			}
 			tt.Key(0, native.KeySpace)
@@ -129,7 +129,7 @@ func TestCommandGroupLongContentIsClippedAndDetailsScrollable(t *testing.T) {
 				*a.commandGroupOpen("long") = true
 				tt := native.NewTester(func(c *native.Context) {
 					native.Column(c).Fill().Gap(12).Background(c.Theme().Background).Children(func() {
-						a.commandGroup(c, []*app.Message{m}, false)
+						a.commandGroup(c, []*app.Message{m})
 						native.Text(c, "following message").Label("following message")
 					})
 				}, width, 720)
@@ -182,42 +182,42 @@ func copyRegion(img *image.RGBA, r native.Rect) []byte {
 }
 func equalPixels(a, b []byte) bool { return string(a) == string(b) }
 
-func TestCommandSummaryOmitsFailuresAndKeepsAwaitingFinalVisible(t *testing.T) {
+func TestCommandSummaryReportsFailuresAndKeepsAwaitingFinalVisible(t *testing.T) {
 	one, two := commandMessage("one", "completed"), commandMessage("two", "inProgress")
 	exit := 1
 	one.Tool.ExitCode = &exit
-	text, failed, running := commandSummary([]*app.Message{one, two}, false)
-	if !failed || !running || text != "正在执行命令" {
+	text, failed, running := commandSummary([]*app.Message{one, two})
+	if !failed || !running || !strings.HasPrefix(text, "正在执行 · ") {
 		t.Fatalf("lost mixed state: %s %v", text, failed)
 	}
 	two.Tool.Status = "completed"
 	two.Tool.AwaitingFinal = true
-	text, _, _ = commandSummary([]*app.Message{one, two}, false)
+	text, _, _ = commandSummary([]*app.Message{one, two})
 	if !strings.HasPrefix(text, "等待确认 ") {
 		t.Fatal(text)
 	}
 	two.Tool.AwaitingFinal = false
-	text, failed, _ = commandSummary([]*app.Message{one, two}, false)
-	if text != "执行了命令" || !failed {
-		t.Fatal("mixed group should omit failure summary")
+	text, failed, _ = commandSummary([]*app.Message{one, two})
+	if text != "1 项失败 · 执行 1 条命令" || !failed {
+		t.Fatalf("mixed group lost a result: %s", text)
 	}
 	one.Tool.Status = "failed"
 	two.Tool.Status = "failed"
-	text, failed, _ = commandSummary([]*app.Message{one, two}, false)
-	if text != "执行了命令" || !failed {
-		t.Fatal("all-failed group should omit failure summary")
+	text, failed, _ = commandSummary([]*app.Message{one, two})
+	if text != "2 项失败" || !failed {
+		t.Fatalf("all-failed group lost failure counts: %s", text)
 	}
 	one.Tool.Status = "completed"
 	two.Tool.Status = "completed"
 	one.Tool.ExitCode = nil
 	one.Tool.Status, two.Tool.Status = "declined", "declined"
-	text, _, _ = commandSummary([]*app.Message{one, two}, false)
-	if text != "命令已拒绝" {
+	text, _, _ = commandSummary([]*app.Message{one, two})
+	if text != "2 项已拒绝" {
 		t.Fatal("declined commands reported as executed")
 	}
 }
 
-func TestBusyTurnKeepsLatestCommandGroupRunning(t *testing.T) {
+func TestCompletedCommandsAndStreamingReplyHaveIndependentStatus(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reduced=%v", reduced), func(t *testing.T) {
 			a := New(nil, "test", "/tmp", nil)
@@ -230,19 +230,21 @@ func TestBusyTurnKeepsLatestCommandGroupRunning(t *testing.T) {
 			}
 			tt := native.NewTester(a.view, 600, 600)
 			tt.SetPreferences(native.Preferences{ReduceMotion: reduced})
-			if !tt.HasText("正在执行命令") || !tt.HasText("执行了命令") {
-				t.Fatalf("busy turn did not keep the latest group running: %v", tt.Texts())
+			if !tt.HasText("执行 1 条命令") || tt.HasText("正在生成回复") {
+				t.Fatalf("completed tool was not shown independently of the busy turn: %v", tt.Texts())
 			}
-			a.State.Messages = append(a.State.Messages, &app.Message{ID: "conclusion", Role: "assistant", Text: "follow-up", Done: true})
+			reply := &app.Message{ID: "conclusion", Role: "assistant", Text: "follow-up"}
+			a.State.Messages = append(a.State.Messages, reply, &app.Message{
+				ID: "queued", Role: "user", Text: "下一项", Delivery: "queued",
+			})
 			tt.Frame()
-			if tt.HasText("正在执行命令") {
-				t.Fatal("follow-up output kept the running header", tt.Texts())
+			if !tt.HasText("正在生成回复") || !tt.HasText("执行 1 条命令") || tt.HasText("正在思考") {
+				t.Fatal("streaming reply did not coexist with completed tools", tt.Texts())
 			}
-			a.State.Messages = a.State.Messages[:len(a.State.Messages)-1]
-			a.State.Busy = false
+			reply.Done = true
 			tt.Frame()
-			if tt.HasText("正在执行命令") {
-				t.Fatal("finished turn kept the running header", tt.Texts())
+			if tt.HasText("正在生成回复") {
+				t.Fatal("completed reply still appeared to be streaming", tt.Texts())
 			}
 		})
 	}
@@ -273,9 +275,9 @@ func TestCommandGroupTitleKeepsContentWidthAndAdjacentArrow(t *testing.T) {
 			a := New(nil, "test", "/tmp", nil)
 			command := commandMessage("title", "completed")
 			tt := native.NewTester(func(c *native.Context) {
-				native.Column(c).Fill().Children(func() { a.commandGroup(c, []*app.Message{command}, false) })
+				native.Column(c).Fill().Children(func() { a.commandGroup(c, []*app.Message{command}) })
 			}, width, 240)
-			caption, ok := tt.Find("执行了命令")
+			caption, ok := tt.Find("执行 1 条命令")
 			arrow, _ := tt.Find("命令组 title箭头")
 			if !ok || caption.W < 60 {
 				t.Fatalf("short title has no content width: %+v", caption)
@@ -292,7 +294,7 @@ func TestCommandGroupTitleKeepsContentWidthAndAdjacentArrow(t *testing.T) {
 			}
 			command.Tool.Status = "completed"
 			tt.Frame()
-			caption, _ = tt.Find("执行了命令")
+			caption, _ = tt.Find("执行 1 条命令")
 			if caption.W < 60 {
 				t.Fatalf("completed title remained compressed: %+v", caption)
 			}
@@ -350,11 +352,11 @@ func assertCommandGroupCaptionCentered(t *testing.T, dark bool, status string, s
 		commands[0].Tool.Status = "completed"
 		commands = append(commands, commandMessage("failure", "failed"))
 	}
-	captionText, _, _ := commandSummary(commands, false)
+	captionText, _, _ := commandSummary(commands)
 	*a.commandGroupOpen("title") = open
 	tt := native.NewTester(func(c *native.Context) {
 		native.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-			a.commandGroup(c, commands, false)
+			a.commandGroup(c, commands)
 		})
 	}, 400, 60)
 	tt.SetDark(dark)

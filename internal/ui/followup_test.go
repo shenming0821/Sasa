@@ -692,7 +692,8 @@ func TestFollowupPreservesTurnTimingAndProcessDisclosure(t *testing.T) {
 	desktop.State.Messages[0].Timing.Finished = time.Now()
 	desktop.State.Busy = false
 	visible := desktop.visibleConversationMessages()
-	if len(visible) != 3 || visible[1].ID != "supplement" || visible[2].ID != "final" || !desktop.hasTurnProcess(visible[0]) {
+	hasProcess, _ := desktop.turnProcess(desktop.State.Messages[0])
+	if len(visible) != 3 || visible[1].ID != "supplement" || visible[2].ID != "final" || !hasProcess {
 		t.Fatal("folding the task hid its supplements or retained process records")
 	}
 	desktop.expandedProcesses = map[string]bool{visible[0].ID: true}

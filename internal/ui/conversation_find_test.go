@@ -141,7 +141,7 @@ func TestSessionFindCodeBlockHits(t *testing.T) {
 	if len(marks) != 1 || len(codes) != 2 {
 		t.Fatal("wrong hit split", marks, codes)
 	}
-	matches := sessionFindMatches([]*app.Message{{Role: "assistant", Text: src}}, "sasa")
+	matches := sessionFindMatches([]*app.Message{{Role: "assistant", Text: src}}, "sasa", nil)
 	if len(matches) != 3 {
 		t.Fatal("code-block hits not counted", matches)
 	}
@@ -202,7 +202,7 @@ func TestMarkSpansHighlightsOnlyMatches(t *testing.T) {
 		{Role: "assistant", Text: "见 `sasa` 与 sasa"},
 		{Role: "user", Text: "见 `sasa` 与 sasa"},
 	}
-	matches := sessionFindMatches(messages, "sasa")
+	matches := sessionFindMatches(messages, "sasa", nil)
 	if len(matches) != 4 || matches[0].row != 0 || matches[1].row != 0 || matches[2].row != 1 || matches[3].row != 1 {
 		t.Fatal("row match count did not follow render path", matches)
 	}
@@ -218,7 +218,7 @@ func TestFindOverlayBrightensTheCurrentMatch(t *testing.T) {
 	msg := &app.Message{ID: "m1", Role: "assistant", Text: "sasa sasa sasa sasa", Done: true}
 	a.session.projectedMessages = []*app.Message{msg}
 	a.find.open, a.find.query, a.find.index = true, "sasa", 1
-	a.find.matches = sessionFindMatches(a.session.projectedMessages, "sasa")
+	a.find.matches = sessionFindMatches(a.session.projectedMessages, "sasa", nil)
 	var accent native.Color
 	tt := native.NewTester(func(c *native.Context) {
 		accent = c.Theme().Accent

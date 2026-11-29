@@ -24,15 +24,22 @@ type Tool struct {
 	ExitCode                                                   *int
 	DurationMs                                                 *int64
 	Changes                                                    []FileChange
+	CommandActions                                             []CommandAction
 	Truncated                                                  bool
 	Expanded                                                   bool
 	AwaitingFinal                                              bool
 	DisplayCache                                               ToolDisplayCache `json:"-"`
 }
 
+type CommandAction struct {
+	Type string `json:"type"`
+	Path string `json:"path"`
+}
+
 type ToolDisplayCache struct {
 	CaptionKey                    [5]string
 	Caption, OperationCaption     string
+	OperationPath                 string
 	InputRaw                      string
 	InputParsed                   bool
 	Code, Parameters              string
@@ -108,6 +115,9 @@ func messageBytes(m *Message) int {
 		n += len(t.Input) + len(t.Output) + len(t.Command) + len(t.Cwd) + len(t.Name) + len(t.ProcessID) + len(t.ParentToolID)
 		for _, f := range t.Changes {
 			n += len(f.Path) + len(f.Kind) + len(f.Diff) + 64
+		}
+		for _, action := range t.CommandActions {
+			n += len(action.Type) + len(action.Path) + 32
 		}
 	}
 	if r := m.Interaction; r != nil {
