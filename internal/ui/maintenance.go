@@ -55,6 +55,7 @@ func (a *App) maintain(now time.Time) time.Duration {
 	a.advanceFileExit()
 	a.checkpointFiles()
 	a.releaseClosedSessions(now)
+	a.progressDelegations()
 	if now.Sub(a.trimmedAt) >= 30*time.Second {
 		a.trimEditorCaches()
 		a.trimmedAt = now
@@ -110,7 +111,7 @@ func (a *App) maintenanceDelay(now time.Time) time.Duration {
 		if s.stopOnClose && !s.open && s.State.Busy {
 			delay = min(delay, time.Second)
 		}
-		if s.canReleaseRuntime() {
+		if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) {
 			if _, ok := a.forSession(s).sessionBackend().(agent.IdleThreadReleaser); ok {
 				delay = min(delay, max(100*time.Millisecond, s.releaseAfter.Sub(now)))
 			}

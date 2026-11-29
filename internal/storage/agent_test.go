@@ -47,7 +47,7 @@ func TestV4MigratesCodexIdentityWithoutChangingPayload(t *testing.T) {
 	}
 	defer s.Close()
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatal("未迁移至 v6", version, err)
 	}
 	var payload []byte

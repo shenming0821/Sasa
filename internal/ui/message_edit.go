@@ -102,9 +102,11 @@ func (a *App) cancelPreparedMessageEdit() {
 	a = a.forSession(a.session)
 	edit, threadID := a.edit, a.saved.ReplacedThreads[len(a.saved.ReplacedThreads)-1]
 	a.editPreparing = true
+	launch := a.threadLaunch()
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
+		ctx = agent.WithThreadLaunch(ctx, launch)
 		thread, err := backend.ResumeThread(ctx, threadID)
 		var turns []agent.HistoryTurn
 		if err == nil {
@@ -173,9 +175,11 @@ func (a *App) sendMessageEdit() {
 	}
 	a.editPreparing, a.editError = true, ""
 	threadID := a.State.ThreadID
+	launch := a.threadLaunch()
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
+		ctx = agent.WithThreadLaunch(ctx, launch)
 		result, err := backend.EditHistory(ctx, threadID, edit.TurnID, edit.NativeID)
 		if err == nil {
 			page := agent.TurnsPage{Data: result.Turns}

@@ -10,6 +10,7 @@ for line in sys.stdin:
         if not marker.exists():
             marker.touch()
             continue
+        print(json.dumps({"type": "system", "subtype": "ui_invalidate", "event": "commands"}), flush=True)
         print(json.dumps({"type": "control_response", "response": {
             "subtype": "success", "request_id": message["request_id"],
             "response": {"current_permission_mode": "default"}}}), flush=True)

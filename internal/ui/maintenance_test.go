@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/delegation"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
 
@@ -85,5 +86,23 @@ func TestMaintenanceKeepsExitAndEditorChecksResponsive(t *testing.T) {
 	application.savePending, application.saveDue = true, now.Add(200*time.Millisecond)
 	if delay := application.maintenanceDelay(now); delay != 200*time.Millisecond {
 		t.Fatalf("pending draft save delayed: %s", delay)
+	}
+}
+
+func TestMaintenanceSkipsReleaseTimerWhileDelegationProtectsSession(t *testing.T) {
+	application, _, _ := resourceApp(t, agent.Codex)
+	owner := application.session
+	owner.open = false
+	owner.State.TurnID = "parent-turn"
+	application.delegation = &delegationState{tasks: []delegation.Task{{
+		Parent: owner.id, ParentThread: owner.State.ThreadID, Status: delegation.Unknown,
+	}}}
+	now := time.Now()
+	if !owner.canReleaseRuntime() || application.maintenanceDelay(now) != 30*time.Second {
+		t.Fatal("delegation protection must not trigger frequent maintenance")
+	}
+	application.delegation.tasks[0].Status = delegation.Interrupted
+	if delay := application.maintenanceDelay(now); delay != 100*time.Millisecond {
+		t.Fatalf("release should be scheduled once the task settles: %s", delay)
 	}
 }

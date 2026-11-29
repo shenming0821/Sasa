@@ -156,8 +156,9 @@ func (r *execution) project(message frame) {
 		if message.Subtype == "init" {
 			r.client.mu.Lock()
 			r.session.EffectiveModel, r.session.Version = message.Model, message.Version
+			policy, _ := json.Marshal(r.connection.permissionMode)
 			r.client.mu.Unlock()
-			r.emit("sasa/runtime", map[string]any{"threadId": r.session.ID, "model": message.Model, "version": message.Version})
+			r.emit("sasa/runtime", map[string]any{"threadId": r.session.ID, "model": message.Model, "version": message.Version, "policy": string(policy)})
 		}
 		if message.Subtype == "task_notification" {
 			id := message.ToolUseID

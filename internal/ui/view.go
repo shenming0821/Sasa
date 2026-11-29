@@ -246,6 +246,7 @@ func (a *App) conversation(c *native.Context) {
 	processMotions := a.session.animateProcesses(c)
 	a.session.restoreRowOffset(c)
 	rows := a.session.conversationRows()
+	delegated := a.delegationTimeline(rows)
 	messages := a.session.projectedMessages
 	if a.find.open {
 		a.sessionFindRescan(messages)
@@ -306,6 +307,7 @@ func (a *App) conversation(c *native.Context) {
 						} else {
 							a.message(c, messages[i])
 						}
+						a.delegationTimelineCards(c, delegated[i])
 						if timings[i] != nil {
 							readingColumn(c, func() {
 								native.Column(c).FillWidth().Padding(16, 0, 0, 0).Children(func() {
@@ -554,7 +556,11 @@ func (a *App) message(c *native.Context, m *app.Message) {
 	readingColumn(c, func() {
 		native.Column(c.Key(m.ID)).FillWidth().Gap(4).Children(func() {
 			if m.Role == "user" {
-				a.userMessage(c, m)
+				if task, delegated := a.delegationNotice(m.Text); delegated {
+					native.Text(c, "子任务「"+task.Title+"」"+delegationStatusLabel(task)).FontSize(12).TextColor(t.TextMuted)
+				} else {
+					a.userMessage(c, m)
+				}
 			} else if m.ContextCompaction {
 				a.processDisclosure(c.Key(m.ID), "上下文压缩 "+m.ID, m.Text, nil, compactIcon, !m.Done, nil, nil)
 			} else if m.Role == "assistant" {

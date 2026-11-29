@@ -207,8 +207,8 @@ func Open(dir string) (_ *Store, err error) {
 	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if version > 6 {
-		return nil, fmt.Errorf("数据库版本 %d 高于当前支持版本 6，保留原文件", version)
+	if version > 7 {
+		return nil, fmt.Errorf("数据库版本 %d 高于当前支持版本 7，保留原文件", version)
 	}
 	if version == 0 {
 		tx, e := s.db.Begin()
@@ -306,6 +306,11 @@ func Open(dir string) (_ *Store, err error) {
 	}
 	if version < 6 {
 		if err := s.migrateV6(version > 0); err != nil {
+			return nil, err
+		}
+	}
+	if version < 7 {
+		if err := s.migrateV7(); err != nil {
 			return nil, err
 		}
 	}

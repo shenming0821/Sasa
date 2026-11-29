@@ -27,6 +27,7 @@ type sessionProcess struct {
 	next                  chan nextExecution
 	model, effort, config string
 	permissionMode        string
+	launch                agent.ThreadLaunch
 }
 
 func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error) {

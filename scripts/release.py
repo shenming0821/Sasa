@@ -200,7 +200,7 @@ def build():
     build_id = now.strftime('%Y%m%dT%H%M%SZ') + '-' + source_digest[:10] + '-' + uuid.uuid4().hex[:6]
     identity = {
         'channel': 'preview', 'buildID': build_id, 'sourceVersion': revision,
-        'sourceDigest': source_digest, 'version': '0.1.0', 'schemaVersion': 6,
+        'sourceDigest': source_digest, 'version': '0.1.0', 'schemaVersion': 7,
         'buildNumber': f'{(now.date() - datetime(2026, 1, 1).date()).days + 1}.{now.hour}.{now.minute}', 'builtAt': now.isoformat(),
     }
     feed = os.environ.get('SASA_UPDATE_FEED', GITHUB_UPDATE_FEED).rstrip('/')

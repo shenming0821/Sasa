@@ -18,9 +18,11 @@ func (c *Client) ReadThreadMeta(ctx context.Context, id string) (ThreadMeta, err
 
 func (c *Client) ForkThread(ctx context.Context, id string) (ResumedThread, error) {
 	var result ResumedThread
-	err := c.Call(ctx, "thread/fork", map[string]any{
+	params := map[string]any{
 		"threadId": id, "excludeTurns": true, "deferGoalContinuation": true,
-	}, &result)
+	}
+	applyThreadLaunch(params, agent.ThreadLaunchFrom(ctx))
+	err := c.Call(ctx, "thread/fork", params, &result)
 	return result, err
 }
 
@@ -39,7 +41,13 @@ type ThreadsPage = agent.ThreadsPage
 func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, error) {
 	var result ResumedThread
 	// Preserve the native cwd, model and permission configuration.
-	err := c.Call(ctx, "thread/resume", map[string]any{"threadId": id, "excludeTurns": true}, &result)
+	params := map[string]any{"threadId": id, "excludeTurns": true}
+	launch := agent.ThreadLaunchFrom(ctx)
+	applyThreadLaunch(params, launch)
+	err := c.Call(ctx, "thread/resume", params, &result)
+	if err == nil && launch.Delegated {
+		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch.ReadOnly)
+	}
 	return result, err
 }
 

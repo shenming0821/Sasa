@@ -98,8 +98,11 @@ func (s *State) BeginMessage(text, messageID string) {
 		}
 	}
 	if submitted == nil {
+		if messageID == "" {
+			messageID = fmt.Sprintf("user-%d", s.Sequence)
+		}
 		submitted = &Message{
-			ID: fmt.Sprintf("user-%d", s.Sequence), Role: "user", Text: text, Done: true, Images: slices.Clone(s.DraftImages), Timing: &TurnTiming{Started: time.Now()},
+			ID: messageID, Role: "user", Text: text, Done: true, Images: slices.Clone(s.DraftImages), Timing: &TurnTiming{Started: time.Now()},
 		}
 		s.Messages = append(s.Messages, submitted)
 	} else {

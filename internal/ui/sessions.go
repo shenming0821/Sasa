@@ -22,6 +22,8 @@ type session struct {
 	messageEditing
 	conversationCache
 	conversationNavigation
+	delegationDispatch bool
+
 	kind              agent.AgentKind
 	runtimeKey        string
 	generation        agent.ProcessGeneration

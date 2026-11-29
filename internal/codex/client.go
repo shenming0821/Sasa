@@ -334,8 +334,61 @@ type Turn = agent.Turn
 
 func (c *Client) StartThread(ctx context.Context, cwd string) (Thread, error) {
 	var thread Thread
-	err := c.Call(ctx, "thread/start", map[string]any{"cwd": cwd}, &thread)
+	params := map[string]any{"cwd": cwd}
+	launch := agent.ThreadLaunchFrom(ctx)
+	applyThreadLaunch(params, launch)
+	err := c.Call(ctx, "thread/start", params, &thread)
+	if err == nil && launch.Delegated {
+		err = c.verifyDelegatedThread(ctx, thread.Thread.ID, thread.Sandbox, thread.ApprovalPolicy, launch.ReadOnly)
+	}
 	return thread, err
+}
+
+func applyThreadLaunch(params map[string]any, launch agent.ThreadLaunch) {
+	if launch.Delegated {
+		params["sandbox"], params["approvalPolicy"] = "workspace-write", "on-request"
+		if launch.ReadOnly {
+			params["sandbox"], params["approvalPolicy"] = "read-only", "never"
+		}
+		params["config"] = map[string]any{"features.multi_agent": false}
+	}
+	if launch.MCPURL != "" {
+		params["developerInstructions"] = launch.Instructions
+		params["config"] = map[string]any{"mcp_servers.sasa": map[string]any{
+			"url": launch.MCPURL, "http_headers": map[string]string{"Authorization": launch.MCPAuthorization},
+			"tool_timeout_sec": 55,
+		}}
+	}
+}
+
+func (c *Client) verifyDelegatedThread(ctx context.Context, id string, rawSandbox, rawApproval json.RawMessage, readOnly bool) error {
+	if id == "" {
+		return &agent.NotSubmittedError{Err: fmt.Errorf("Codex 未返回子会话 ID")}
+	}
+	var sandbox struct {
+		Type          string   `json:"type"`
+		NetworkAccess bool     `json:"networkAccess"`
+		WritableRoots []string `json:"writableRoots"`
+	}
+	var approval string
+	_ = json.Unmarshal(rawSandbox, &sandbox)
+	_ = json.Unmarshal(rawApproval, &approval)
+	if sandbox.NetworkAccess ||
+		(readOnly && (sandbox.Type != "readOnly" || approval != "never")) ||
+		(!readOnly && (sandbox.Type != "workspaceWrite" || approval != "on-request" || len(sandbox.WritableRoots) > 0)) {
+		return &agent.NotSubmittedError{Err: fmt.Errorf("Codex 未确认委派所需的沙箱与审批策略")}
+	}
+	if readOnly {
+		var result struct {
+			Data       []json.RawMessage `json:"data"`
+			NextCursor *string           `json:"nextCursor"`
+		}
+		err := c.Call(ctx, "mcpServerStatus/list", map[string]any{"threadId": id, "detail": "toolsAndAuthOnly"}, &result)
+		if err != nil || len(result.Data) > 0 || result.NextCursor != nil {
+			return &agent.NotSubmittedError{Err: fmt.Errorf("Codex 无法确认只读子会话没有外部 MCP 工具")}
+		}
+	}
+	return nil
 }
 
 func (c *Client) Send(ctx context.Context, threadID, text string) (Turn, error) {

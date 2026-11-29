@@ -108,7 +108,7 @@ func (a *App) activeTasks() []string {
 }
 
 func (a *App) quitTaskPending(s *session) bool {
-	return s.State.Busy || (a.quitTargets[s.id] && (s.recoveryBlocked || s.State.Disconnected))
+	return s.State.Busy || a.delegationCleanupPending(s.id) || (a.quitTargets[s.id] && (s.recoveryBlocked || s.State.Disconnected))
 }
 
 func (a *App) beginQuit() {

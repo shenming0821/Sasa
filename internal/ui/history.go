@@ -43,9 +43,11 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	s.State.Phase, s.State.Error = "正在核验原生历史", ""
 	s.recoveryEpoch++
 	epoch, threadID := s.recoveryEpoch, s.State.ThreadID
+	launch := bound.threadLaunch()
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
+		ctx = agent.WithThreadLaunch(ctx, launch)
 		var resumed agent.ResumedThread
 		var err error
 		if fork != nil {
@@ -164,6 +166,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				}
 			}
 			bound.applySessionBatch(controls)
+			bound.recoverDelegatedTurns(page.Data)
 			s.restoreReading()
 			if s.restoreOffset && !s.hasSavedAnchor() && s.historyCursor != nil {
 				bound.loadOlder()

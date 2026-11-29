@@ -41,7 +41,7 @@ func (a *App) releaseClosedSessions(now time.Time) {
 }
 
 func (a *App) releaseClosedSession(s *session, now time.Time) {
-	if !s.canReleaseRuntime() {
+	if !s.canReleaseRuntime() || a.hasDelegationWork(s.id) {
 		return
 	}
 	bound := a.forSession(s)

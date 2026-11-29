@@ -65,13 +65,23 @@ func (a *App) forkSession() {
 	images := slices.Clone(s.State.DraftImages)
 	threadID, draft, title := s.State.ThreadID, s.State.Draft, s.title()
 	s.forking, s.State.Error = true, ""
+	root.nextSession++
+	newSessionID := root.nextSession
+	launch := agent.ThreadLaunch{}
+	if root.delegation != nil {
+		launch = root.delegation.server.Launch(newSessionID)
+	}
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
+		ctx = agent.WithThreadLaunch(ctx, launch)
 		result, err := backend.ForkThread(ctx, threadID)
 		bound.update(func() {
 			s.forking = false
 			if err != nil {
+				if root.delegation != nil {
+					root.delegation.server.Revoke(newSessionID)
+				}
 				var rpc *agent.RPCError
 				s.forkUncertain = !errors.As(err, &rpc)
 				s.State.Error = "创建聊天分叉失败：" + err.Error()
@@ -87,8 +97,7 @@ func (a *App) forkSession() {
 			}
 			// Register and persist the new native identity before fetching history.
 			// A late result may add a tab, but never replace the user's selection.
-			root.nextSession++
-			branch := &session{kind: s.kind, runtimeKey: s.runtimeKey, id: root.nextSession, State: app.New(result.Cwd), recoveryBlocked: true, open: true}
+			branch := &session{kind: s.kind, runtimeKey: s.runtimeKey, id: newSessionID, State: app.New(result.Cwd), recoveryBlocked: true, open: true}
 			branch.State.Agent = s.kind.Normalized()
 			branch.State.ThreadID, branch.State.Draft = result.ThreadMeta.ID, draft
 			branch.State.DraftImages = images
