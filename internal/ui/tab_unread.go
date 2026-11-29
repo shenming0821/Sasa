@@ -18,10 +18,7 @@ func (a *App) readingSession(s *session) bool {
 		root.settingsOpen || root.viewerOpen || !s.loaded || s.recovering || s.historyLoading {
 		return false
 	}
-	if root.windowFocused != nil {
-		return root.windowFocused()
-	}
-	return root.win == nil || root.win.IsFocused()
+	return root.mainWindowFocused()
 }
 
 func (a *App) markSelectedSessionRead() {

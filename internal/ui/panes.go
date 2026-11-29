@@ -69,8 +69,9 @@ func (a *App) layoutFor(root string) storage.WorkspaceLayout {
 		layout.Focused = layout.Root.ID
 		a.layouts[root] = layout
 	}
+	tabs := a.folderTabs(root)
 	valid := map[string]bool{}
-	for _, tab := range a.folderTabs(root) {
+	for _, tab := range tabs {
 		valid[tab.ID] = true
 	}
 	seen := map[string]bool{}
@@ -94,7 +95,7 @@ func (a *App) layoutFor(root string) storage.WorkspaceLayout {
 			}
 		}
 	}
-	for _, tab := range a.folderTabs(root) {
+	for _, tab := range tabs {
 		if !seen[tab.ID] {
 			focused.Tabs = append(focused.Tabs, tab.ID)
 		}

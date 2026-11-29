@@ -59,7 +59,7 @@ func TestThinkingShimmerAndReducedMotion(t *testing.T) {
 			t.Run(fmt.Sprintf("dark=%v/reduce=%v", dark, reduce), func(t *testing.T) {
 				tt := native.NewTester(func(c *native.Context) {
 					native.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-						thinkingIndicator(c)
+						(&App{}).thinkingIndicator(c)
 					})
 				}, 200, 60)
 				tt.SetDark(dark)
@@ -72,6 +72,46 @@ func TestThinkingShimmerAndReducedMotion(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestShimmerFrameRateFollowsWindowFocus(t *testing.T) {
+	for _, name := range []string{"正在思考", "正在执行命令"} {
+		t.Run(name, func(t *testing.T) {
+			focused := true
+			a := &App{settingsState: settingsState{windowFocused: func() bool { return focused }}}
+			frames := 0
+			tt := native.NewTester(func(c *native.Context) {
+				frames++
+				if name == "正在思考" {
+					a.thinkingIndicator(c)
+				} else {
+					a.processDisclosure(c, name, name, nil, nil, true, nil, nil)
+				}
+			}, 240, 60)
+
+			frames = 0
+			tt.Advance(time.Second)
+			if frames < 29 || frames > 30 {
+				t.Fatalf("focused window rendered %d frames in one second, want about 30", frames)
+			}
+
+			focused = false
+			tt.Frame()
+			frames = 0
+			tt.Advance(2 * time.Second)
+			if frames != 0 || !tt.HasText(name) {
+				t.Fatalf("unfocused window rendered %d frames, status visible=%v", frames, tt.HasText(name))
+			}
+
+			focused = true
+			tt.Frame()
+			frames = 0
+			tt.Advance(time.Second)
+			if frames < 29 || frames > 30 {
+				t.Fatalf("refocused window rendered %d frames in one second, want about 30", frames)
+			}
+		})
 	}
 }
 
@@ -111,7 +151,7 @@ func TestThinkingAnimationStaysInsideSingleTextGlyphs(t *testing.T) {
 			animated := native.NewTester(func(c *native.Context) {
 				applyFontTheme(c)
 				native.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-					thinkingIndicator(c)
+					(&App{}).thinkingIndicator(c)
 				})
 			}, 200, 60)
 			animated.SetDark(dark)

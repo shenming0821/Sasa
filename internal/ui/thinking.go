@@ -28,20 +28,22 @@ func (a *App) thinking() bool {
 	return false
 }
 
-func thinkingIndicator(c *native.Context) {
-	shimmerText(c, "正在思考", 15).AlignSelf(native.Start)
+func (a *App) thinkingIndicator(c *native.Context) {
+	a.shimmerText(c, "正在思考", 15).AlignSelf(native.Start)
 }
 
 // shimmerText gives running process labels the same moving highlight as the
 // waiting indicator; reduce motion keeps the plain muted text.
-func shimmerText(c *native.Context, label string, size float32) native.Element {
+func (a *App) shimmerText(c *native.Context, label string, size float32) native.Element {
 	t := c.Theme()
 	base, highlight := shimmerColors(t)
-	if c.Preferences().ReduceMotion {
+	if c.Preferences().ReduceMotion || !a.mainWindowFocused() {
 		return native.Text(c, label).FontSize(size).TextColor(base)
 	}
 	indicator := native.Box(c)
-	phase := indicator.Loop("shimmer", 1800*time.Millisecond, native.Linear)
+	const period = 1800 * time.Millisecond
+	c.After(time.Second / 30)
+	phase := float32(c.Now().UnixNano()%int64(period)) / float32(period)
 	const halfWidth float32 = 18
 	width, _ := c.MeasureText(0, native.Span{Text: label, Size: size})
 	center := phase*(width+4*halfWidth) - 2*halfWidth

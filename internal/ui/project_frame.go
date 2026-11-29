@@ -9,9 +9,10 @@ import (
 // Only live for one sidebar render. History and repository changes are picked
 // up on the next frame without maintaining an application-wide invalidation key.
 type projectFrame struct {
-	paths    map[string]*project.Worktree
-	owners   map[string]*project.Worktree
-	sessions map[string][]*session
+	paths      map[string]*project.Worktree
+	owners     map[string]*project.Worktree
+	sessions   map[string][]*session
+	tabFolders map[string]bool
 }
 
 func (a *App) beginProjectFrame() func() {
@@ -66,4 +67,20 @@ func (a *App) indexedWorktreeSessions(path string) []*session {
 		}
 	}
 	return frame.sessions[path]
+}
+
+func (a *App) projectFolderHasTabs(path string) bool {
+	frame := a.projectFrame
+	if frame == nil {
+		return len(a.folderTabs(path)) > 0
+	}
+	if frame.tabFolders == nil {
+		frame.tabFolders = make(map[string]bool)
+		for _, tab := range a.tabs {
+			if folder, valid := a.tabFolder(tab); valid {
+				frame.tabFolders[folder] = true
+			}
+		}
+	}
+	return frame.tabFolders[path]
 }

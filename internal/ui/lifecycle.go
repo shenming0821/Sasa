@@ -133,7 +133,17 @@ func (a *App) beginQuit() {
 	}
 }
 
+func (a *App) mainWindowFocused() bool {
+	root := a.application()
+	if root.windowFocused != nil {
+		return root.windowFocused()
+	}
+	return root.win == nil || root.win.IsFocused()
+}
+
 func (a *App) installLifecycle() {
+	a.win.OnFocus(a.win.Invalidate)
+	a.win.OnBlur(a.win.Invalidate)
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if !a.quitting {
 			e.PreventDefault()

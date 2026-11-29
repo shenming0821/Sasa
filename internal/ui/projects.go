@@ -327,14 +327,13 @@ func (a *App) repositoryRow(c *native.Context, repo project.Repository) {
 					// also stays while the folder keeps open tabs, so
 					// the list shows which folders hold pages.
 					hovered := b.Hovered()
-					hasTabs := len(a.folderTabs(w.Path)) > 0
 					var pill, fill float32
 					switch {
 					case on:
 						pill, fill = 20, 0.30
 					case hovered:
 						pill, fill = 8, 0.22
-					case hasTabs:
+					case a.projectFolderHasTabs(w.Path):
 						pill = 8
 					}
 					pill = b.Animate("pill", pill, 160*time.Millisecond)

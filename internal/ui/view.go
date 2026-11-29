@@ -290,7 +290,7 @@ func (a *App) conversation(c *native.Context) {
 			gap := conversationSpacing(rows, i)
 			if i == len(messages) {
 				native.Column(c).FillWidth().Padding(gap, 0, 0, 0).Children(func() {
-					readingColumn(c, func() { thinkingIndicator(c) })
+					readingColumn(c, func() { a.thinkingIndicator(c) })
 				})
 			} else {
 				row := native.Column(c).FillWidth().Bind(a.rowHandle(messages[i].ID))

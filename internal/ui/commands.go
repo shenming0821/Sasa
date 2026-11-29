@@ -207,7 +207,7 @@ func (a *App) processDisclosure(c *native.Context, label, text string, open *boo
 	theme := c.Theme()
 	caption := func() native.Element {
 		if live {
-			return shimmerText(c, text, 13).FontWeight(400)
+			return a.shimmerText(c, text, 13).FontWeight(400)
 		}
 		return native.Text(c, text).FontSize(13).FontWeight(400).TextColor(theme.TextMuted)
 	}

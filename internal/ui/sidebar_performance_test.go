@@ -42,6 +42,10 @@ func BenchmarkSidebarDisclosure(b *testing.B) {
 	for _, count := range []int{10, 100} {
 		b.Run(fmt.Sprintf("Worktrees%d", count), func(b *testing.B) {
 			a := sidebarLoadFixture(count, 258)
+			for _, s := range a.sessions[:64] {
+				s.open = true
+				a.tabs = append(a.tabs, storage.Tab{ID: sessionTabID(s.id), Kind: "session", SessionID: s.id})
+			}
 			tt := native.NewTester(a.sidebar, 260, 760)
 			frame := 0
 			b.ReportAllocs()
@@ -106,5 +110,28 @@ func TestProjectFramePicksUpSessionChanges(t *testing.T) {
 	got := a.worktreeSessions(w)
 	if len(got) == 0 || got[0] != latest || slices.Contains(got, moved) {
 		t.Fatal("next frame did not pick up a moved or newly created session")
+	}
+}
+
+func TestProjectFramePicksUpFolderTabChanges(t *testing.T) {
+	a := sidebarLoadFixture(2, 8)
+	first, second := a.repositories[0].Worktrees[0], a.repositories[0].Worktrees[1]
+	target := a.sessions[0]
+	target.open = true
+	a.tabs = []storage.Tab{
+		{Kind: "session", SessionID: target.id, Workspace: second.Path},
+		{Kind: "file", Workspace: second.Path},
+	}
+
+	end := a.beginProjectFrame()
+	if !a.projectFolderHasTabs(first.Path) || !a.projectFolderHasTabs(second.Path) {
+		t.Fatal("open session and file should each mark their own folder")
+	}
+	end()
+
+	target.open = false
+	defer a.beginProjectFrame()()
+	if a.projectFolderHasTabs(first.Path) || !a.projectFolderHasTabs(second.Path) {
+		t.Fatal("closed session should stop marking its folder while the file stays open")
 	}
 }
