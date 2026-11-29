@@ -284,7 +284,10 @@ func (a *App) loadDiskComparison(source, d *filePage) {
 	})
 }
 func (a *App) tabTitle(tab storage.Tab) string {
-	if tab.Kind == "empty" || tab.Kind == "terminal" {
+	if tab.Kind == "terminal" {
+		return "终端"
+	}
+	if tab.Kind == "empty" {
 		return "新标签页"
 	}
 	if tab.Kind == "session" {

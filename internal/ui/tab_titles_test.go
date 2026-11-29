@@ -28,14 +28,17 @@ func TestNewTabTitlesMatchAcrossContentTypes(t *testing.T) {
 			native.Column(c).Fill().Children(func() { a.sessionTabs(c, true, true) })
 		})
 	}, 1200, 80)
-	count := 0
+	count, terminals := 0, 0
 	for _, text := range tester.Texts() {
 		if text == "新标签页" {
 			count++
 		}
+		if text == "终端" {
+			terminals++
+		}
 	}
-	if count != 4 {
-		t.Fatalf("expected four matching initial tab titles, got %d: %v", count, tester.Texts())
+	if count != 3 || terminals != 1 {
+		t.Fatalf("expected three new tabs and one terminal title, got %d/%d: %v", count, terminals, tester.Texts())
 	}
 	for _, kind := range []agent.AgentKind{agent.Codex, agent.Claude} {
 		if _, found := tester.Find("会话 Agent " + kind.String()); !found {
