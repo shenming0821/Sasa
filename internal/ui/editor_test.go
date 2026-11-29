@@ -42,13 +42,19 @@ func p4App(t *testing.T) (*App, chan func(), string) {
 func p4Wait(t *testing.T, tt *native.Tester, queue chan func(), condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
+	var nextFrame time.Time
 	for time.Now().Before(deadline) {
+		callbackRan := false
 		select {
 		case fn := <-queue:
 			fn()
+			callbackRan = true
 		default:
 		}
-		tt.Frame()
+		if callbackRan || tt.FramePending() || !time.Now().Before(nextFrame) {
+			tt.Frame()
+			nextFrame = time.Now().Add(time.Second / 60)
+		}
 		if condition() {
 			return
 		}

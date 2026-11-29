@@ -805,11 +805,11 @@ func TestGitOccupiedBranchReportsSwitchFailureAndPreservesWorkspace(t *testing.T
 	original.State.Draft = "保留原工作区的输入"
 	w.gitMessage = "fix: original workspace"
 	tt := native.NewTester(a.view, 1600, 900)
+	tt.SetPreferences(native.Preferences{ReduceMotion: true, TextScale: 1})
 	p4Wait(t, tt, q, func() bool { return !w.gitLoading && len(a.branchCatalog(root).branches) == 2 })
 	if err := tt.Click("选择 Git 分支"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(200 * time.Millisecond)
 	if tt.HasText("other · 打开工作区") {
 		t.Fatal("branch row shows a workspace action")
 	}
@@ -830,7 +830,6 @@ func TestGitOccupiedBranchReportsSwitchFailureAndPreservesWorkspace(t *testing.T
 	if err := tt.Click("选择 Git 分支"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(200 * time.Millisecond)
 	if err := tt.Click("切换分支 available"); err != nil {
 		t.Fatal(err)
 	}

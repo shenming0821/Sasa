@@ -36,6 +36,7 @@ func TestGitBranchPickerOverlayLayout(t *testing.T) {
 					a.gitBranchPickerView(c)
 				}, width, 650)
 				tester.SetDark(dark)
+				tester.SetPreferences(native.Preferences{ReduceMotion: true, TextScale: 1})
 				before, found := tester.Find("Git 提交信息")
 				if !found {
 					t.Fatal("missing commit input")
@@ -43,7 +44,6 @@ func TestGitBranchPickerOverlayLayout(t *testing.T) {
 				if err := tester.Click("选择 Git 分支"); err != nil {
 					t.Fatal(err)
 				}
-				tester.Advance(200 * time.Millisecond)
 				dialog, found := tester.Find("切换分支")
 				if !found || dialog.W <= 0 || dialog.W > 560 || dialog.W > float32(width)*.92+1 ||
 					dialog.Y < 45 || dialog.Y > 47 || absFloat32(dialog.X+dialog.W/2-float32(width)/2) > 1 {
@@ -80,7 +80,6 @@ func TestGitBranchPickerOverlayLayout(t *testing.T) {
 				if err := tester.Click("选择 Git 分支"); err != nil {
 					t.Fatal(err)
 				}
-				tester.Advance(200 * time.Millisecond)
 				tester.ClickAt(float32(width)/2, 10)
 				if a.branchPicker != nil {
 					t.Fatal("outside click did not close the overlay")
