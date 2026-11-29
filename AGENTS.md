@@ -13,9 +13,11 @@ Sasa 使用 Go + MyGo Native UI，macOS 优先，接入 Codex 与 Claude Code �
 ## 开发、验证与交付
 
 - **开发、修复**：独立任务先在主目录执行 `./scripts/task-worktree create <任务名>`，所有代码修改和相关测试都在任务 worktree 完成。同一需求的反馈继续用原目录，回收后再建。修改默认留在工作区，完成后报告“开发完成，待集成验收”。
-- **「验证」**：在主目录执行 `./scripts/preview-task <任务名>`，用公共 `bin/Sasa Preview.app` 做集成验收，报告构建 ID、结果和未验证项。任务分支保持独立，主目录原有修改和暂存状态保留。自动化和真实 Runtime 需要原生窗口时共用这一个 Preview。验收完成后退出 `Sasa Preview.app`。
+- **「验证」或「验收」**：在主目录执行 `./scripts/preview-task <任务名>`，用公共 `bin/Sasa Preview.app` 做集成验收，报告构建 ID、结果和未验证项。任务分支保持独立，主目录原有修改和暂存状态保留。自动化和真实 Runtime 需要原生窗口时共用这一个 Preview。验收完成后退出 `Sasa Preview.app`。
 - **「更新本地」**：在本次确认的交付范围内提交源码，将交接的任务分支 rebase 到主分支并快进合入，用 `./scripts/task-worktree integrated <任务名>` 登记。核对最终源码和公共 Preview 验收结果，按构建 ID 安装到本机 `/Applications/Sasa.app`，下次启动生效。成功安装后回收已交付任务目录，清理本次开发和验收产生的临时残留。
 - **「发布」**：核对 `/Applications/Sasa.app` 已安装的正式版构建 ID、晋升回执和签名，用该构建打包并发布到 `shenming0821/Sasa` 的 GitHub Releases，核验公开更新清单和下载包。以该构建为交付范围，后续源码改动留待下一次更新本地。
+
+每个阶段收尾时，简报结果，并用一句话指出当前可执行的下一步。开发完成提示「验收」，验收通过提示「更新本地」，安装完成提示重启生效，需对外交付时提示「发布」。已有授权时直接继续。遇到阻塞时说明下一步如何解除。
 
 操作细节见[并行开发](docs/parallel-development.md)和[发布说明](docs/subsystems/releases.md)。
 
