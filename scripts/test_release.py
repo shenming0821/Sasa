@@ -195,6 +195,18 @@ class ReleaseTests(unittest.TestCase):
         with (self.app / 'Contents/Info.plist').open('rb') as handle:
             self.assertEqual(plistlib.load(handle)['CFBundleIdentifier'], 'com.shenming.sasa')
 
+    def test_default_promotion_and_rollback_retire_old_command_link(self):
+        command = self.bin / 'sasa'
+        command.symlink_to('Sasa.app/Contents/MacOS/Sasa')
+        with patch.multiple(release, DEFAULT_APP=self.app, DEFAULT_DATA=self.data):
+            release.promote(self.build_id, self.app, self.data)
+            self.assertFalse(command.exists())
+            self.assertFalse(command.is_symlink())
+            release.rollback(self.app, self.data, 1, platform=FakePlatform())
+            self.assertFalse(command.exists())
+            self.assertFalse(command.is_symlink())
+        self.assertEqual((self.bin / 'Sasa.app').resolve(), self.app.resolve())
+
     def test_preview_reuses_one_bundle_across_restart_replacement_and_promotion(self):
         with patch.object(release, 'SUPPORT', self.root), patch.object(release, 'MacOS') as platform:
             release.run_preview(self.build_id, 1)

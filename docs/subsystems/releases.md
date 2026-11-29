@@ -6,7 +6,7 @@
 
 | 项目 | 正式版 | Preview |
 |---|---|---|
-| 应用 | `/Applications/Sasa.app`；入口 `bin/Sasa.app`、`bin/sasa` | `bin/Sasa Preview.app` |
+| 应用 | `/Applications/Sasa.app`；入口 `bin/Sasa.app` | `bin/Sasa Preview.app` |
 | Bundle ID 与签名标识 | `com.shenming.sasa` | `com.shenming.sasa.preview` |
 | 默认数据目录 | `~/Library/Application Support/Sasa` | `~/Library/Application Support/Sasa Preview` |
 | Codex 原生目录 | `CODEX_HOME`，未设置时 `~/.codex` | `<Preview 数据目录>/runtimes/codex` |
@@ -59,7 +59,7 @@ Preview 启动和回退重开通过 macOS Launch Services（`/usr/bin/open -n -a
 1. 验证候选，准备并签名完整正式版应用包。
 2. 备份应用数据与上一版应用。SQLite 通过 backup API 创建一致性备份并执行 `quick_check`，草稿、附件和其他应用数据随备份保存；不取得数据锁，运行中的正式版可继续持有。
 3. 在同一文件系统中移动完整应用目录。正在运行的实例持有旧应用 inode 不受影响，下次启动自然进入新版；首次从旧 `bin/Sasa.app` 迁移时旧应用复制为上一版恢复来源。
-4. 回执记录 `installed` 与安装文件清单，`latest.json` 指向本次事务。登记应用后，默认位置发布将旧 `bin/Sasa.app` 实体移到 `bin/.stable-backups/<事务ID>/Sasa.app`，移除 `bin/Sasa.app`、`bin/sasa` 和 `/Applications/Sasa.app` 的旧符号链接，仅保留 `bin/Sasa.app` 与 `bin/sasa` 启动入口。入口整理仅随真实默认位置发布执行，普通构建与隔离验收保持原入口。
+4. 回执记录 `installed` 与安装文件清单，`latest.json` 指向本次事务。默认位置安装与回退维护 `bin/Sasa.app` 应用入口，并清理旧的 `bin/sasa` 软链接。
 
 正常发布沿用正式版自己的数据，不合并 Preview 会话或设置。晋升不验证新版可启动（同一程序已在 Preview 验收中运行过），安装后如需撤回经 `./scripts/rollback` 回退；目录交换失败时自动还原上一版应用。异常断电或进程强制终止时，依据事务目录的 `receipt.json`、`previous.app`、`data-before/` 接续人工恢复；当前不提供跨进程崩溃后的自动事务重放。
 

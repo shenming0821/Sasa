@@ -440,18 +440,15 @@ def validate_destination(app, data):
                 raise RuntimeError('目标位置已有其他应用，请选择 Sasa 正式版位置。')
 
 
-def point_installed_entries(app, transaction):
+def point_installed_entries(app):
     if LEGACY_APP != app and LEGACY_APP.is_symlink() and LEGACY_APP.resolve() == app.resolve():
         LEGACY_APP.unlink()
     named = BIN / 'Sasa.app'
     if not named.exists() and not named.is_symlink():
         named.symlink_to(app, target_is_directory=True)
-    target = 'Sasa.app/' + application_executable(app).relative_to(app).as_posix()
     command = BIN / 'sasa'
     if command.is_symlink() and os.readlink(command) == 'Sasa.app/Contents/MacOS/Sasa':
         command.unlink()
-    if not command.exists() and not command.is_symlink():
-        command.symlink_to(target)
 
 
 def promote(build_id, app, data, check=False):
@@ -503,7 +500,7 @@ def promote(build_id, app, data, check=False):
             print(f'正式版已就位，启动服务注册失败：{error}。', file=sys.stderr)
         if app == DEFAULT_APP and data == DEFAULT_DATA:
             try:
-                point_installed_entries(app, work.name)
+                point_installed_entries(app)
                 if app != LEGACY_APP and LEGACY_APP.exists() and not LEGACY_APP.is_symlink():
                     LEGACY_APP.rename(work / 'legacy-installed.app')
             except OSError as alias_error:
@@ -553,7 +550,7 @@ def rollback(app, data, timeout, restore=False, platform=None):
         write_json(work / 'receipt.json', receipt)
         register(app)
         if app == DEFAULT_APP and data == DEFAULT_DATA:
-            point_installed_entries(app, work.name)
+            point_installed_entries(app)
         platform.reopen(app, data, work)
         print(f'已恢复上一版：{app}\n恢复记录：{work}')
 
