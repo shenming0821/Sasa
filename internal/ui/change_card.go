@@ -177,15 +177,17 @@ func (a *App) openTurnReview(messages []*app.Message, summary app.ChangeSummary,
 	if selected < 0 || selected >= len(summary.Files) {
 		return
 	}
-	root := a.workspaceRoot(a.State.Cwd)
+	owner := a.session
+	a = a.application()
+	root := a.workspaceRoot(owner.State.Cwd)
 	if !filepath.IsAbs(root) {
 		root = filepath.Dir(summary.Files[selected].Path)
 	}
 	if !filepath.IsAbs(root) {
-		a.State.Error = "此历史记录缺少工作目录，无法打开差异"
+		owner.State.Error = "此历史记录缺少工作目录，无法打开差异"
 		return
 	}
-	id := "turn-diff-" + editor.RecoveryID(root, fmt.Sprintf("%d:%s", a.session.id, messages[0].ID))
+	id := "turn-diff-" + editor.RecoveryID(root, fmt.Sprintf("%d:%s", owner.id, messages[0].ID))
 	if a.files == nil {
 		a.files = map[string]*filePage{}
 	}

@@ -86,6 +86,7 @@ type App struct {
 	root               *App
 	store              *storage.Store
 	delegation         *delegationState
+	delegationPanel    delegationPanelState
 	lastSaved          []byte
 	storageError       string
 	historyOpen        bool
@@ -235,7 +236,7 @@ func (a *App) canComposeTask() bool {
 		return false
 	}
 	_, delegated := a.activeDelegation()
-	return (a.delegationDispatch || a.open && !delegated) && a.sessionBackend() != nil && !a.releasing && !a.editPreparing && !a.application().quitting && !a.application().fileQuitPending && !a.application().quitStopping && !a.State.Stopping() && !a.State.Disconnected && !a.recovering && !a.recoveryBlocked && !a.writerOccupied && !a.forking &&
+	return (a.delegationDispatch || (a.open || a.sideVisible) && !delegated) && a.sessionBackend() != nil && !a.releasing && !a.editPreparing && !a.application().quitting && !a.application().fileQuitPending && !a.application().quitStopping && !a.State.Stopping() && !a.State.Disconnected && !a.recovering && !a.recoveryBlocked && !a.writerOccupied && !a.forking &&
 		!a.imagesImporting && a.State.Cwd != ""
 }
 
@@ -524,7 +525,7 @@ func (a *App) abortBeforeTurn(text string, err error) {
 	a.State.Error, a.State.Phase = "会话状态未能保存，本次未发送："+err.Error(), "未发送"
 	a.editSendFailed()
 	_, delegatedNotice := a.delegationNotice(text)
-	if !delegatedNotice && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !delegatedNotice && a.delegationQuestionLabel(text) == "" && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
@@ -566,7 +567,7 @@ func (a *App) applySubmissionFailure(sequence int, text string, err error, turnS
 	}
 	a.editSendFailed()
 	_, delegatedNotice := a.delegationNotice(text)
-	if !delegatedNotice && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !delegatedNotice && a.delegationQuestionLabel(text) == "" && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
@@ -657,6 +658,7 @@ func (a *App) applyBatch(batch []agent.Event) {
 	for _, s := range a.sessions {
 		a.forSession(s).applySessionBatch(batch)
 	}
+	a.updateNativeSubagentPanel(batch)
 	a.releaseClosedSessions(time.Now())
 	a.progressDelegations()
 	for _, event := range batch {

@@ -12,15 +12,16 @@ import (
 )
 
 type delegationTimelineItem struct {
-	task delegation.Task
-	call *app.Tool
+	task   delegation.Task
+	call   *app.Tool
+	native *nativeSubagent
 }
 
 func (a *App) delegationNoticeText(message *app.Message) string {
 	if task, ok := a.delegationNotice(message.Text); ok {
 		return "子任务「" + task.Title + "」" + delegationStatusLabel(task)
 	}
-	return ""
+	return a.delegationQuestionLabel(message.Text)
 }
 
 func (a *App) delegationNoticeTexts(messages []*app.Message) map[*app.Message]string {
@@ -101,9 +102,10 @@ func (s *session) scrollToInteraction(request *app.Interaction) {
 	}
 }
 
-func (a *App) openDelegationInteraction(item delegationInteraction) {
-	a.application().selectSession(item.child)
+func (a *App) openDelegationInteraction(c *native.Context, item delegationInteraction) {
+	a.openDelegationChild(item.child)
 	item.child.scrollToInteraction(item.request)
+	c.Invalidate()
 }
 
 func (a *App) delegationAttention(c *native.Context, pending []delegationInteraction) {
@@ -122,13 +124,13 @@ func (a *App) delegationAttention(c *native.Context, pending []delegationInterac
 							FontSize(12).TextColor(c.Theme().TextMuted)
 						if !item.request.Active() {
 							if actionButton(ctx, "打开子会话核验").Clicked() {
-								a.openDelegationInteraction(item)
+								a.openDelegationInteraction(ctx, item)
 							}
 							return
 						}
 						if item.question() {
 							if actionButton(ctx, "回答子任务提问").Clicked() {
-								a.openDelegationInteraction(item)
+								a.openDelegationInteraction(ctx, item)
 							}
 							return
 						}
@@ -155,16 +157,19 @@ func (a *App) delegationAttention(c *native.Context, pending []delegationInterac
 
 func (a *App) delegationTimeline(rows []conversationRow) map[int][]delegationTimelineItem {
 	state := a.application().delegation
-	if state == nil || a.State.ThreadID == "" {
+	if a.State.ThreadID == "" {
 		return nil
 	}
 	var tasks []delegation.Task
-	for _, task := range state.tasks {
-		if task.Parent == a.id && task.ParentThread == a.State.ThreadID && task.ParentTurn != "" {
-			tasks = append(tasks, task)
+	if state != nil {
+		for _, task := range state.tasks {
+			if task.Parent == a.id && task.ParentThread == a.State.ThreadID && task.ParentTurn != "" {
+				tasks = append(tasks, task)
+			}
 		}
 	}
-	if len(tasks) == 0 {
+	nativeAgents := a.nativeSubagents()
+	if len(tasks) == 0 && len(nativeAgents) == 0 {
 		return nil
 	}
 	anchors := make(map[string]int)
@@ -200,6 +205,12 @@ func (a *App) delegationTimeline(rows []conversationRow) map[int][]delegationTim
 		}
 		item := delegationTimelineItem{task: task, call: calls[callKey{turn: task.ParentTurn, task: task.ID}]}
 		items[index] = append(items[index], item)
+	}
+	for _, child := range nativeAgents {
+		if index, exists := anchors[child.turn]; exists {
+			item := delegationTimelineItem{task: child.task, native: &child, call: child.call}
+			items[index] = append(items[index], item)
+		}
 	}
 	return items
 }
@@ -287,7 +298,7 @@ func (a *App) delegationTimelineCards(c *native.Context, rowID string, items []d
 						SingleLine().MinWidth(0).TextColor(c.Theme().TextMuted)
 				})
 				if firstPending != nil && actionButton(group, "定位子任务待办").Clicked() {
-					a.openDelegationInteraction(*firstPending)
+					a.openDelegationInteraction(group, *firstPending)
 				}
 			})
 			parts.Panel(func() {
@@ -369,10 +380,16 @@ func (a *App) delegationTimelineCard(c *native.Context, item delegationTimelineI
 		if excerpt := conversationExcerpt(summary, 180); excerpt != "" {
 			native.Text(c, excerpt).FillWidth().MaxLines(2).FontSize(12).TextColor(theme.TextMuted)
 		}
-		if child != nil || !task.Terminal() && task.Status != delegation.Cancelling || task.Delivery == "blocked" {
+		if item.native != nil {
+			if actionButton(c.Key("open-native"), "打开子代理").Clicked() {
+				a.openNativeSubagent(*item.native)
+				c.Invalidate()
+			}
+		} else if child != nil || !task.Terminal() && task.Status != delegation.Cancelling || task.Delivery == "blocked" {
 			native.Row(c).FillWidth().Gap(8).Children(func() {
 				if child != nil && actionButton(c.Key("open"), "打开子会话").Clicked() {
-					root.selectSession(child)
+					a.openDelegationChild(child)
+					c.Invalidate()
 				}
 				stopLabel := "停止子任务"
 				if task.CleanupTurnStatus != "" {

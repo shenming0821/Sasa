@@ -336,32 +336,72 @@ func (c *Client) StartThread(ctx context.Context, cwd string) (Thread, error) {
 	var thread Thread
 	params := map[string]any{"cwd": cwd}
 	launch := agent.ThreadLaunchFrom(ctx)
-	applyThreadLaunch(params, launch)
-	err := c.Call(ctx, "thread/start", params, &thread)
+	disabled, err := c.applyThreadLaunch(ctx, params, launch)
+	if err != nil {
+		return thread, err
+	}
+	err = c.Call(ctx, "thread/start", params, &thread)
 	if err == nil && launch.Delegated {
-		err = c.verifyDelegatedThread(ctx, thread.Thread.ID, thread.Sandbox, thread.ApprovalPolicy, launch.ReadOnly)
+		err = c.verifyDelegatedThread(ctx, thread.Thread.ID, thread.Sandbox, thread.ApprovalPolicy, launch, disabled)
+		if err != nil && thread.Thread.ID != "" {
+			_, _ = c.ReleaseIdleThread(ctx, thread.Thread.ID)
+		}
 	}
 	return thread, err
 }
 
-func applyThreadLaunch(params map[string]any, launch agent.ThreadLaunch) {
+func (c *Client) applyThreadLaunch(ctx context.Context, params map[string]any, launch agent.ThreadLaunch) (map[string]bool, error) {
+	config := map[string]any{}
+	servers := map[string]any{}
+	var disabled map[string]bool
 	if launch.Delegated {
 		params["sandbox"], params["approvalPolicy"] = "workspace-write", "on-request"
 		if launch.ReadOnly {
 			params["sandbox"], params["approvalPolicy"] = "read-only", "never"
+			cwd, _ := params["cwd"].(string)
+			if id, ok := params["threadId"].(string); cwd == "" && ok {
+				thread, err := c.ReadThreadMeta(ctx, id)
+				if err != nil || thread.ID != id || thread.Cwd == "" {
+					return nil, &agent.NotSubmittedError{Err: fmt.Errorf("Codex 无法确认只读子会话的工作目录")}
+				}
+				cwd = thread.Cwd
+			}
+			var effective struct {
+				Config struct {
+					MCPServers map[string]json.RawMessage `json:"mcp_servers"`
+				} `json:"config"`
+			}
+			if err := c.Call(ctx, "config/read", map[string]any{"cwd": cwd, "includeLayers": false}, &effective); err != nil {
+				return nil, &agent.NotSubmittedError{Err: fmt.Errorf("读取 Codex 的 MCP 配置失败：%w", err)}
+			}
+			disabled = make(map[string]bool, len(effective.Config.MCPServers))
+			for name := range effective.Config.MCPServers {
+				if name == "sasa" && launch.MCPURL != "" {
+					return nil, &agent.NotSubmittedError{Err: fmt.Errorf("Codex 配置中的 MCP 名称 sasa 与本机委派冲突")}
+				}
+				disabled[name] = true
+				servers[name] = map[string]bool{"enabled": false}
+			}
 		}
-		params["config"] = map[string]any{"features.multi_agent": false}
+		config["features.multi_agent"] = false
 	}
 	if launch.MCPURL != "" {
 		params["developerInstructions"] = launch.Instructions
-		params["config"] = map[string]any{"mcp_servers.sasa": map[string]any{
+		servers["sasa"] = map[string]any{
 			"url": launch.MCPURL, "http_headers": map[string]string{"Authorization": launch.MCPAuthorization},
 			"tool_timeout_sec": 55,
-		}}
+		}
 	}
+	if len(servers) != 0 {
+		config["mcp_servers"] = servers
+	}
+	if len(config) != 0 {
+		params["config"] = config
+	}
+	return disabled, nil
 }
 
-func (c *Client) verifyDelegatedThread(ctx context.Context, id string, rawSandbox, rawApproval json.RawMessage, readOnly bool) error {
+func (c *Client) verifyDelegatedThread(ctx context.Context, id string, rawSandbox, rawApproval json.RawMessage, launch agent.ThreadLaunch, disabled map[string]bool) error {
 	if id == "" {
 		return &agent.NotSubmittedError{Err: fmt.Errorf("Codex 未返回子会话 ID")}
 	}
@@ -373,6 +413,7 @@ func (c *Client) verifyDelegatedThread(ctx context.Context, id string, rawSandbo
 	var approval string
 	_ = json.Unmarshal(rawSandbox, &sandbox)
 	_ = json.Unmarshal(rawApproval, &approval)
+	readOnly := launch.ReadOnly
 	if sandbox.NetworkAccess ||
 		(readOnly && (sandbox.Type != "readOnly" || approval != "never")) ||
 		(!readOnly && (sandbox.Type != "workspaceWrite" || approval != "on-request" || len(sandbox.WritableRoots) > 0)) {
@@ -380,11 +421,23 @@ func (c *Client) verifyDelegatedThread(ctx context.Context, id string, rawSandbo
 	}
 	if readOnly {
 		var result struct {
-			Data       []json.RawMessage `json:"data"`
-			NextCursor *string           `json:"nextCursor"`
+			Data []struct {
+				Name  string
+				Tools map[string]json.RawMessage
+			} `json:"data"`
+			NextCursor *string `json:"nextCursor"`
 		}
 		err := c.Call(ctx, "mcpServerStatus/list", map[string]any{"threadId": id, "detail": "toolsAndAuthOnly"}, &result)
-		if err != nil || len(result.Data) > 0 || result.NextCursor != nil {
+		validServers := err == nil && result.NextCursor == nil
+		sasaReady := launch.MCPURL == ""
+		for _, server := range result.Data {
+			if server.Name == "sasa" && launch.MCPURL != "" {
+				sasaReady = server.Tools["delegate_task"] != nil
+			} else if !disabled[server.Name] || len(server.Tools) != 0 {
+				validServers = false
+			}
+		}
+		if !validServers || !sasaReady {
 			return &agent.NotSubmittedError{Err: fmt.Errorf("Codex 无法确认只读子会话没有外部 MCP 工具")}
 		}
 	}

@@ -108,7 +108,7 @@ func (a *App) maintenanceDelay(now time.Time) time.Duration {
 		}
 	}
 	for _, s := range a.sessions {
-		if s.stopOnClose && !s.open && s.State.Busy {
+		if s.stopOnClose && !s.open && !s.sideVisible && s.State.Busy {
 			delay = min(delay, time.Second)
 		}
 		if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) {

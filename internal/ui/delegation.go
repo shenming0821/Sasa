@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,7 @@ type delegationState struct {
 	preparing map[string]context.CancelFunc
 	recovered map[int]bool
 	cleaning  map[string]bool
+	questions map[string]bool
 	workers   sync.WaitGroup
 }
 
@@ -61,6 +64,8 @@ func (a *App) startDelegation() error {
 		switch {
 		case task.CleanupTurnStatus != "":
 			task.Status, task.Summary = delegation.Unknown, "后台命令退出待核验。"
+		case task.BranchStatus != "":
+			task.Status = delegation.Running
 		case !task.Terminal() && task.ChildThread == "" && (child == nil || child.State.ThreadID == ""):
 			task.Status, task.Summary = delegation.Failed, "Sasa 在子会话提交前退出。请检查已准备的工作树。"
 			if task.Delivery == "" {
@@ -84,14 +89,25 @@ func (a *App) startDelegation() error {
 }
 
 func (a *App) threadLaunch() agent.ThreadLaunch {
-	state := a.application().delegation
+	root := a.application()
+	state := root.delegation
 	if state == nil {
 		return agent.ThreadLaunch{}
 	}
+	hasTasks := false
 	for _, task := range state.tasks {
 		if task.Child == a.id {
-			return agent.ThreadLaunch{Delegated: true, ReadOnly: task.ReadOnly}
+			launch := state.server.Launch(a.id)
+			launch.Delegated, launch.ReadOnly = true, task.ReadOnly
+			if task.Role != "" && task.Role != "general" {
+				launch.Instructions += "\nYour role for this delegated task is " + task.Role + "."
+			}
+			return launch
 		}
+		hasTasks = hasTasks || task.Parent == a.id
+	}
+	if root.preferences.DelegationDisabled && !hasTasks {
+		return agent.ThreadLaunch{}
 	}
 	return state.server.Launch(a.id)
 }
@@ -175,12 +191,7 @@ type delegationTarget struct {
 	turn    string
 }
 
-func (a *App) delegationTargets(owner int) ([]delegationTarget, error) {
-	parent := a.findDelegationSession(owner)
-	if parent == nil || !parent.State.Busy || parent.State.ThreadID == "" || parent.State.TurnID == "" ||
-		parent.State.Stopping() || parent.State.Disconnected || a.quitStopping {
-		return nil, fmt.Errorf("委派工具需要当前会话拥有活动的原生轮次")
-	}
+func (a *App) delegationRuntimes() []delegationTarget {
 	var targets []delegationTarget
 	if a.backend != nil {
 		targets = append(targets, delegationTarget{kind: agent.Codex, backend: a.backend})
@@ -188,6 +199,25 @@ func (a *App) delegationTargets(owner int) ([]delegationTarget, error) {
 	for key, backend := range a.backends {
 		targets = append(targets, delegationTarget{kind: key.kind, runtime: key.runtime, backend: backend})
 	}
+	slices.SortFunc(targets, func(left, right delegationTarget) int {
+		if order := cmp.Compare(left.kind, right.kind); order != 0 {
+			return order
+		}
+		return cmp.Compare(left.runtime, right.runtime)
+	})
+	return targets
+}
+
+func (a *App) delegationTargets(owner int) ([]delegationTarget, error) {
+	if a.preferences.DelegationDisabled {
+		return nil, fmt.Errorf("本机委派已停用，请在设置 → 智能体中启用")
+	}
+	parent := a.findDelegationSession(owner)
+	if parent == nil || !parent.State.Busy || parent.State.ThreadID == "" || parent.State.TurnID == "" ||
+		parent.State.Stopping() || parent.State.Disconnected || a.quitStopping {
+		return nil, fmt.Errorf("委派工具需要当前会话拥有活动的原生轮次")
+	}
+	targets := a.delegationRuntimes()
 	for index := range targets {
 		target := &targets[index]
 		target.cwd, target.thread, target.turn = parent.State.Cwd, parent.State.ThreadID, parent.State.TurnID
@@ -197,6 +227,9 @@ func (a *App) delegationTargets(owner int) ([]delegationTarget, error) {
 			if target.model == "" {
 				target.model = parent.State.Model
 			}
+		}
+		if model := *a.delegationModelPreference(target.kind); model != "" {
+			target.model = model
 		}
 	}
 	return targets, nil
@@ -214,6 +247,14 @@ func (target delegationTarget) models(ctx context.Context) ([]agent.Model, error
 	return nil, fmt.Errorf("目标 Runtime 不提供模型列表")
 }
 
+func (target delegationTarget) instanceID() string {
+	if target.runtime == "" {
+		return string(target.kind)
+	}
+	digest := sha256.Sum256([]byte(target.runtime))
+	return fmt.Sprintf("%s:%x", target.kind, digest[:12])
+}
+
 func (a *App) callDelegation(ctx context.Context, owner int, tool string, args json.RawMessage) (any, error) {
 	switch tool {
 	case "orchestrator_capabilities":
@@ -224,7 +265,7 @@ func (a *App) callDelegation(ctx context.Context, owner int, tool string, args j
 		result := make([]map[string]any, 0, len(targets))
 		for _, target := range targets {
 			models, err := target.models(ctx)
-			entry := map[string]any{"runtime": target.kind, "models": models}
+			entry := map[string]any{"runtime": target.kind, "providerInstanceId": target.instanceID(), "models": models}
 			if err != nil {
 				entry["error"] = err.Error()
 			}
@@ -267,6 +308,8 @@ func (a *App) callDelegation(ctx context.Context, owner int, tool string, args j
 			}
 			return task.Result(), err
 		})
+	case "task_question":
+		return a.callDelegationQuestion(ctx, owner, args)
 	}
 	return nil, fmt.Errorf("未知委派工具")
 }
@@ -286,49 +329,75 @@ func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.R
 		if err != nil {
 			return delegationTarget{}, err
 		}
-		if request.Target.Runtime == "" {
-			request.Target.Runtime = a.findDelegationSession(owner).kind.Normalized()
+		var selected delegationTarget
+		parent := a.findDelegationSession(owner)
+		runtime := request.Target.Runtime
+		if runtime == "" && request.Target.ProviderInstance == "" {
+			runtime = parent.kind.Normalized()
 		}
 		for _, target := range targets {
-			if target.kind == request.Target.Runtime {
+			if runtime != "" && target.kind != runtime {
+				continue
+			}
+			if request.Target.ProviderInstance != "" {
+				if target.instanceID() == request.Target.ProviderInstance {
+					return target, nil
+				}
+				continue
+			}
+			if target.kind == parent.kind.Normalized() && target.runtime == parent.runtimeKey {
 				return target, nil
 			}
+			if selected.backend == nil {
+				selected = target
+			}
 		}
-		return delegationTarget{}, fmt.Errorf("目标 Runtime %s 未连接", request.Target.Runtime)
+		if selected.backend != nil {
+			return selected, nil
+		}
+		return delegationTarget{}, fmt.Errorf("目标 Runtime 或 Provider 实例未连接")
 	})
 	if err != nil {
 		return delegation.Task{}, err
 	}
 	raw, _ := json.Marshal(request)
 	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
-	model := request.Target.Model
-	if model == "" {
-		model = target.model
+	options := agent.TurnOptions{Model: request.Target.Model, Effort: request.Target.Effort, ServiceTier: request.Target.Options["serviceTier"]}
+	if options.Model == "" {
+		options.Model = target.model
 	}
-	if request.Target.Model != "" || request.Target.Effort != "" {
+	if effort := request.Target.Options["reasoningEffort"]; effort != "" {
+		options.Effort = effort
+	}
+	if request.Target.Model != "" || options.Effort != "" || options.ServiceTier != "" {
 		models, err := target.models(ctx)
 		if err != nil {
 			return delegation.Task{}, err
 		}
 		var matched bool
 		for _, candidate := range models {
-			if candidate.Model != model && candidate.ID != model && !(model == "" && candidate.IsDefault) {
+			if candidate.Model != options.Model && candidate.ID != options.Model && !(options.Model == "" && candidate.IsDefault) {
 				continue
 			}
-			model = candidate.Model
-			matched = request.Target.Effort == ""
+			options.Model = candidate.Model
+			matched = options.Effort == ""
 			for _, effort := range candidate.SupportedReasoningEfforts {
-				matched = matched || effort.ReasoningEffort == request.Target.Effort
+				matched = matched || effort.ReasoningEffort == options.Effort
 			}
+			tierSupported := options.ServiceTier == "" || target.kind == agent.Codex && modelHasTier(&candidate, options.ServiceTier)
+			matched = matched && tierSupported
 			break
 		}
-		customClaudeModel := target.kind == agent.Claude && request.Target.Effort == "" &&
+		customClaudeModel := target.kind == agent.Claude && options.Effort == "" && options.ServiceTier == "" &&
 			claudeCustomModelPattern.MatchString(request.Target.Model)
 		if !matched && !customClaudeModel {
-			return delegation.Task{}, fmt.Errorf("目标 Runtime 未提供所请求的模型或推理强度")
+			return delegation.Task{}, fmt.Errorf("目标 Runtime 未提供所请求的模型或模型选项")
 		}
 	}
 	return delegationOnUI(ctx, a, func() (delegation.Task, error) {
+		if a.preferences.DelegationDisabled {
+			return delegation.Task{}, fmt.Errorf("本机委派已停用，请在设置 → 智能体中启用")
+		}
 		parent := a.findDelegationSession(owner)
 		if parent == nil || parent.State.ThreadID != target.thread || parent.State.TurnID != target.turn ||
 			!parent.State.Busy || parent.State.Stopping() || parent.State.Disconnected || a.quitStopping {
@@ -351,6 +420,28 @@ func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.R
 		if !canCreateWorktree && request.Isolation == "worktree" {
 			return delegation.Task{}, fmt.Errorf("父会话的权限仅允许在共享目录执行只读任务")
 		}
+		if parentTask, ok := a.forSession(parent).activeDelegation(); ok {
+			if parentTask.CancelRequested || parentTask.Status == delegation.Cancelling {
+				return delegation.Task{}, fmt.Errorf("上级委派正在停止")
+			}
+			if a.delegationDepth(parentTask) >= 4 {
+				return delegation.Task{}, fmt.Errorf("本机委派最多支持四层")
+			}
+		}
+		if request.RuntimeMode == "approval-required" && readOnly {
+			return delegation.Task{}, fmt.Errorf("父会话的权限仅允许只读子任务")
+		}
+		options.Mode = parent.activeOptions.Mode
+		if request.InteractionMode != "" && request.InteractionMode != "inherit" {
+			options.Mode = agent.InteractionMode(request.InteractionMode)
+		}
+		if parent.activeOptions.Mode == agent.ModePlan && options.Mode != agent.ModePlan {
+			return delegation.Task{}, fmt.Errorf("计划模式的父会话只能启动计划模式子任务")
+		}
+		if request.RuntimeMode == "approval-required" && options.Mode == agent.ModePlan {
+			return delegation.Task{}, fmt.Errorf("计划模式只允许只读子任务")
+		}
+		readOnly = readOnly || request.RuntimeMode == "read-only" || options.Mode == agent.ModePlan
 		title := request.Title
 		if title == "" {
 			title = strings.TrimSpace(strings.SplitN(request.Task, "\n", 2)[0])
@@ -359,14 +450,15 @@ func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.R
 		}
 		task := delegation.Task{
 			ID: rand.Text(), Parent: owner, ParentThread: target.thread, ParentTurn: target.turn,
-			Runtime: target.kind, RuntimeKey: target.runtime, Model: model, Title: title, Cwd: target.cwd,
+			Runtime: target.kind, RuntimeKey: target.runtime, Model: options.Model, Title: title, Cwd: target.cwd, Role: request.Role,
 			Isolation: request.Isolation, Status: delegation.Preparing, ReadOnly: readOnly,
-			RequestKey: request.ClientRequestID, RequestDigest: digest, Wake: request.Mode == "async", StartedAt: time.Now(),
+			TurnOptions: options,
+			RequestKey:  request.ClientRequestID, RequestDigest: digest, Wake: request.Mode == "async", StartedAt: time.Now(),
 		}
 		if err := a.saveDelegation(task); err != nil {
 			return delegation.Task{}, err
 		}
-		a.prepareDelegation(task, request.Task, request.Target.Effort)
+		a.prepareDelegation(task, request.Task, options)
 		return task, nil
 	})
 }
@@ -403,9 +495,9 @@ func delegationAccess(parent *session) (readOnly, canCreateWorktree bool, err er
 	return false, false, fmt.Errorf("父会话的权限尚无法核验，本次没有启动子会话")
 }
 
-func (a *App) prepareDelegation(task delegation.Task, prompt, effort string) {
+func (a *App) prepareDelegation(task delegation.Task, prompt string, options agent.TurnOptions) {
 	if task.Isolation == "shared" {
-		a.startDelegatedSession(task, prompt, effort)
+		a.startDelegatedSession(task, prompt, options)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -432,7 +524,7 @@ func (a *App) prepareDelegation(task delegation.Task, prompt, effort string) {
 				return
 			}
 			current.Cwd = cwd
-			a.startDelegatedSession(current, prompt, effort)
+			a.startDelegatedSession(current, prompt, options)
 		})
 	}()
 }
@@ -474,10 +566,11 @@ func createDelegationWorktree(ctx context.Context, dataDir string, task delegati
 	return resolved, nil
 }
 
-func (a *App) startDelegatedSession(task delegation.Task, prompt, effort string) {
+func (a *App) startDelegatedSession(task delegation.Task, prompt string, options agent.TurnOptions) {
 	a.nextSession++
 	child := &session{id: a.nextSession, kind: task.Runtime, runtimeKey: task.RuntimeKey, loaded: true,
-		State: app.New(task.Cwd), modelsCwd: task.Cwd, selectedModel: task.Model, selectedEffort: effort}
+		State: app.New(task.Cwd), modelsCwd: task.Cwd, selectedModel: options.Model, selectedEffort: options.Effort,
+		selectedTier: options.ServiceTier, selectedMode: options.Mode}
 	child.State.Agent = task.Runtime
 	child.saved.Title, child.saved.CustomTitle = task.Title, task.Title
 	task.Child = child.id
@@ -487,7 +580,7 @@ func (a *App) startDelegatedSession(task delegation.Task, prompt, effort string)
 	a.sessions = append(a.sessions, child)
 	bound := a.forSession(child)
 	child.delegationDispatch = true
-	bound.sendInputForMessage(prompt, nil, false, "", agent.TurnOptions{Model: task.Model, Effort: effort})
+	bound.sendInputForMessage(prompt, nil, false, "", options)
 	child.delegationDispatch = false
 	if !child.State.Busy {
 		a.finishDelegation(task, delegation.Failed, "子会话未提交。"+child.State.Error)
@@ -566,18 +659,31 @@ func (a *App) cancelDelegation(task delegation.Task) (delegation.Task, error) {
 	if task.Terminal() {
 		return task, nil
 	}
+	if !task.CancelRequested {
+		task.CancelRequested, task.Delivery = true, "read"
+		if err := a.saveDelegation(task); err != nil {
+			return task, err
+		}
+	}
 	if cancel := a.delegation.preparing[task.ID]; cancel != nil {
 		cancel()
 	}
 	child := a.findDelegationSession(task.Child)
 	if child != nil && task.CleanupTurnStatus != "" {
+		a.forSession(child).cancelOwnedDelegations()
 		return a.forSession(child).stopDelegatedTerminals(task, task.CleanupTurnStatus)
 	}
 	if task.Child == 0 {
 		task.Status, task.Summary, task.Delivery = delegation.Interrupted, "已取消，子会话尚未提交。", "read"
 		return task, a.saveDelegation(task)
 	}
-	if child == nil || !child.State.Busy || (task.ChildTurn != "" && child.State.TurnID != task.ChildTurn) {
+	if child != nil && !child.State.Busy && task.BranchStatus != "" {
+		a.forSession(child).cancelOwnedDelegations()
+		a.finishDelegation(task, delegation.Interrupted, task.Summary)
+		current, _ := a.findDelegation(task.ID)
+		return current, nil
+	}
+	if child == nil || !child.State.Busy || (task.ChildTurn != "" && child.State.TurnID != task.ChildTurn && task.BranchStatus == "") {
 		return task, fmt.Errorf("子会话的活动轮次无法确认，请打开子会话核验")
 	}
 	task.Status, task.Delivery = delegation.Cancelling, "read"
@@ -603,9 +709,59 @@ func (a *App) cancelOwnedDelegations() {
 }
 
 func (a *App) finishDelegation(task delegation.Task, status, summary string) {
-	task.Status = status
 	runes := []rune(summary)
 	task.Summary = string(runes[:min(len(runes), 12000)])
+	if task.CancelRequested {
+		status = delegation.Interrupted
+	}
+	task.BranchStatus = status
+	a.settleDelegationBranch(task)
+}
+
+func (a *App) delegationDepth(task delegation.Task) int {
+	for depth := 1; depth <= 4; depth++ {
+		index := slices.IndexFunc(a.delegation.tasks, func(candidate delegation.Task) bool {
+			return candidate.Child == task.Parent && candidate.ChildThread == task.ParentThread
+		})
+		if index < 0 {
+			return depth
+		}
+		task = a.delegation.tasks[index]
+	}
+	return 5
+}
+
+func (a *App) settleDelegationBranch(task delegation.Task) {
+	for _, child := range a.delegation.tasks {
+		if task.Child == 0 || child.Parent != task.Child || child.ParentThread != task.ChildThread {
+			continue
+		}
+		if !child.Terminal() || !task.CancelRequested && (child.Delivery == "pending" || child.Delivery == "sending") {
+			task.Status = delegation.Running
+			if child.Status == delegation.Waiting {
+				task.Status = delegation.Waiting
+			}
+			if task.CancelRequested {
+				task.Status = delegation.Cancelling
+			}
+			if current, ok := a.findDelegation(task.ID); !ok || current != task {
+				_ = a.saveDelegation(task)
+			}
+			return
+		}
+	}
+	task.Status, task.BranchStatus = task.BranchStatus, ""
+	summary := []rune(task.Summary)
+	for _, child := range a.delegation.tasks {
+		if len(summary) >= 12000 {
+			break
+		}
+		if task.Child != 0 && child.Parent == task.Child && child.ParentThread == task.ChildThread {
+			result := []rune(fmt.Sprintf("\n\n%s (%s): %s", child.Title, child.Status, child.Summary))
+			summary = append(summary, result[:min(len(result), 12000-len(summary))]...)
+		}
+	}
+	task.Summary = strings.TrimSpace(string(summary))
 	if task.Wake && task.Delivery == "" {
 		task.Delivery = "pending"
 	}
@@ -649,8 +805,11 @@ func (a *App) updateDelegatedTurn(event agent.Event, wasBusy bool) {
 		}
 		var info struct{ Turn agent.Turn }
 		if json.Unmarshal(event.Params, &info) != nil || info.Turn.ID != a.State.TurnID ||
-			(task.ChildTurn != "" && task.ChildTurn != info.Turn.ID) {
+			(task.ChildTurn != "" && task.ChildTurn != info.Turn.ID && task.BranchStatus == "") {
 			return
+		}
+		if info.Turn.ID != task.ChildTurn {
+			task.BranchStatus = ""
 		}
 		task.ChildThread, task.ChildTurn = a.State.ThreadID, info.Turn.ID
 		if event.Method == "turn/completed" && !a.State.Busy {
@@ -739,7 +898,7 @@ func (a *App) stopDelegatedTerminals(task delegation.Task, status string) (deleg
 }
 
 func (a *App) finishDelegatedTurn(task delegation.Task, status string) {
-	if status == delegation.Interrupted && !a.open {
+	if status == delegation.Interrupted && !a.open && !a.sideVisible {
 		a.stopOnClose = true
 	}
 	result := a.State.Error
@@ -827,12 +986,29 @@ func (a *App) progressDelegations() {
 			continue
 		}
 		bound := a.forSession(parent)
+		if parentTask, ok := bound.activeDelegation(); ok && parentTask.CancelRequested {
+			task.Delivery = "read"
+			_ = a.saveDelegation(task)
+			continue
+		}
 		parent.delegationDispatch = true
 		if task.Delivery == "pending" && bound.canSubmitTask() && len(parent.pendingInputs) == 0 {
 			a.sendDelegationNotice(bound, task)
 		}
 		parent.delegationDispatch = false
 	}
+	for index := len(a.delegation.tasks) - 1; index >= 0; index-- {
+		task := a.delegation.tasks[index]
+		if task.BranchStatus != "" {
+			child := a.findDelegationSession(task.Child)
+			if child != nil && !child.loaded {
+				a.recoverDelegationSession(child)
+			} else if child == nil || !child.State.Busy {
+				a.settleDelegationBranch(task)
+			}
+		}
+	}
+	a.progressDelegationQuestions()
 }
 
 func (a *App) recoverDelegationSession(target *session) {
@@ -850,10 +1026,21 @@ func (a *App) sendDelegationNotice(bound *App, task delegation.Task) {
 		return
 	}
 	bound.stopOnClose = false
-	bound.sendInputForMessage(task.Notice(), nil, false, "delegation-"+task.ID, bound.selectedTurnOptions())
+	bound.sendInputForMessage(task.Notice(), nil, false, "delegation-"+task.ID, bound.delegationContinuationOptions())
 	if !bound.State.Busy {
 		bound.delegationNoticeFailed(task.Notice(), true)
 	}
+}
+
+func (a *App) delegationContinuationOptions() agent.TurnOptions {
+	if task, ok := a.activeDelegation(); ok {
+		options := task.TurnOptions
+		if options.Model == "" {
+			options.Model = task.Model
+		}
+		return options
+	}
+	return a.selectedTurnOptions()
 }
 
 func (a *App) hasDelegationWork(sessionID int) bool {

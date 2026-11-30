@@ -36,7 +36,9 @@ func TestLiveClaudeDelegationRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := client.sessions[thread.Thread.ID]
-	run, _, err := client.spawn(agent.WithThreadLaunch(ctx, server.Launch(1)), session, agent.TurnIdentity{}, "", "")
+	launch := server.Launch(1)
+	launch.Delegated, launch.ReadOnly = true, true
+	run, _, err := client.spawn(agent.WithThreadLaunch(ctx, launch), session, agent.TurnIdentity{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

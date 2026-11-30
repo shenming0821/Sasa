@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 )
 
 var (
@@ -12,6 +13,7 @@ var (
 	settingsFontIcon       = icon(`<path d="M4 7V4h16v3M12 4v16m-4 0h8"/>`)
 	settingsSearchIcon     = icon(`<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>`)
 	settingsBellIcon       = icon(`<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>`)
+	settingsAgentIcon      = icon(`<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>`)
 )
 
 type settingsField struct {
@@ -55,6 +57,12 @@ func (a *App) settingsCategories() []settingsCategory {
 			{"让这台 Mac 保持唤醒状态", "电源 睡眠 awake", a.awakeSetting},
 			{"辅助模型", "Claude Code model", a.auxiliaryModelRow},
 			{"自动生成会话标题", "辅助模型 title", a.auxiliaryTitleRow},
+		}},
+		{"智能体", settingsAgentIcon, []settingsField{
+			{"启用本机委派", "多智能体 子任务 delegation", a.delegationEnabledSetting},
+			{"Codex 默认委派模型", "model", func(c *native.Context) { a.delegationModelSetting(c, agent.Codex) }},
+			{"Claude 默认委派模型", "model", func(c *native.Context) { a.delegationModelSetting(c, agent.Claude) }},
+			{"子会话打开位置", "侧栏 主视图 side panel", a.delegationOpenSetting},
 		}},
 		{"通知", settingsBellIcon, []settingsField{
 			{"后台任务完成通知", "notification", func(c *native.Context) {

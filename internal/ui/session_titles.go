@@ -87,6 +87,9 @@ func (a *App) hasTitleExchange() bool {
 			continue
 		}
 		if m.Role == "user" && m.Delivery != "unsent" && m.Delivery != "pending" {
+			if a.delegationNoticeText(m) != "" {
+				continue
+			}
 			command := strings.Fields(m.Text)
 			if len(command) > 0 && slices.Contains([]string{"/model", "/compact", "/clear", "/help", "/status", "/permissions"}, command[0]) {
 				return false

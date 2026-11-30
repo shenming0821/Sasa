@@ -95,10 +95,11 @@ func (r *execution) project(message frame) {
 		for index, block := range message.Message.Content {
 			switch block.Type {
 			case "text":
+				id := message.Message.ID + "-" + strconv.Itoa(offset+index)
 				if message.ParentTool != "" {
+					r.item("item/completed", map[string]any{"id": id, "type": "subagentMessage", "text": block.Text, "parentToolUseId": message.ParentTool})
 					continue
 				}
-				id := message.Message.ID + "-" + strconv.Itoa(offset+index)
 				r.item("item/completed", map[string]any{"id": id, "type": "agentMessage", "text": block.Text})
 			case "tool_use":
 				item := toolItem(block, r.session.Cwd)
@@ -160,12 +161,34 @@ func (r *execution) project(message frame) {
 			r.client.mu.Unlock()
 			r.emit("sasa/runtime", map[string]any{"threadId": r.session.ID, "model": message.Model, "version": message.Version, "policy": string(policy)})
 		}
-		if message.Subtype == "task_notification" {
+		if message.Subtype == "task_started" {
+			if item := r.tools[message.ToolUseID]; item != nil && (item["tool"] == "Agent" || item["tool"] == "Task") {
+				item["nativeSubagentId"] = message.TaskID
+				r.item("item/started", item)
+			}
+		}
+		if message.Subtype == "task_notification" || message.Subtype == "task_progress" {
 			id := message.ToolUseID
 			if id == "" {
+				if message.TaskID == "" {
+					return
+				}
 				id = message.TaskID
+				for toolID, item := range r.tools {
+					if item["nativeSubagentId"] == message.TaskID {
+						id = toolID
+						break
+					}
+				}
 			}
 			if item := r.tools[id]; item != nil {
+				if message.Subtype == "task_progress" {
+					if message.Summary != "" && (item["tool"] == "Agent" || item["tool"] == "Task") {
+						item["result"] = message.Summary
+						r.item("item/started", item)
+					}
+					return
+				}
 				item["status"], item["result"] = message.Status, message.Summary
 				r.item("item/completed", item)
 				delete(r.background, id)

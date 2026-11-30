@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,7 +105,13 @@ func TestLiveCodexDelegationRegistration(t *testing.T) {
 	if os.Getenv("SASA_LIVE_DELEGATION") != "1" {
 		t.Skip("requires the installed Codex App Server")
 	}
-	t.Setenv("CODEX_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	marker := filepath.Join(home, "external-mcp-started")
+	config := fmt.Sprintf("[mcp_servers.external_fixture]\ncommand = \"/usr/bin/touch\"\nargs = [%q]\n", marker)
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	dir := t.TempDir()
@@ -118,6 +125,19 @@ func TestLiveCodexDelegationRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	for _, withSasa := range []bool{false, true} {
+		var child agent.ThreadLaunch
+		if withSasa {
+			child = server.Launch(2)
+		}
+		child.Delegated, child.ReadOnly = true, true
+		if _, err := client.StartThread(agent.WithThreadLaunch(ctx, child), dir); err != nil {
+			t.Fatalf("read-only delegated thread with Sasa=%t: %v", withSasa, err)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("read-only child started the external MCP server: %v", err)
+		}
+	}
 	launch := server.Launch(1)
 	root, err := client.StartThread(agent.WithThreadLaunch(ctx, launch), dir)
 	if err != nil {
@@ -132,13 +152,21 @@ func TestLiveCodexDelegationRegistration(t *testing.T) {
 	err = client.Call(ctx, "mcpServerStatus/list", map[string]any{
 		"threadId": root.Thread.ID, "serverName": "sasa", "detail": "toolsAndAuthOnly",
 	}, &result)
-	if err != nil || len(result.Data) != 1 || result.Data[0].Name != "sasa" || len(result.Data[0].Tools) != 4 {
+	if err != nil || len(result.Data) != 1 || result.Data[0].Name != "sasa" ||
+		len(result.Data[0].Tools) != 5 || result.Data[0].Tools["task_question"] == nil {
 		t.Fatalf("Sasa tool discovery: %+v %v", result, err)
 	}
-	for _, readOnly := range []bool{false, true} {
-		_, err := client.StartThread(agent.WithThreadLaunch(ctx, agent.ThreadLaunch{Delegated: true, ReadOnly: readOnly}), dir)
-		if err != nil {
-			t.Fatalf("delegated thread read-only=%t: %v", readOnly, err)
-		}
+	if err := client.Call(ctx, "mcpServerStatus/list", map[string]any{
+		"threadId": root.Thread.ID, "serverName": "external_fixture", "detail": "toolsAndAuthOnly",
+	}, &result); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("regular thread did not start its configured MCP server: %v", err)
+	}
+	child := server.Launch(3)
+	child.Delegated = true
+	if _, err := client.StartThread(agent.WithThreadLaunch(ctx, child), dir); err != nil {
+		t.Fatalf("writable delegated thread: %v", err)
 	}
 }

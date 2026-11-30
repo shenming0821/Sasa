@@ -21,8 +21,15 @@ func (c *Client) ForkThread(ctx context.Context, id string) (ResumedThread, erro
 	params := map[string]any{
 		"threadId": id, "excludeTurns": true, "deferGoalContinuation": true,
 	}
-	applyThreadLaunch(params, agent.ThreadLaunchFrom(ctx))
-	err := c.Call(ctx, "thread/fork", params, &result)
+	launch := agent.ThreadLaunchFrom(ctx)
+	disabled, err := c.applyThreadLaunch(ctx, params, launch)
+	if err != nil {
+		return result, err
+	}
+	err = c.Call(ctx, "thread/fork", params, &result)
+	if err == nil && launch.Delegated {
+		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch, disabled)
+	}
 	return result, err
 }
 
@@ -43,10 +50,13 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 	// Preserve the native cwd, model and permission configuration.
 	params := map[string]any{"threadId": id, "excludeTurns": true}
 	launch := agent.ThreadLaunchFrom(ctx)
-	applyThreadLaunch(params, launch)
-	err := c.Call(ctx, "thread/resume", params, &result)
+	disabled, err := c.applyThreadLaunch(ctx, params, launch)
+	if err != nil {
+		return result, err
+	}
+	err = c.Call(ctx, "thread/resume", params, &result)
 	if err == nil && launch.Delegated {
-		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch.ReadOnly)
+		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch, disabled)
 	}
 	return result, err
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
@@ -70,6 +71,10 @@ func (s *session) conversationRows() []conversationRow {
 		pendingChanges = nil
 	}
 	for _, m := range s.visibleConversationMessages() {
+		if m.Tool != nil && (m.Tool.Kind == "subagentMessage" || m.Tool.NativeAgents != nil ||
+			s.kind.Normalized() == agent.Claude && isClaudeNativeSubagentTool(m.Tool)) {
+			continue
+		}
 		if m.Role == "assistant" && m.Text == "" {
 			continue
 		}

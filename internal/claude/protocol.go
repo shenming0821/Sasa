@@ -204,8 +204,13 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 		args = append(args, "--mcp-config", config, "--append-system-prompt", launch.Instructions)
 	}
 	if launch.Delegated {
-		args = append(args, "--permission-mode", "default", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+		args = append(args, "--permission-mode", "default", "--strict-mcp-config",
 			"--settings", `{"disableAllHooks":true}`, "--disable-slash-commands", "--disallowed-tools", "Agent,Task")
+		if launch.MCPURL == "" {
+			args = append(args, "--mcp-config", `{"mcpServers":{}}`)
+		} else {
+			args = append(args, "--allowed-tools", "mcp__sasa__*")
+		}
 		if launch.ReadOnly {
 			args = append(args, "--tools", "Read,Glob,Grep,AskUserQuestion")
 		}

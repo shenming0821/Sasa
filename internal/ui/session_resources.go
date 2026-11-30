@@ -8,7 +8,7 @@ import (
 )
 
 func (s *session) canReleaseRuntime() bool {
-	if s.open || !s.loaded || s.releasing || s.editPreparing || s.editSending ||
+	if s.open || s.sideVisible || !s.loaded || s.releasing || s.editPreparing || s.editSending ||
 		s.State.ThreadID == "" || s.State.TurnID == "" || s.State.Busy || s.State.Disconnected ||
 		s.recovering || s.recoveryBlocked || s.historyLoading || s.forking ||
 		s.forkUncertain || s.reviewRequired || s.writerOccupied || s.imagesImporting ||
@@ -30,7 +30,7 @@ func (a *App) releaseClosedSessions(now time.Time) {
 		return
 	}
 	for _, s := range a.sessions {
-		if s.stopOnClose && !s.open && s.loaded && !s.recovering && !s.writerOccupied &&
+		if s.stopOnClose && !s.open && !s.sideVisible && s.loaded && !s.recovering && !s.writerOccupied &&
 			s.State.Busy && !s.State.Disconnected && !s.State.Stopping() {
 			a.forSession(s).stop()
 		}
@@ -73,7 +73,7 @@ func (a *App) releaseClosedSession(s *session, now time.Time) {
 			// An uncertain response can mean unsubscribe succeeded. Require a
 			// fresh resume before sending; retain the existing display and draft.
 			s.loaded, s.recoveryBlocked = false, true
-			if s.open {
+			if s.open || s.sideVisible {
 				a.recoverSession(s)
 			} else if err == nil {
 				s.State.Messages = nil

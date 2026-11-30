@@ -1069,7 +1069,7 @@ func (a *App) cancelGitRefresh(w *workspacePage) {
 
 func (a *App) gitWorkspaceVisible(w *workspacePage) bool {
 	d := a.currentFile()
-	return a.historyOpen && a.rightTab == "git" && a.workspaceRoot(a.workspaceCwd()) == w.root ||
+	return a.delegationPanel.view == nil && a.historyOpen && a.rightTab == "git" && a.workspaceRoot(a.workspaceCwd()) == w.root ||
 		d != nil && d.kind == "diff" && d.root == w.root && d.compare != "外部更改"
 }
 

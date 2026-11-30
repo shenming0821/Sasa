@@ -138,6 +138,10 @@ type Preferences struct {
 	AuxiliaryModel         string
 	AuxiliaryModelName     string
 	AutoSessionTitle       bool
+	DelegationDisabled     bool   `json:",omitempty"`
+	DelegationCodexModel   string `json:",omitempty"`
+	DelegationClaudeModel  string `json:",omitempty"`
+	DelegationOpenInMain   bool   `json:",omitempty"`
 	KeepAwake              string
 	KeepAwakeBaseline      *SleepBaseline
 	Terminal               string

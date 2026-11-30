@@ -11,10 +11,14 @@ import (
 
 const Instructions = `Use native subagents for ordinary same-runtime parallel work. Use the Sasa orchestration tools to delegate to another runtime, run a background task, or use a separate checkout. Call orchestrator_capabilities before the first delegate_task. Give each child a self-contained task without credentials. The default is async. When a running task will wake this conversation, continue other work or end your turn. On the completion message, call task_status with the supplied taskId. Use task_cancel to stop an unwanted task.`
 
+const QuestionInstructions = `On a question notice, use task_question to read the child's question. Answer only when the task or the user's instructions provide the answer. Otherwise ask the user, then relay their answer.`
+
 type Target struct {
-	Runtime agent.AgentKind `json:"runtime"`
-	Model   string          `json:"model"`
-	Effort  string          `json:"effort"`
+	Runtime          agent.AgentKind   `json:"runtime"`
+	Model            string            `json:"model"`
+	Effort           string            `json:"effort"`
+	ProviderInstance string            `json:"providerInstanceId,omitempty"`
+	Options          map[string]string `json:"options,omitempty"`
 }
 
 type Request struct {
@@ -25,6 +29,9 @@ type Request struct {
 	Mode            string `json:"mode"`
 	TimeoutMS       int    `json:"timeoutMs"`
 	ClientRequestID string `json:"clientRequestId"`
+	Role            string `json:"role,omitempty"`
+	RuntimeMode     string `json:"runtimeMode,omitempty"`
+	InteractionMode string `json:"interactionMode,omitempty"`
 }
 
 func (request *Request) Validate() error {
@@ -50,6 +57,29 @@ func (request *Request) Validate() error {
 	}
 	if request.TimeoutMS < 0 {
 		return fmt.Errorf("等待时间不能为负数")
+	}
+	switch request.Role {
+	case "", "implementation", "research", "review", "design", "test", "general":
+	default:
+		return fmt.Errorf("任务角色无效")
+	}
+	switch request.RuntimeMode {
+	case "", "inherit", "read-only", "approval-required":
+	default:
+		return fmt.Errorf("子会话权限模式无效")
+	}
+	switch request.InteractionMode {
+	case "", "inherit", "plan", "default":
+	default:
+		return fmt.Errorf("子会话交互模式无效")
+	}
+	for key, value := range request.Target.Options {
+		if strings.TrimSpace(value) == "" || (key != "reasoningEffort" && key != "serviceTier") {
+			return fmt.Errorf("不支持的模型选项 %q", key)
+		}
+		if key == "reasoningEffort" && request.Target.Effort != "" && value != request.Target.Effort {
+			return fmt.Errorf("推理强度选项冲突")
+		}
 	}
 	return nil
 }
@@ -87,6 +117,10 @@ type Task struct {
 	StartedAt         time.Time `json:",omitzero"`
 	FinishedAt        time.Time `json:",omitzero"`
 	ReadOnly          bool
+	TurnOptions       agent.TurnOptions `json:",omitzero"`
+	Role              string            `json:",omitempty"`
+	BranchStatus      string            `json:",omitempty"`
+	CancelRequested   bool              `json:",omitempty"`
 	Wake              bool
 	Delivery          string
 }
@@ -108,6 +142,7 @@ type Result struct {
 	WorkState    string          `json:"workState"`
 	Cwd          string          `json:"cwd"`
 	Summary      string          `json:"summary,omitempty"`
+	Role         string          `json:"role,omitempty"`
 	WaitTimedOut bool            `json:"waitTimedOut,omitempty"`
 	Next         string          `json:"next,omitempty"`
 }
@@ -115,7 +150,7 @@ type Result struct {
 func (task Task) Result() Result {
 	result := Result{
 		TaskID: task.ID, ChildSession: task.Child, Runtime: task.Runtime, Model: task.Model,
-		Status: task.Status, Cwd: task.Cwd, Summary: task.Summary, WorkState: "working",
+		Status: task.Status, Cwd: task.Cwd, Summary: task.Summary, WorkState: "working", Role: task.Role,
 	}
 	switch {
 	case task.Terminal():

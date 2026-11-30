@@ -131,14 +131,19 @@ func TestSubagentToolIdentityAndLateBackgroundResult(t *testing.T) {
 			if event.Method != "item/completed" || !strings.Contains(string(event.Params), "background complete") {
 				continue
 			}
-			if state.Busy || len(state.Messages) != 4 {
+			if state.Busy || len(state.Messages) != 5 {
 				t.Fatalf("busy=%t messages=%+v", state.Busy, state.Messages)
 			}
 			child := state.Messages[2]
 			if child.ID != "child-tool" || child.Tool.ParentToolID != "parent-tool" || child.Tool.Output != "child" || !child.Done {
 				t.Fatalf("child=%+v tool=%+v", child, child.Tool)
 			}
-			background := state.Messages[3]
+			narration := state.Messages[3]
+			if narration.Tool.Kind != "subagentMessage" || narration.Tool.ParentToolID != "parent-tool" ||
+				narration.Tool.Output != "private child narration" || narration.Role == "assistant" {
+				t.Fatalf("child narration not scoped to the native agent: %+v", narration)
+			}
+			background := state.Messages[4]
 			if background.ID != "background-tool" || background.Tool.Status != "completed" || !background.Done || background.Tool.AwaitingFinal {
 				t.Fatalf("background=%+v tool=%+v", background, background.Tool)
 			}

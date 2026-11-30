@@ -52,6 +52,7 @@ type session struct {
 	imageError        string
 	id                int
 	open              bool
+	sideVisible       bool
 	stopOnClose       bool
 	State             app.State
 	list              native.ListState
@@ -144,6 +145,9 @@ func (a *App) newSessionForAgent(cwd string, kind agent.AgentKind, runtime strin
 }
 
 func (a *App) selectSession(s *session) {
+	if s.sideVisible {
+		a.closeDelegationPanel()
+	}
 	s.open = true
 	s.stopOnClose = false
 	a.session = s

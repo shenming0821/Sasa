@@ -41,7 +41,8 @@ func TestLiveClaudeTaskProjection(t *testing.T) {
 			state := app.New(cwd)
 			state.Agent, state.ThreadID = agent.Claude, thread.Thread.ID
 			state.Begin(prompt)
-			turn, err := client.Send(ctx, thread.Thread.ID, prompt)
+			turn, err := client.SendWithOptions(ctx, thread.Thread.ID, prompt, nil, nil,
+				agent.TurnOptions{Model: os.Getenv("SASA_TEST_CLAUDE_MODEL")})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -187,6 +187,7 @@ func (s *State) Apply(event agent.Event) {
 		} `json:"error"`
 		Turn agent.Turn `json:"turn"`
 		Item struct {
+			NativeAgentCall
 			Content          json.RawMessage `json:"content"`
 			ID               string          `json:"id"`
 			Type             string          `json:"type"`
@@ -199,6 +200,7 @@ func (s *State) Apply(event agent.Event) {
 			DurationMs       *int64          `json:"durationMs"`
 			ProcessID        string          `json:"processId"`
 			ParentToolID     string          `json:"parentToolUseId"`
+			NativeSubagentID string          `json:"nativeSubagentId"`
 			CommandActions   []CommandAction `json:"commandActions"`
 			Changes          []FileChange    `json:"changes"`
 			Tool             string          `json:"tool"`
@@ -227,7 +229,15 @@ func (s *State) Apply(event agent.Event) {
 		}
 		if event.Method == "item/completed" || event.Method == "item/commandExecution/outputDelta" || event.Method == "item/fileChange/outputDelta" {
 			for _, m := range s.Messages {
-				if m.ID == itemID && m.Tool != nil && m.TurnID == id {
+				if m.Tool == nil || m.TurnID != id {
+					continue
+				}
+				if m.ID == itemID || p.Item.ParentToolID != "" && m.ID == p.Item.ParentToolID {
+					lateTool = true
+					break
+				}
+				if call := m.Tool.NativeAgents; p.Item.Type == "subAgentActivity" && p.Item.Thread != "" &&
+					call != nil && (call.Thread == p.Item.Thread || slices.Contains(call.IDs, p.Item.Thread)) {
 					lateTool = true
 					break
 				}
@@ -300,7 +310,7 @@ func (s *State) Apply(event agent.Event) {
 			if message.Done {
 				message.Text = "上下文已压缩"
 			}
-		case "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch":
+		case "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "collabAgentToolCall", "subAgentActivity", "subagentMessage":
 			m := s.item(p.Item.ID, "tool")
 			if m.Done && event.Method == "item/started" {
 				return
@@ -313,6 +323,28 @@ func (s *State) Apply(event agent.Event) {
 			t.Kind, t.Command, t.Cwd, t.Status = p.Item.Type, bounded(p.Item.Command), bounded(p.Item.Cwd), p.Item.Status
 			t.ExitCode, t.DurationMs, t.ProcessID = p.Item.ExitCode, p.Item.DurationMs, p.Item.ProcessID
 			t.ParentToolID = bounded(p.Item.ParentToolID)
+			t.NativeSubagentID = clip(p.Item.NativeSubagentID, 128)
+			if p.Item.Type == "collabAgentToolCall" || p.Item.Type == "subAgentActivity" {
+				call := p.Item.NativeAgentCall
+				call.Prompt, call.Model = clip(call.Prompt, MaxToolBytes), clip(call.Model, 256)
+				call.Path, call.Thread, call.Kind = clip(call.Path, 512), clip(call.Thread, 128), clip(call.Kind, 32)
+				call.IDs = slices.Clone(call.IDs[:min(len(call.IDs), 64)])
+				if len(call.States) > 64 {
+					call.States = nil
+				}
+				for key, value := range call.States {
+					if len(key) > 128 {
+						delete(call.States, key)
+						continue
+					}
+					value.Message = clip(value.Message, MaxToolBytes)
+					call.States[key] = value
+				}
+				t.NativeAgents = &call
+			}
+			if p.Item.Type == "subagentMessage" {
+				t.Output = clip(p.Item.Text, MaxToolBytes)
+			}
 			if p.Item.CommandActions != nil {
 				t.CommandActions = slices.Clone(p.Item.CommandActions[:min(len(p.Item.CommandActions), MaxMessages)])
 				for index := range t.CommandActions {

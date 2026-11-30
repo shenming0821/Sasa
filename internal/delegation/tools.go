@@ -29,11 +29,23 @@ var tools = []tool{
 	{"delegate_task", "Start one child in a fresh conversation with only task. Use a worktree for a separate checkout. The default is async. Keep the taskId.", object(map[string]any{
 		"task": stringInput, "title": stringInput, "clientRequestId": stringInput,
 		"isolation": enum("shared", "worktree"), "mode": enum("async", "wait"),
-		"timeoutMs": map[string]string{"type": "integer"},
-		"target":    object(map[string]any{"runtime": enum("codex", "claude"), "model": stringInput, "effort": stringInput}),
+		"role":            enum("implementation", "research", "review", "design", "test", "general"),
+		"runtimeMode":     enum("inherit", "read-only", "approval-required"),
+		"interactionMode": enum("inherit", "default", "plan"),
+		"timeoutMs":       map[string]string{"type": "integer"},
+		"target": object(map[string]any{
+			"runtime": enum("codex", "claude"), "model": stringInput, "effort": stringInput, "providerInstanceId": stringInput,
+			"options": object(map[string]any{"reasoningEffort": stringInput, "serviceTier": stringInput}),
+		}),
 	}, "task")},
 	{"task_status", "Read your delegated task and its result. When a task has started asynchronously, wait for its completion message before reading again.", taskIDInput},
 	{"task_cancel", "Request cancellation of your delegated task. Its workspace and completed results are retained.", taskIDInput},
+	{"task_question", "Read or respond to a pending non-secret question from a directly delegated task. Use the questionId from the notice.", object(map[string]any{
+		"taskId": stringInput, "questionId": stringInput, "action": enum("read", "respond"),
+		"answers": map[string]any{"type": "object", "additionalProperties": map[string]any{
+			"type": "array", "items": stringInput,
+		}},
+	}, "taskId", "questionId", "action")},
 }
 
 func toolExists(name string) bool {

@@ -187,14 +187,15 @@ func testDelegatedLifecycle(t *testing.T, cancelChild, waitTimeout bool) {
 	if duplicate := runTool("delegate_task", args); duplicate.TaskID != initial.TaskID {
 		t.Fatalf("duplicate delegate created another task: %+v", duplicate)
 	}
-	if launch := takeDelegationTestEvent(t, ctx, ui, childBackend.started); !launch.Delegated || !launch.ReadOnly || launch.MCPURL != "" {
-		t.Fatalf("child launch: %+v", launch)
+	if launch := takeDelegationTestEvent(t, ctx, ui, childBackend.started); !launch.Delegated || !launch.ReadOnly || launch.MCPURL == "" {
+		t.Fatal("child launch lost its restricted delegation tools")
 	}
 	if text := takeDelegationTestEvent(t, ctx, ui, childBackend.sent); text != "Only this child prompt" {
 		t.Fatalf("child prompt: %q", text)
 	}
 	a.applyBatch([]agent.Event{delegationTestEvent(agent.Claude, "test", "child", "turn/started", `{"turn":{"id":"child-turn"}}`)})
 
+	a.preferences.DelegationDisabled = true
 	taskArgs := `{"taskId":"` + initial.TaskID + `"}`
 	if cancelChild {
 		result := runTool("task_cancel", taskArgs)

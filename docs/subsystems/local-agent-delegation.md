@@ -6,7 +6,11 @@
 
 同一轮有多个委派时，默认显示任务数量和各状态的汇总，展开后逐项查看。父会话输入框上方区分子任务待审批与待回答。审批可原地展开并提交给发起请求的子会话，提问入口定位到子会话原表单。响应失败或回执待核验时显示原因和子会话入口。上翻历史时，「返回最新消息」同时显示子任务待办数量。后台完成通知以系统文字显示，会话内查找匹配这段可见文字，问题刻度只记录用户输入。
 
+在「设置 → 智能体」中可启用或停用本机委派、为 Codex 和 Claude 分别选择委派模型，以及设置子会话的打开位置。默认启用委派，两个模型默认为自动选择，子会话默认打开在右侧栏，父会话继续显示。关闭侧栏后，运行中的子任务继续执行。停用委派后，已创建的任务仍可查看和停止。智能体分类图标使用 Lucide 的 `workflow`。
+
 交付范围为本机 Codex 和 Claude。原生子代理继续由各 Runtime 调度。跨机器连接、远端执行和工作流编排留到后续。
+
+Codex 和 Claude 原生子代理在发起轮次下显示任务卡，可打开只读时间线。Codex 通过原生线程读取历史，Claude 优先显示当前会话接收到的子代理消息与调用，可根据原生记录关联读取子代理历史。打开位置沿用智能体设置。
 
 ## T3 Code 对照
 
@@ -21,16 +25,23 @@
 | `apps/server/src/orchestration-v2/ProviderContinuationService.ts:163` 排队通知父会话，由 `task_status` 读取结果 | 复用父会话的提交序列，记录通知投递状态 |
 | `apps/web/src/components/chat/MessagesTimeline.logic.ts:932` 按父轮次关联子任务，父轮次折叠时保留在跑的任务卡 | 按原生父轮次 ID 将任务卡放入时间线，折叠执行过程后仍可查看状态和结果 |
 | `apps/web/src/components/chat/V2LifecycleRow.tsx:483` 显示子任务状态、进度或结果及耗时 | 使用 Sasa 原生卡片展示目标模型、耗时和摘要，按返回的任务 ID 关联可展开的调用详情 |
+| `packages/contracts/src/settings.ts` 的 `sideThreadOpenTarget` 默认选择侧栏，`apps/web/src/components/chat/SideThreadPane.tsx` 在侧栏复用会话视图（提交 `1bda434b6e42587dd0ba9d07e084016fd5b59a8a`） | 任务卡和待回答入口共用打开位置设置，侧栏复用原生会话视图和待办表单 |
+| `CodexAdapterV2.ts` 和 `ClaudeAdapterV2.ts` 投影原生子代理事件 | 通过原生线程 ID 或工具调用 ID 关联状态、内容和父轮次 |
+| `packages/contracts/src/orchestratorMcp.ts` 定义单次目标、角色与权限参数 | 通过各 Runtime 的模型目录核验选项，沿用父会话权限限制 |
+| `DelegatedTaskQuestionReactor.ts` 唤醒父会话处理下级问题 | 通过 `task_question` 读取和响应匹配当前原生请求的非秘密问题 |
 
 ## 工具与执行
 
 - `orchestrator_capabilities` 返回本机可用 Runtime 及各自的模型。
-- 跨 Runtime 未指定模型时沿用目标 Runtime 在 Sasa 中的最近模型或原生目录默认值。Claude 的显式 `provider/model` 也可以由原生 CLI 直接解析，调用失败时保留原生错误。
+- 单次 `delegate_task` 可选择 Provider 实例、模型、推理强度、Codex 服务档位、任务角色和交互模式。权限模式支持继承、只读及审批约束，并核验父会话允许的上限。
+- 委派优先使用单次任务指定的模型，其次使用目标 Runtime 的默认委派模型。自动选择时，同 Runtime 继承父会话模型，跨 Runtime 使用目标 Runtime 在 Sasa 中的最近模型或原生目录默认值。辅助模型服务于自动生成标题，委派使用独立的偏好字段。Claude 的显式 `provider/model` 也可以由原生 CLI 直接解析，调用失败时保留原生错误。
 - `delegate_task` 接收目标、任务、隔离模式和可选请求 ID。相同父会话提交相同请求 ID 时复用已有的任务记录。`async` 立即返回任务 ID，`wait` 监听状态变化，遇到用户提问、审批或超时后返回当前状态，让结果走异步投递。
 - `task_status` 读取当前父会话拥有的任务及最终结果。`task_cancel` 停止该任务拥有的子会话，保留已提交的代码和已完成的结果。
+- Sasa 委派最多支持四层。上级任务等下级终止后汇总结果，停止上级会递归取消活动的下级。子会话只获得按会话绑定的 Sasa 工具权限。
+- 普通子任务提问会在父会话空闲时通知父智能体。`task_question` 可读取本轮所属的原生问题并校验答案，通过已有响应流程投递。用户仍可在子会话回答。秘密问题和权限审批在原有界面处理。
 - MCP 服务只监听回环地址。调用凭据按会话签发。启动或恢复 Codex 时写入会话配置，Claude 按进程传入 MCP 配置。任务、认证头和原生登录信息分开处理。
 - `shared` 使用父目录。`worktree` 在服务端解析父目录的 `HEAD`，随后通过现有 Git 入口创建。准备失败时不发出子模型请求。子会话按 Sasa 现有原生审批与提问流程交互。
-- 完全访问的父会话可以启动受原生审批约束的可写子会话。其他已确认的父会话使用只读子会话，Codex 核验子沙箱和 MCP 工具列表，Claude 只加载 `Read`、`Glob`、`Grep` 和 `AskUserQuestion`。计划模式支持共享目录的只读委派。权限不明或目标 Runtime 无法落实限制时，委派失败并保留原因。
+- 完全访问的父会话可以启动受原生审批约束的可写子会话。其他已确认的父会话使用只读子会话，Codex 核验子沙箱和 MCP 工具列表，Claude 的原生工具限定为 `Read`、`Glob`、`Grep` 和 `AskUserQuestion`。计划模式支持共享目录的只读委派。权限不明或目标 Runtime 无法落实限制时，委派失败并保留原因。
 
 ## 状态和恢复
 
@@ -45,3 +56,5 @@ SQLite v7 的 `delegated_tasks` 表由 `internal/storage/delegation.go` 管理�
 自动化使用隔离数据和受控 Runtime，覆盖父会话先结束后被唤醒、取消、工作区隔离和重启后的任务核验。`SASA_LIVE_DELEGATION=1 ./scripts/go test ./internal/{codex,claude} -run 'TestLive.*DelegationRegistration'` 使用本机 Runtime 与临时配置验证工具注册和子会话策略。
 
 `SASA_LIVE_DELEGATION_MODELS=1 ./scripts/go test ./internal/ui -run '^TestLiveLocalDelegation$' -count=1 -v` 使用本机登录配置，核对两个方向的子会话执行和父会话结果读取。需要指定 Claude 模型时，在命令前设置 `SASA_TEST_CLAUDE_MODEL` 为当前可用的模型。任务卡、子会话打开与停止操作在公共 Preview 的原生窗口验收。
+
+附加 `SASA_TEST_DELEGATION_ADVANCED=1` 可验证真实的 Codex → Claude → Claude 结果汇总和提问回传。`TestLiveCodexNativeSubagentTimeline` 核对 Codex 原生子代理的只读记录，`TestLiveClaudeTaskProjection` 核对 Claude 原生子代理的事件关联。

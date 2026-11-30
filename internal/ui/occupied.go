@@ -33,7 +33,7 @@ func (a *App) occupiedCard(c *native.Context) {
 			}
 			disabled := a.recovering || a.forking || a.State.Disconnected || a.application().quitStopping
 			if actionButton(c, retry).Disabled(disabled).Clicked() {
-				a.recoverSession(a.session)
+				a.application().recoverSession(a.session)
 			}
 			_, canFork := a.sessionBackend().(interface {
 				ForkThread(context.Context, string) (agent.ResumedThread, error)
@@ -68,7 +68,7 @@ func (a *App) forkSession() {
 	root.nextSession++
 	newSessionID := root.nextSession
 	launch := agent.ThreadLaunch{}
-	if root.delegation != nil {
+	if root.delegation != nil && !root.preferences.DelegationDisabled {
 		launch = root.delegation.server.Launch(newSessionID)
 	}
 	go func() {

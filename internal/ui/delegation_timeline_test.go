@@ -62,6 +62,7 @@ func TestDelegationTimelineRestoredCardDetailsAndActions(t *testing.T) {
 	if err := desktop.AttachStore(store); err != nil {
 		t.Fatal(err)
 	}
+	desktop.preferences.DelegationOpenInMain = true
 	parent := desktop.session
 	parent.State.ThreadID = "parent"
 	child := &session{id: parent.id + 1, kind: agent.Claude, loaded: true, State: app.New(parent.State.Cwd)}
@@ -167,7 +168,8 @@ func TestDelegationPendingActionsOpenQuestionAndRouteApproval(t *testing.T) {
 	}}
 	question := &app.Interaction{Status: "待处理", Request: agent.Interaction{
 		ID: json.RawMessage(`"child-question"`), ThreadID: "child", TurnID: "child-turn", Method: "item/tool/requestUserInput",
-	}}
+		Questions: []agent.Question{{ID: "option", Header: "范围", Question: "选择核对范围", Options: []agent.Option{{Label: "仅检查配置"}}}},
+	}, Answers: make([]string, 1)}
 	stale := &app.Interaction{Status: "待处理", Request: agent.Interaction{
 		ID: json.RawMessage(`"stale"`), ThreadID: "child", TurnID: "older-turn", Method: "item/commandExecution/requestApproval",
 	}}
@@ -186,9 +188,8 @@ func TestDelegationPendingActionsOpenQuestionAndRouteApproval(t *testing.T) {
 	if len(pending) != 2 || pending[0].label() != "等待审批" || pending[1].label() != "等待回答" {
 		t.Fatalf("incorrect parent pending requests: %+v", pending)
 	}
-	tester := native.NewTester(func(c *native.Context) {
-		native.Column(c).Fill().Children(func() { desktop.delegationAttention(c, desktop.delegationInteractions()) })
-	}, 640, 460)
+	tester := native.NewTester(desktop.view, 640, 600)
+	tester.SetPreferences(native.Preferences{ReduceMotion: true})
 	if err := tester.Click("查看子任务审批"); err != nil {
 		t.Fatal(err)
 	}
@@ -227,8 +228,49 @@ func TestDelegationPendingActionsOpenQuestionAndRouteApproval(t *testing.T) {
 	if err := tester.Click("回答子任务提问"); err != nil {
 		t.Fatal(err)
 	}
-	if desktop.session != child {
-		t.Fatal("question did not open the child")
+	tester.Frame()
+	if desktop.session != parent || !child.sideVisible || child.open || !tester.HasText("检查配置") || !tester.HasText("选择核对范围") {
+		t.Fatalf("question did not open beside the parent: %v", tester.Texts())
+	}
+	for _, label := range []string{"仅检查配置", "提交回答"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case id := <-childBackend.responses:
+		if id != `"child-question"` {
+			t.Fatalf("wrong child question: %s", id)
+		}
+	case id := <-parentBackend.responses:
+		t.Fatalf("answer sent to parent: %s", id)
+	case <-time.After(2 * time.Second):
+		t.Fatal("answer was not sent")
+	}
+	pumpUpdate(t, updates)
+	if err := tester.Click("关闭子会话侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	if child.sideVisible || child.open || child.stopOnClose || !child.State.Busy || desktop.session != parent {
+		t.Fatal("closing the panel affected the session or its task")
+	}
+	if err := tester.Click("打开子会话"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	tester.Key(native.Cmd, native.KeyW)
+	if child.sideVisible || !child.State.Busy || desktop.session != parent || !parent.open {
+		t.Fatal("the close shortcut did not close only the focused side panel")
+	}
+	if err := tester.Click("打开子会话"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if err := tester.Click("在主视图打开"); err != nil {
+		t.Fatal(err)
+	}
+	if child.sideVisible || !child.open || desktop.session != child {
+		t.Fatal("moving the side view failed to open a main tab")
 	}
 }
 

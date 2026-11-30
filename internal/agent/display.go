@@ -25,7 +25,7 @@ func displayEvent(e Event) Event {
 		return e
 	}
 	changed := false
-	for _, field := range []string{"aggregatedOutput", "command", "text"} {
+	for _, field := range []string{"aggregatedOutput", "command", "text", "prompt"} {
 		raw := item[field]
 		limit := MaxToolOutputBytes
 		if field == "text" {

@@ -28,8 +28,69 @@ func TestLiveLocalDelegation(t *testing.T) {
 	}
 }
 
+func TestLiveCodexNativeSubagentTimeline(t *testing.T) {
+	if os.Getenv("SASA_LIVE_DELEGATION_MODELS") != "1" {
+		t.Skip("requires a live Codex model")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cwd := t.TempDir()
+	client, err := codex.Start(ctx, "codex", cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	thread, err := client.StartThread(ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := New(nil, "", cwd, nil)
+	desktop.State.ThreadID = thread.Thread.ID
+	prompt := "Use the native spawn_agent tool once. Give it the task of replying SASA_NATIVE_CHILD_716 without tools or files. Wait for the child with the native wait tool, then reply with the same token."
+	desktop.State.Begin(prompt)
+	if _, err := client.Send(ctx, thread.Thread.ID, prompt); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case event, ok := <-client.Events():
+			if !ok {
+				t.Fatal("Codex closed before the native subagent settled")
+			}
+			desktop.State.Apply(event)
+			if desktop.State.Busy {
+				continue
+			}
+			children := desktop.nativeSubagents()
+			if len(children) != 1 || children[0].thread == "" {
+				t.Fatalf("expected one native child, got %d, error=%q", len(children), desktop.State.Error)
+			}
+			raw, err := client.ReadThread(ctx, children[0].thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			messages, err := nativeSubagentHistory(raw, thread.Thread.ID, children[0].thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, message := range messages {
+				if message.Role == "assistant" && strings.Contains(message.Text, "SASA_NATIVE_CHILD_716") {
+					return
+				}
+			}
+			t.Fatal("native child reply missing from its read-only timeline")
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}
+
 func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 	t.Helper()
+	advanced := os.Getenv("SASA_TEST_DELEGATION_ADVANCED") == "1"
+	if advanced && runtime != agent.Codex {
+		t.Skip("the nested question scenario starts in Codex")
+	}
 	rounds := 1
 	if raw := os.Getenv("SASA_TEST_DELEGATION_ROUNDS"); raw != "" {
 		var err error
@@ -114,6 +175,12 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 			a.applyBatch([]agent.Event{event})
 		case <-ctx.Done():
 			_, reply := parent.latestReply()
+			for _, task := range a.delegation.tasks {
+				child := a.findDelegationSession(task.Child)
+				if child != nil {
+					t.Logf("task status=%s branch=%s delivery=%s child phase=%s error=%s", task.Status, task.BranchStatus, task.Delivery, child.State.Phase, child.State.Error)
+				}
+			}
 			t.Fatalf("live delegation timed out: parent=%s error=%s lastReply=%q tasks=%d", parent.State.Phase, parent.State.Error, reply, len(a.delegation.tasks))
 		}
 	}
@@ -122,25 +189,50 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 		time.Sleep(3 * time.Second)
 	}
 	for round := 1; round <= rounds; round++ {
+		base := len(a.delegation.tasks)
 		token := fmt.Sprintf("SASA_PARENT_READ_716_%d", round)
-		parent.State.Draft = fmt.Sprintf(`Call the Sasa MCP tool orchestrator_capabilities. Then use the Sasa MCP tool delegate_task once with target=%s, mode="async", clientRequestId="live-check-%d", and task="Reply with SASA_CHILD_TOKEN_716. Use no tools or files." After receiving the taskId, end this turn. When the application sends the completion notification, call the Sasa MCP tool task_status for that taskId. If its summary contains the requested token, reply %s. Do not use any other tools or write files.`, targetInput, round, token)
+		childPrompt := "Reply with SASA_CHILD_TOKEN_716. Use no tools or files."
+		onQuestion := ""
+		maxTasks := 1
+		if advanced {
+			maxTasks = 2
+			childPrompt = fmt.Sprintf(`Call orchestrator_capabilities, then use delegate_task once with target runtime "claude", model %q, mode "async", and task "Reply SASA_NESTED_TOKEN_716 without tools or files." End this turn when you have the task ID. On its completion notice, call task_status to confirm its token. Then use your native AskUserQuestion tool once with the question "Choose a color" and options Blue and Green. After receiving the answer Blue, reply SASA_CHILD_TOKEN_716. Do not use files.`, model)
+			onQuestion = `On a question notice use task_question with action "read", then action "respond" with Blue for the actual question ID. The user expressly chooses Blue. End the turn after answering.`
+		}
+		parent.State.Draft = fmt.Sprintf(`Call the Sasa MCP tool orchestrator_capabilities. Then use the Sasa MCP tool delegate_task once with target=%s, mode="async", clientRequestId="live-check-%d", and task=%q. After receiving the taskId, end this turn. %s When the application sends the completion notification, call the Sasa MCP tool task_status for that taskId. If its summary contains SASA_CHILD_TOKEN_716, reply %s. Do not write files.`, targetInput, round, childPrompt, onQuestion, token)
 		a.send()
+		questionAnswered := false
 		for {
 			pump()
 			if parent.State.Error != "" && !parent.State.Busy {
 				t.Fatalf("parent failed: %s", parent.State.Error)
 			}
-			if len(a.delegation.tasks) > round {
-				t.Fatalf("parent created %d tasks, wanted %d", len(a.delegation.tasks), round)
+			if len(a.delegation.tasks) > base+maxTasks {
+				t.Fatalf("created %d tasks in this round, expected at most %d", len(a.delegation.tasks)-base, maxTasks)
 			}
-			if len(a.delegation.tasks) != round {
+			if len(a.delegation.tasks) <= base {
 				if !parent.State.Busy && parent.State.TurnID != "" {
 					_, reply := parent.latestReply()
 					t.Fatalf("parent completed without starting a child: %q", reply)
 				}
 				continue
 			}
-			task := a.delegation.tasks[round-1]
+			task := a.delegation.tasks[base]
+			if advanced {
+				if child := a.findDelegationSession(task.Child); child != nil {
+					for _, message := range child.State.Messages {
+						request := message.Interaction
+						if request == nil {
+							continue
+						}
+						if request.Request.Method == "item/tool/requestUserInput" {
+							questionAnswered = questionAnswered || request.Outcome == "回答已发送" && (request.Status == "已响应" || request.Status == "已解决")
+						} else if request.Status == "待处理" {
+							t.Fatalf("unexpected child approval: %s (%s)", request.Request.Command, request.Request.Method)
+						}
+					}
+				}
+			}
 			if task.Status == delegation.Failed {
 				child := a.findDelegationSession(task.Child)
 				if child != nil {
@@ -152,6 +244,22 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 				_, reply := parent.latestReply()
 				if !strings.Contains(task.Summary, "SASA_CHILD_TOKEN_716") || !strings.Contains(reply, token) {
 					t.Fatalf("child result or parent continuation missing: child=%q parent=%q", task.Summary, reply)
+				}
+				if advanced {
+					if len(a.delegation.tasks) != base+2 || a.delegation.tasks[base+1].Parent != task.Child ||
+						a.delegation.tasks[base+1].Status != delegation.Completed || !strings.Contains(task.Summary, "SASA_NESTED_TOKEN_716") {
+						t.Fatalf("nested result was not included in the parent task: %+v", a.delegation.tasks[base:])
+					}
+					questionFound := false
+					for _, message := range parent.State.Messages {
+						if strings.HasPrefix(message.Text, delegationQuestionPrefix) {
+							questionFound = true
+							break
+						}
+					}
+					if !questionFound || !questionAnswered {
+						t.Fatal("child question did not wake the parent and receive a native response")
+					}
 				}
 				rows := parent.conversationRows()
 				cards := a.forSession(parent).delegationTimeline(rows)

@@ -199,7 +199,7 @@ func (a *App) sendMessageEdit() {
 				a.editError = "编辑未发送：" + err.Error()
 				return
 			}
-			if a.open {
+			if a.open || a.sideVisible {
 				a.sendInput(strings.TrimSpace(edit.Text), slices.Clone(edit.Images), true)
 			}
 		})

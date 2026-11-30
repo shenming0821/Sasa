@@ -59,7 +59,7 @@ func (server *Server) Launch(session int) agent.ThreadLaunch {
 		server.tokens[token], server.sessions[session] = session, token
 	}
 	return agent.ThreadLaunch{
-		MCPURL: "http://" + server.address + "/mcp", MCPAuthorization: "Bearer " + token, Instructions: Instructions,
+		MCPURL: "http://" + server.address + "/mcp", MCPAuthorization: "Bearer " + token, Instructions: Instructions + "\n" + QuestionInstructions,
 	}
 }
 

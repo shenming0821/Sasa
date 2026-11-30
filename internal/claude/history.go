@@ -34,6 +34,7 @@ type transcriptEntry struct {
 	Subtype        string          `json:"subtype"`
 	Content        json.RawMessage `json:"content"`
 	Level          string          `json:"level"`
+	ToolUseResult  json.RawMessage `json:"toolUseResult"`
 	CommandRun     struct {
 		Command string `json:"command"`
 		Args    string `json:"args"`
@@ -56,13 +57,13 @@ type transcriptEntry struct {
 	} `json:"message"`
 }
 
-func (c *Client) transcript(id string) ([]byte, error) {
+func (c *Client) transcriptPath(id string) (string, error) {
 	if !validID(id) {
-		return nil, fmt.Errorf("Claude 会话标识无效")
+		return "", fmt.Errorf("Claude 会话标识无效")
 	}
 	projects, err := os.ReadDir(filepath.Join(c.home, "projects"))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var found string
 	for _, project := range projects {
@@ -72,13 +73,21 @@ func (c *Client) transcript(id string) ([]byte, error) {
 		path := filepath.Join(c.home, "projects", project.Name(), id+".jsonl")
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 			if found != "" {
-				return nil, fmt.Errorf("Claude 同一会话存在多个原生记录，请核验来源")
+				return "", fmt.Errorf("Claude 同一会话存在多个原生记录，请核验来源")
 			}
 			found = path
 		}
 	}
 	if found == "" {
-		return nil, fmt.Errorf("Claude 原生记录不存在：%s", id)
+		return "", fmt.Errorf("Claude 原生记录不存在：%s", id)
+	}
+	return found, nil
+}
+
+func (c *Client) transcript(id string) ([]byte, error) {
+	found, err := c.transcriptPath(id)
+	if err != nil {
+		return nil, err
 	}
 	file, err := os.Open(found)
 	if err != nil {
@@ -439,6 +448,14 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 				item["status"] = "completed"
 				if block.IsError {
 					item["status"] = "failed"
+				}
+				if item["tool"] == "Agent" || item["tool"] == "Task" {
+					var result struct {
+						AgentID string `json:"agentId"`
+					}
+					if json.Unmarshal(entry.ToolUseResult, &result) == nil && result.AgentID != "" {
+						item["nativeSubagentId"] = result.AgentID
+					}
 				}
 				if item["type"] == "commandExecution" {
 					var text string
