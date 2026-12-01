@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,9 +50,14 @@ func (a *App) view(c *native.Context) {
 	defer a.hideInactiveTerminals()
 	a.syncActivePane()
 	a.focusVisiblePane(c)
-	a.syncDelegationPanel()
-	panelFocused := a.delegationPanel.focusedWithin(c)
-	a.delegationPanel.focused = panelFocused
+	a.syncDelegationPanes()
+	a.focusedDelegationPane = nil
+	for _, pane := range a.delegationPanes {
+		if pane.handle.FocusWithin(c) {
+			a.focusedDelegationPane = pane
+			break
+		}
+	}
 	a.markSelectedSessionRead()
 	if c.Shortcut(native.Cmd, native.KeyComma) {
 		a.openSettings()
@@ -65,13 +71,14 @@ func (a *App) view(c *native.Context) {
 	if c.Shortcut(native.Cmd, native.KeyW) {
 		a.closeCurrentPage()
 	}
-	if panelFocused && a.delegationPanel.view != nil {
-		child := a.delegationPanel.view
-		if c.Shortcut(native.Cmd, native.KeyF) {
-			child.openSessionFind()
-		}
-		if child.find.open && c.Shortcut(0, native.KeyEscape) {
-			child.closeSessionFind()
+	if pane := a.focusedDelegationPane; pane != nil {
+		if child := pane.view; child != nil {
+			if c.Shortcut(native.Cmd, native.KeyF) {
+				child.openSessionFind()
+			}
+			if child.find.open && c.Shortcut(0, native.KeyEscape) {
+				child.closeSessionFind()
+			}
 		}
 	} else if a.sessionViewActive() {
 		if c.Shortcut(native.Cmd, native.KeyF) {
@@ -94,17 +101,19 @@ func (a *App) view(c *native.Context) {
 	if sidebar {
 		a.compactSidebar = false
 	}
-	nativePanel := a.delegationPanel.native != nil
-	childPanel := a.delegationPanel.view != nil || nativePanel && !a.delegationPanel.nativeMain
-	leftShown, rightShown := sidebar || a.compactSidebar, childPanel || a.historyOpen && width >= 640
+	leftShown, rightShown := sidebar || a.compactSidebar, a.historyOpen && width >= 640
 	native.Box(c).Fill().Children(func() {
 		center := func() {
 			main := func() {
-				if nativePanel && a.delegationPanel.nativeMain {
-					a.nativeSubagentView(c)
+				workspace := func() { a.workspacePanes(c, leftShown, rightShown) }
+				if len(a.delegationPanes) == 0 {
+					workspace()
 					return
 				}
-				a.workspacePanes(c, leftShown, rightShown)
+				native.SplitPercent(c.Key("delegation-split"), &a.delegationSplit, workspace, func() {
+					a.syncDelegationPanes()
+					a.delegationStack(c, slices.Clone(a.delegationPanes))
+				}).Fill().MinWidth(0)
 			}
 			if rightShown {
 				available := width
@@ -113,16 +122,7 @@ func (a *App) view(c *native.Context) {
 				}
 				mainWidth := available - a.effectiveRightPanelWidth(available) - 1
 				split := native.Split(c.Key("right-panel-split"), &mainWidth, main, func() {
-					if childPanel {
-						a.syncDelegationPanel()
-						if nativePanel {
-							a.nativeSubagentView(c)
-						} else {
-							a.delegationPanelView(c)
-						}
-					} else {
-						a.rightPanel(c)
-					}
+					a.rightPanel(c)
 				}).Fill()
 				if split.Changed() {
 					a.rightPanelWidth = max(available-mainWidth-1, 240)

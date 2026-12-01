@@ -324,9 +324,6 @@ func (a *App) effectiveRightPanelWidth(width float32) float32 {
 	preferred := a.rightPanelWidth
 	if preferred == 0 {
 		preferred = 320
-		if a.delegationPanel.view != nil {
-			preferred = 400
-		}
 	}
 	return min(max(preferred, 240), max(240, width-401))
 }
@@ -337,7 +334,7 @@ func (a *App) sidebarVisible(width float32) bool {
 
 func (a *App) sidebarFits(width float32) bool {
 	return width >= 900 &&
-		(!a.historyOpen && a.delegationPanel.view == nil || width >= a.sidebarWidth+2+a.effectiveRightPanelWidth(width)+400)
+		(!a.historyOpen || width >= a.sidebarWidth+2+a.effectiveRightPanelWidth(width)+400)
 }
 
 func (a *App) toggleHistory() {

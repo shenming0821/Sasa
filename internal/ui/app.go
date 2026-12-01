@@ -86,7 +86,6 @@ type App struct {
 	root               *App
 	store              *storage.Store
 	delegation         *delegationState
-	delegationPanel    delegationPanelState
 	lastSaved          []byte
 	storageError       string
 	historyOpen        bool
@@ -102,6 +101,11 @@ type App struct {
 	quitPrompt         func(mygo.MessageOptions) (mygo.MessageResult, error)
 	releaseTitle       string
 	startupReady       func() error
+
+	delegationPanes       []*delegationPane
+	focusedDelegationPane *delegationPane
+	delegationSplit       float32
+
 	// Replaced in component tests so no task or native dialog is started.
 	submit   func()
 	respond  func(*app.Interaction, any)
@@ -685,6 +689,7 @@ func (a *App) applyBatch(batch []agent.Event) {
 
 func (a *App) applySessionBatch(batch []agent.Event) {
 	previousReplyID, previousReply := a.session.latestReply()
+	var previousAgents map[string]bool
 	follow := false
 	for _, e := range batch {
 		if a.kind.Normalized() == agent.Claude && e.Session.Agent == agent.Claude && e.Session.Runtime == a.runtimeKey && e.Session.SessionID == a.State.ThreadID && e.Generation > a.generation {
@@ -733,6 +738,12 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			continue
 		}
 		wasBusy, wasCompacting := a.State.Busy, a.State.Compacting()
+		if previousAgents == nil && nativeSubagentLaunch(e) && a.application().delegationParentVisible(a.session) {
+			previousAgents = map[string]bool{}
+			for _, child := range a.nativeSubagents() {
+				previousAgents[child.task.ID] = true
+			}
+		}
 		a.State.Apply(e)
 		a.updateDelegatedTurn(e, wasBusy)
 		if e.Method == "turn/started" && a.State.Compacting() {
@@ -763,6 +774,13 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			if json.Unmarshal(e.Params, &p) == nil && a.followResponses[string(p.RequestID)] {
 				delete(a.followResponses, string(p.RequestID))
 				follow = true
+			}
+		}
+	}
+	if previousAgents != nil {
+		for _, child := range a.nativeSubagents() {
+			if !previousAgents[child.task.ID] {
+				a.showNativeSubagent(child, false)
 			}
 		}
 	}

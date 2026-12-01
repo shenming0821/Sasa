@@ -6,11 +6,13 @@
 
 同一轮有多个委派时，默认显示任务数量和各状态的汇总，展开后逐项查看。父会话输入框上方区分子任务待审批与待回答。审批可原地展开并提交给发起请求的子会话，提问入口定位到子会话原表单。响应失败或回执待核验时显示原因和子会话入口。上翻历史时，「返回最新消息」同时显示子任务待办数量。后台完成通知以系统文字显示，会话内查找匹配这段可见文字，问题刻度只记录用户输入。
 
-在「设置 → 智能体」中可启用或停用本机委派、为 Codex 和 Claude 分别选择委派模型，以及设置子会话的打开位置。默认启用委派，两个模型默认为自动选择，子会话默认打开在右侧栏，父会话继续显示。关闭侧栏后，运行中的子任务继续执行。停用委派后，已创建的任务仍可查看和停止。智能体分类图标使用 Lucide 的 `workflow`。
+可见的父会话启动子智能体时，父会话留在左侧，子智能体自动显示在右侧。多个子智能体在右侧按打开顺序上下排列，分隔线可拖动。点击任务卡可重新打开或聚焦对应分屏。关闭子智能体分屏后，运行中的任务继续执行。
+
+在「设置 → 智能体」中可启用或停用本机委派，并为 Codex 和 Claude 分别选择委派模型。默认启用委派，两个模型默认为自动选择。停用委派后，已创建的任务仍可查看和停止。智能体分类图标使用 Lucide 的 `workflow`。
 
 交付范围为本机 Codex 和 Claude。原生子代理继续由各 Runtime 调度。跨机器连接、远端执行和工作流编排留到后续。
 
-Codex 和 Claude 原生子代理在发起轮次下显示任务卡，可打开只读时间线。Codex 通过原生线程读取历史，Claude 优先显示当前会话接收到的子代理消息与调用，可根据原生记录关联读取子代理历史。打开位置沿用智能体设置。
+Codex 和 Claude 原生子代理在发起轮次下显示任务卡，右分屏显示只读时间线。Codex 通过原生线程读取历史，Claude 优先显示当前会话接收到的子代理消息与调用，可根据原生记录关联读取子代理历史。
 
 ## T3 Code 对照
 
@@ -25,7 +27,7 @@ Codex 和 Claude 原生子代理在发起轮次下显示任务卡，可打开只
 | `apps/server/src/orchestration-v2/ProviderContinuationService.ts:163` 排队通知父会话，由 `task_status` 读取结果 | 复用父会话的提交序列，记录通知投递状态 |
 | `apps/web/src/components/chat/MessagesTimeline.logic.ts:932` 按父轮次关联子任务，父轮次折叠时保留在跑的任务卡 | 按原生父轮次 ID 将任务卡放入时间线，折叠执行过程后仍可查看状态和结果 |
 | `apps/web/src/components/chat/V2LifecycleRow.tsx:483` 显示子任务状态、进度或结果及耗时 | 使用 Sasa 原生卡片展示目标模型、耗时和摘要，按返回的任务 ID 关联可展开的调用详情 |
-| `packages/contracts/src/settings.ts` 的 `sideThreadOpenTarget` 默认选择侧栏，`apps/web/src/components/chat/SideThreadPane.tsx` 在侧栏复用会话视图（提交 `1bda434b6e42587dd0ba9d07e084016fd5b59a8a`） | 任务卡和待回答入口共用打开位置设置，侧栏复用原生会话视图和待办表单 |
+| `apps/web/src/components/chat/SideThreadPane.tsx` 在侧栏复用会话视图（提交 `1bda434b6e42587dd0ba9d07e084016fd5b59a8a`） | 任务卡和待回答入口定位同一子会话分屏，复用会话视图和待办表单 |
 | `CodexAdapterV2.ts` 和 `ClaudeAdapterV2.ts` 投影原生子代理事件 | 通过原生线程 ID 或工具调用 ID 关联状态、内容和父轮次 |
 | `packages/contracts/src/orchestratorMcp.ts` 定义单次目标、角色与权限参数 | 通过各 Runtime 的模型目录核验选项，沿用父会话权限限制 |
 | `DelegatedTaskQuestionReactor.ts` 唤醒父会话处理下级问题 | 通过 `task_question` 读取和响应匹配当前原生请求的非秘密问题 |

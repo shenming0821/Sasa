@@ -193,6 +193,9 @@ func testDelegatedLifecycle(t *testing.T, cancelChild, waitTimeout bool) {
 	if text := takeDelegationTestEvent(t, ctx, ui, childBackend.sent); text != "Only this child prompt" {
 		t.Fatalf("child prompt: %q", text)
 	}
+	if len(a.delegationPanes) != 1 || a.delegationPanes[0].parent != a.session || !a.delegationPanes[0].view.sideVisible {
+		t.Fatal("delegation did not open one child pane beside its parent")
+	}
 	a.applyBatch([]agent.Event{delegationTestEvent(agent.Claude, "test", "child", "turn/started", `{"turn":{"id":"child-turn"}}`)})
 
 	a.preferences.DelegationDisabled = true

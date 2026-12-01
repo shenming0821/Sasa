@@ -150,7 +150,13 @@ func (a *App) newSessionForAgent(cwd string, kind agent.AgentKind, runtime strin
 
 func (a *App) selectSession(s *session) {
 	if s.sideVisible {
-		a.closeDelegationPanel()
+		root := a.application()
+		for _, pane := range root.delegationPanes {
+			if pane.view != nil && pane.view.session == s {
+				root.closeDelegationPane(pane)
+				break
+			}
+		}
 	}
 	s.open = true
 	s.stopOnClose = false

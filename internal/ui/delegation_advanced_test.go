@@ -178,7 +178,57 @@ func TestNativeCodexAgentCardTracksTerminalActivityAndOriginalTurn(t *testing.T)
 	}
 }
 
-func TestNativeClaudeSubagentOpensReadOnlyInBothPositions(t *testing.T) {
+func TestNativeSubagentLaunchOpensRightPanesOnce(t *testing.T) {
+	for _, kind := range []agent.AgentKind{agent.Codex, agent.Claude} {
+		t.Run(kind.String(), func(t *testing.T) {
+			desktop := New(nil, "", t.TempDir(), nil)
+			desktop.kind = kind
+			desktop.State.ThreadID = "parent"
+			tester := native.NewTester(desktop.view, 1200, 800)
+			var events []agent.Event
+			for _, id := range []string{"one", "two", "three"} {
+				item := `"type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["` + id + `"]`
+				if kind == agent.Claude {
+					item = `"type":"dynamicToolCall","tool":"Agent"`
+				}
+				events = append(events, delegationTestEvent(kind, "", "parent", "item/started", `{"threadId":"parent","turnId":"turn","item":{"id":"`+id+`",`+item+`}}`))
+			}
+			desktop.applyBatch(events)
+			tester.Frame()
+			var last native.Rect
+			for _, id := range []string{"one", "two", "three"} {
+				bounds, ok := tester.Find("子代理时间线 native:" + id)
+				if !ok || bounds.X < 600 || bounds.H < 200 || bounds.Y < last.Y+last.H {
+					t.Fatalf("%s not stacked on the right: %+v", id, bounds)
+				}
+				last = bounds
+			}
+			desktop.closeDelegationPane(desktop.delegationPanes[1])
+			desktop.applyBatch(events)
+			tester.Frame()
+			if len(desktop.delegationPanes) != 2 || desktop.delegationPanes[1].native.child.task.ID != "native:three" {
+				t.Fatal("replayed launch replaced a sibling or reopened a closed pane")
+			}
+			if kind == agent.Codex {
+				desktop.applyBatch([]agent.Event{delegationTestEvent(kind, "", "", "item/completed", `{"threadId":"parent","turnId":"turn","item":{"id":"wait","type":"collabAgentToolCall","tool":"wait","agentsStates":{"one":{"status":"completed","message":"first answer"},"three":{"status":"completed","message":"third answer"}}}}`)})
+				tester.Frame()
+				for i, reply := range []string{"first answer", "third answer"} {
+					child := desktop.delegationPanes[i].native.child
+					if child.task.Status != delegation.Completed || child.task.Summary != reply || !tester.HasText(reply) {
+						t.Fatalf("Codex pane missed its completion: %+v", child.task)
+					}
+				}
+			}
+			desktop.newSession(desktop.State.Cwd)
+			tester.Frame()
+			if len(desktop.delegationPanes) != 0 {
+				t.Fatal("child panes leaked into another chat")
+			}
+		})
+	}
+}
+
+func TestNativeClaudeSubagentSharesRightSplitWithDelegatedSession(t *testing.T) {
 	desktop := New(nil, "", t.TempDir(), nil)
 	desktop.kind = agent.Claude
 	desktop.State.ThreadID = "parent"
@@ -198,18 +248,31 @@ func TestNativeClaudeSubagentOpensReadOnlyInBothPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if !tester.HasText("Review the file") || !tester.HasText("Read-only child content") || desktop.delegationPanel.nativeMain {
-		t.Fatalf("incorrect sidebar timeline: %v", tester.Texts())
+	if !tester.HasText("Review the file") || !tester.HasText("Read-only child content") {
+		t.Fatalf("missing parent or native timeline: %v", tester.Texts())
 	}
-	desktop.closeDelegationPanel()
-	desktop.preferences.DelegationOpenInMain = true
+	child := &session{id: 42, loaded: true, State: app.New(desktop.State.Cwd)}
+	desktop.sessions = append(desktop.sessions, child)
+	desktop.openDelegationChild(child)
 	tester.Frame()
+	left, okLeft := tester.Find("Review the file")
+	top, okTop := tester.Find("子代理时间线 native:agent-call")
+	bottom, okBottom := tester.Find("子会话分屏 42")
+	if !okLeft || !okTop || !okBottom || left.X >= top.X || top.X != bottom.X || top.Y+top.H > bottom.Y || top.H < 200 || bottom.H < 200 {
+		t.Fatalf("unexpected split geometry: parent=%+v native=%+v delegated=%+v", left, top, bottom)
+	}
 	if err := tester.Click("打开子代理"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if tester.HasText("Review the file") || !tester.HasText("Read-only child content") || !desktop.delegationPanel.nativeMain {
-		t.Fatalf("incorrect main timeline: %v", tester.Texts())
+	if len(desktop.delegationPanes) != 2 {
+		t.Fatal("reopening a native child duplicated its pane")
+	}
+	tester.Key(native.Cmd, native.KeyW)
+	tester.Frame()
+	remaining, found := tester.Find("子会话分屏 42")
+	if tester.HasText("Read-only child content") || !found || remaining.H <= bottom.H || !child.sideVisible {
+		t.Fatalf("closing focused native pane affected sibling: %+v", remaining)
 	}
 }
 

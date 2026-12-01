@@ -62,7 +62,6 @@ func (a *App) settingsCategories() []settingsCategory {
 			{"启用本机委派", "多智能体 子任务 delegation", a.delegationEnabledSetting},
 			{"Codex 默认委派模型", "model", func(c *native.Context) { a.delegationModelSetting(c, agent.Codex) }},
 			{"Claude 默认委派模型", "model", func(c *native.Context) { a.delegationModelSetting(c, agent.Claude) }},
-			{"子会话打开位置", "侧栏 主视图 side panel", a.delegationOpenSetting},
 		}},
 		{"通知", settingsBellIcon, []settingsField{
 			{"后台任务完成通知", "notification", func(c *native.Context) {

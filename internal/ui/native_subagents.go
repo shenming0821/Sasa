@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	native "github.com/egoist/mygo/ui"
@@ -26,6 +27,7 @@ type nativeSubagentPanel struct {
 	parent   string
 	messages []*app.Message
 	loading  bool
+	reload   bool
 	err      string
 	cancel   context.CancelFunc
 }
@@ -119,6 +121,22 @@ func isClaudeNativeSubagentTool(tool *app.Tool) bool {
 	return tool.Kind == "dynamicToolCall" && (tool.Name == "Agent" || tool.Name == "Task")
 }
 
+func nativeSubagentLaunch(event agent.Event) bool {
+	if event.Method != "item/started" && event.Method != "item/completed" {
+		return false
+	}
+	var params struct {
+		Item struct{ Type, Tool, Kind string }
+	}
+	if json.Unmarshal(event.Params, &params) != nil {
+		return false
+	}
+	item := params.Item
+	return item.Type == "collabAgentToolCall" && item.Tool == "spawnAgent" ||
+		item.Type == "subAgentActivity" && item.Kind == "started" ||
+		item.Type == "dynamicToolCall" && (item.Tool == "Agent" || item.Tool == "Task")
+}
+
 func nativeSubagentStatus(status string) string {
 	switch status {
 	case "pendingInit":
@@ -137,24 +155,33 @@ func nativeSubagentStatus(status string) string {
 }
 
 func (a *App) openNativeSubagent(child nativeSubagent) {
+	a.showNativeSubagent(child, true)
+}
+
+func (a *App) showNativeSubagent(child nativeSubagent, focus bool) {
 	root := a.application()
-	parent := a.session
-	if a.sideVisible && root.delegationPanel.parent != nil {
-		parent = root.delegationPanel.parent
+	for _, pane := range root.delegationPanes {
+		if pane.parent == a.session && pane.native != nil && pane.native.parent == a.State.ThreadID && pane.native.child.task.ID == child.task.ID {
+			if focus {
+				root.focusDelegationPane(pane)
+			}
+			return
+		}
 	}
-	root.closeDelegationPanel()
-	panel := &nativeSubagentPanel{child: child, parent: a.State.ThreadID}
-	a.sideVisible = true
-	root.delegationPanel = delegationPanelState{parent: parent, nativeOwner: a.session, native: panel,
-		nativeMain: root.preferences.DelegationOpenInMain, handle: &native.Handle{}, focusPending: true}
+	pane := &delegationPane{parent: a.session, native: &nativeSubagentPanel{child: child, parent: a.State.ThreadID}}
+	root.addDelegationPane(pane, focus)
 	if child.thread != "" {
-		root.loadNativeSubagent(panel)
+		root.loadNativeSubagent(pane)
 	}
 }
 
-func (a *App) loadNativeSubagent(panel *nativeSubagentPanel) {
-	owner := a.delegationPanel.nativeOwner
-	if panel.loading || owner == nil || panel.child.thread == "" {
+func (a *App) loadNativeSubagent(pane *delegationPane) {
+	panel, owner := pane.native, pane.parent
+	if panel.loading {
+		panel.reload = true
+		return
+	}
+	if panel.child.thread == "" {
 		return
 	}
 	backend := a.forSession(owner).sessionBackend()
@@ -199,10 +226,15 @@ func (a *App) loadNativeSubagent(panel *nativeSubagentPanel) {
 		default:
 		}
 		a.update(func() {
-			if a.delegationPanel.native != panel {
+			if !slices.Contains(a.delegationPanes, pane) {
 				return
 			}
 			panel.loading, panel.cancel = false, nil
+			if panel.reload {
+				panel.reload = false
+				a.loadNativeSubagent(pane)
+				return
+			}
 			if err != nil {
 				panel.err = err.Error()
 			} else {
@@ -213,32 +245,55 @@ func (a *App) loadNativeSubagent(panel *nativeSubagentPanel) {
 }
 
 func (a *App) updateNativeSubagentPanel(batch []agent.Event) {
-	state := a.delegationPanel
-	panel := state.native
-	if panel == nil || state.nativeOwner == nil || panel.loading {
+	if !slices.ContainsFunc(a.delegationPanes, func(pane *delegationPane) bool { return pane.native != nil }) {
 		return
 	}
+	var updates []agent.Event
 	for _, event := range batch {
 		if event.Method != "item/started" && event.Method != "item/completed" && event.Method != "turn/completed" {
 			continue
 		}
-		if panel.child.task.Runtime == agent.Codex && event.Session.SessionID == panel.child.thread && event.Method == "turn/completed" {
-			a.loadNativeSubagent(panel)
-			return
-		}
-		if event.Session.SessionID == panel.parent {
-			for _, child := range a.forSession(state.nativeOwner).nativeSubagents() {
-				if child.task.ID == panel.child.task.ID {
-					refresh := child.thread != panel.child.thread || child.task.Terminal() && child.task.Status != panel.child.task.Status
-					panel.child = child
-					if refresh {
-						a.loadNativeSubagent(panel)
-					}
-					return
-				}
+		if event.Session.SessionID == "" && event.Session.Agent.Normalized() == agent.Codex {
+			// Codex app-server notifications carry their thread ID in the JSON-RPC params.
+			var params struct {
+				ThreadID string `json:"threadId"`
 			}
-			return
+			if json.Unmarshal(event.Params, &params) != nil || params.ThreadID == "" {
+				continue
+			}
+			event.Session.SessionID = params.ThreadID
 		}
+		updates = append(updates, event)
+	}
+	for _, pane := range a.delegationPanes {
+		if pane.native != nil {
+			a.refreshNativeSubagent(pane, updates)
+		}
+	}
+}
+
+func (a *App) refreshNativeSubagent(pane *delegationPane, batch []agent.Event) {
+	panel := pane.native
+	refresh, parentChanged := false, false
+	for _, event := range batch {
+		if panel.child.task.Runtime == agent.Codex && event.Session.SessionID == panel.child.thread && event.Method == "turn/completed" && event.Session.Agent.Normalized() == agent.Codex && event.Session.Runtime == pane.parent.runtimeKey {
+			refresh = true
+		}
+		if event.Session.SessionID == panel.parent && pane.parent.accepts(event) {
+			parentChanged = true
+		}
+	}
+	if parentChanged {
+		for _, child := range a.forSession(pane.parent).nativeSubagents() {
+			if child.task.ID == panel.child.task.ID {
+				refresh = refresh || child.thread != panel.child.thread || child.task.Terminal() && child.task.Status != panel.child.task.Status
+				panel.child = child
+				break
+			}
+		}
+	}
+	if refresh {
+		a.loadNativeSubagent(pane)
 	}
 }
 
@@ -260,23 +315,13 @@ func nativeSubagentHistory(raw json.RawMessage, parent, child string) ([]*app.Me
 	return state.Messages, err
 }
 
-func (a *App) nativeSubagentView(c *native.Context) {
-	state := &a.delegationPanel
-	panel, owner := state.native, state.nativeOwner
-	if panel == nil || owner == nil {
-		return
-	}
+func (a *App) nativeSubagentView(c *native.Context, pane *delegationPane) {
+	panel, owner := pane.native, pane.parent
 	child := panel.child
-	for _, current := range a.forSession(owner).nativeSubagents() {
-		if current.task.ID == child.task.ID {
-			child = current
-			break
-		}
-	}
-	box := native.Column(c.Key(child.task.ID)).Label("子代理时间线").Fill().MinWidth(0).MinHeight(0).Clip().Bind(state.handle)
-	if state.focusPending {
+	box := native.Column(c.Key(pane)).Label("子代理时间线 " + child.task.ID).Fill().MinWidth(0).MinHeight(0).Clip().Bind(&pane.handle)
+	if pane.focusPending {
 		box.Focus()
-		state.focusPending = false
+		pane.focusPending = false
 	}
 	box.Children(func() {
 		native.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 10).Gap(6).AlignItems(native.Center).
@@ -285,20 +330,20 @@ func (a *App) nativeSubagentView(c *native.Context) {
 			native.Text(c, child.task.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
 			native.Text(c, delegationStatusLabel(child.task)).FontSize(11).Shrink(0).TextColor(c.Theme().TextMuted)
 			if child.thread != "" && actionButton(c.Key("refresh"), "刷新").Disabled(panel.loading).Clicked() {
-				a.loadNativeSubagent(panel)
+				a.loadNativeSubagent(pane)
 			}
 			if actionButton(c.Key("close"), "关闭").Clicked() {
-				a.closeDelegationPanel()
+				a.closeDelegationPane(pane)
 				c.Invalidate()
 			}
 		})
 		native.Scroll(c).Label("子代理活动").FillWidth().Grow(1).MinHeight(0).Children(func() {
 			native.Column(c).FillWidth().Gap(8).Padding(12).Children(func() {
-				a.nativeSubagentText(c.Key("prompt"), child.prompt)
+				nativeSubagentText(c, "prompt", child.prompt)
 				if panel.loading && len(panel.messages) == 0 {
 					native.Text(c, "正在读取原生记录").TextColor(c.Theme().TextMuted)
 				}
-				a.nativeSubagentText(c.Key("error"), panel.err)
+				nativeSubagentText(c, "error", panel.err)
 				messages := panel.messages
 				if child.tool != "" {
 					var live []*app.Message
@@ -312,26 +357,25 @@ func (a *App) nativeSubagentView(c *native.Context) {
 					}
 				}
 				for _, message := range messages[max(0, len(messages)-100):] {
-					ctx := c.Key(message.ID)
 					if tool := message.Tool; tool != nil {
 						if tool.Kind == "subagentMessage" {
-							a.nativeSubagentText(ctx, tool.Output)
-						} else if details := a.toolDetailsContent(ctx, tool); details != nil {
-							a.processDisclosure(ctx, "子代理调用 "+message.ID, toolCaption(tool),
+							nativeSubagentText(c, message.ID, tool.Output)
+						} else if details := a.toolDetailsContent(c, tool); details != nil {
+							a.processDisclosure(c.Key(message.ID), "子代理调用 "+message.ID, toolCaption(tool),
 								a.commandGroupOpen(child.task.ID+":"+message.ID), nil, !message.Done, nil, details)
 						}
 					} else if message.Role == "assistant" {
-						a.nativeSubagentText(ctx, message.Text)
+						nativeSubagentText(c, message.ID, message.Text)
 					}
 				}
-				a.nativeSubagentText(c.Key("summary"), child.task.Summary)
+				nativeSubagentText(c, "summary", child.task.Summary)
 			})
 		})
 	})
 }
 
-func (a *App) nativeSubagentText(c *native.Context, text string) {
+func nativeSubagentText(c *native.Context, key, text string) {
 	if text = strings.TrimSpace(text); text != "" {
-		native.Text(c, text).FillWidth().FontSize(13).Selectable()
+		native.Text(c.Key(key), text).FillWidth().FontSize(13).Selectable()
 	}
 }

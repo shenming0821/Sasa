@@ -38,7 +38,7 @@ func TestDelegationSettingsPersistIndependentlyOfAuxiliaryTitle(t *testing.T) {
 		tester.Frame()
 	}
 	click("设置分类 智能体")
-	if desktop.preferences.DelegationDisabled || desktop.preferences.DelegationOpenInMain ||
+	if desktop.preferences.DelegationDisabled || tester.HasText("子会话打开位置") ||
 		desktop.preferences.DelegationCodexModel != "" || desktop.preferences.DelegationClaudeModel != "" {
 		t.Fatal("unexpected defaults for an existing settings record")
 	}
@@ -57,14 +57,13 @@ func TestDelegationSettingsPersistIndependentlyOfAuxiliaryTitle(t *testing.T) {
 		click("委派模型 " + target.label + " Choice")
 	}
 	click("切换启用本机委派")
-	click("主视图")
 	desktop.catalogWrites.Wait()
 	restored := New(nil, "", desktop.State.Cwd, nil)
 	if err := restored.AttachStore(store); err != nil {
 		t.Fatal(err)
 	}
 	prefs := restored.preferences
-	if !prefs.DelegationDisabled || !prefs.DelegationOpenInMain || prefs.DelegationCodexModel != "codex-model" || prefs.DelegationClaudeModel != "claude-model" {
+	if !prefs.DelegationDisabled || prefs.DelegationCodexModel != "codex-model" || prefs.DelegationClaudeModel != "claude-model" {
 		t.Fatalf("delegation settings did not persist: %+v", prefs)
 	}
 	if cancelled || desktop.titleJob.discard || !desktop.titlePending || !prefs.AutoSessionTitle ||

@@ -277,6 +277,14 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 				if child == nil {
 					t.Fatal("missing child")
 				}
+				for _, pane := range a.delegationPanes {
+					if pane.view != nil && pane.view.session == child {
+						a.closeDelegationPane(pane)
+						break
+					}
+				}
+				a.syncDelegationPanes()
+				a.maintainSessionResources(time.Now())
 				for child.loaded || child.releasing {
 					pump()
 				}

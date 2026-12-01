@@ -582,6 +582,9 @@ func (a *App) startDelegatedSession(task delegation.Task, prompt string, options
 	child.delegationDispatch = true
 	bound.sendInputForMessage(prompt, nil, false, "", options)
 	child.delegationDispatch = false
+	if parent := a.findDelegationSession(task.Parent); a.delegationParentVisible(parent) {
+		a.forSession(parent).showDelegationChild(child, false)
+	}
 	if !child.State.Busy {
 		a.finishDelegation(task, delegation.Failed, "子会话未提交。"+child.State.Error)
 	}

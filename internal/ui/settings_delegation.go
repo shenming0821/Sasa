@@ -148,31 +148,3 @@ func (a *App) delegationModelMenu(c *native.Context, key agent.CacheKey, backend
 		})
 	})
 }
-
-func (a *App) delegationOpenSetting(c *native.Context) {
-	selection := 0
-	if a.preferences.DelegationOpenInMain {
-		selection = 1
-	}
-	native.Row(c).FillWidth().Gap(12).AlignItems(native.Center).Children(func() {
-		native.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-			settingsFieldLabel(c, "子会话打开位置", "")
-		})
-		theme := c.Theme()
-		control := native.SegmentedBase(c.Key("delegation-open-location"), &selection, 2)
-		control.Track.Label("子会话打开位置").Shrink(0).Padding(2).Gap(2).Radius(8).
-			Background(theme.Text.Alpha(.05)).Border(1, theme.Border).Children(func() {
-			for index, label := range []string{"侧栏", "主视图"} {
-				button := control.Segment(index).Label(label).Height(28).Padding(0, 9).Radius(5).TextColor(theme.TextMuted)
-				settingsSelectionFace(button, theme, index == selection)
-				button.Children(func() { native.Text(c, label).FontSize(12).SingleLine() })
-			}
-		})
-	})
-	if openInMain := selection == 1; openInMain != a.preferences.DelegationOpenInMain {
-		previous := a.preferences
-		a.preferences.DelegationOpenInMain = openInMain
-		a.savePreferences(previous)
-		c.Invalidate()
-	}
-}

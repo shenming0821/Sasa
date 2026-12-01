@@ -29,8 +29,8 @@ func (a *App) closeCurrentPage() {
 		a.settingsOpen = false
 	case a.application().viewerOpen:
 		a.application().viewerOpen = false
-	case a.delegationPanel.focused:
-		a.closeDelegationPanel()
+	case a.focusedDelegationPane != nil:
+		a.closeDelegationPane(a.focusedDelegationPane)
 	default:
 		layout := a.layoutFor(a.activeWorkspace)
 		if pane := focusedPane(layout); pane != nil {

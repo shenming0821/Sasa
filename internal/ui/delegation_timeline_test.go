@@ -62,7 +62,6 @@ func TestDelegationTimelineRestoredCardDetailsAndActions(t *testing.T) {
 	if err := desktop.AttachStore(store); err != nil {
 		t.Fatal(err)
 	}
-	desktop.preferences.DelegationOpenInMain = true
 	parent := desktop.session
 	parent.State.ThreadID = "parent"
 	child := &session{id: parent.id + 1, kind: agent.Claude, loaded: true, State: app.New(parent.State.Cwd)}
@@ -134,8 +133,8 @@ func TestDelegationTimelineRestoredCardDetailsAndActions(t *testing.T) {
 	if err := tester.Click("打开子会话"); err != nil {
 		t.Fatal(err)
 	}
-	if desktop.session != child {
-		t.Fatal("open did not select the child session")
+	if desktop.session != parent || !child.sideVisible {
+		t.Fatal("restored card did not open beside the parent")
 	}
 }
 
@@ -248,7 +247,7 @@ func TestDelegationPendingActionsOpenQuestionAndRouteApproval(t *testing.T) {
 		t.Fatal("answer was not sent")
 	}
 	pumpUpdate(t, updates)
-	if err := tester.Click("关闭子会话侧栏"); err != nil {
+	if err := tester.Click("关闭子会话分屏"); err != nil {
 		t.Fatal(err)
 	}
 	if child.sideVisible || child.open || child.stopOnClose || !child.State.Busy || desktop.session != parent {
@@ -266,9 +265,8 @@ func TestDelegationPendingActionsOpenQuestionAndRouteApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if err := tester.Click("在主视图打开"); err != nil {
-		t.Fatal(err)
-	}
+	desktop.selectSession(child)
+	tester.Frame()
 	if child.sideVisible || !child.open || desktop.session != child {
 		t.Fatal("moving the side view failed to open a main tab")
 	}
