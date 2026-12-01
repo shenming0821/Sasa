@@ -101,6 +101,30 @@ interrupted:
 	t.Logf("native interruption confirmed and sleep PID %d exited", pid)
 }
 
+func TestLiveConfiguredCodexReadOnlyDelegation(t *testing.T) {
+	dir := os.Getenv("SASA_LIVE_READ_ONLY_CWD")
+	if dir == "" {
+		t.Skip("requires a local project and the installed Codex configuration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	server, err := delegation.Listen(func(context.Context, int, string, json.RawMessage) (any, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	client, err := Start(ctx, "codex", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	child := server.Launch(2)
+	child.Delegated, child.ReadOnly = true, true
+	if _, err := client.StartThread(agent.WithThreadLaunch(ctx, child), dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLiveCodexDelegationRegistration(t *testing.T) {
 	if os.Getenv("SASA_LIVE_DELEGATION") != "1" {
 		t.Skip("requires the installed Codex App Server")

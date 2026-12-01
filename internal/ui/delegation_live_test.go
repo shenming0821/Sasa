@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,8 +90,12 @@ func TestLiveCodexNativeSubagentTimeline(t *testing.T) {
 func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 	t.Helper()
 	advanced := os.Getenv("SASA_TEST_DELEGATION_ADVANCED") == "1"
-	if advanced && runtime != agent.Codex {
-		t.Skip("the nested question scenario starts in Codex")
+	crossRuntime := os.Getenv("SASA_TEST_DELEGATION_READONLY_CODEX") == "1"
+	if advanced && crossRuntime {
+		t.Fatal("select one nested delegation scenario at a time")
+	}
+	if (advanced || crossRuntime) && runtime != agent.Codex {
+		t.Skip("the nested delegation scenario starts in Codex")
 	}
 	rounds := 1
 	if raw := os.Getenv("SASA_TEST_DELEGATION_ROUNDS"); raw != "" {
@@ -99,7 +105,11 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 			t.Fatal("SASA_TEST_DELEGATION_ROUNDS must be 1–10")
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rounds)*150*time.Second)
+	roundTimeout := 150 * time.Second
+	if crossRuntime {
+		roundTimeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rounds)*roundTimeout)
 	defer cancel()
 	cwd := t.TempDir()
 	codexClient, err := codex.Start(ctx, "codex", cwd)
@@ -194,12 +204,23 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 		childPrompt := "Reply with SASA_CHILD_TOKEN_716. Use no tools or files."
 		onQuestion := ""
 		maxTasks := 1
+		receipt := ""
+		parentReply := token
 		if advanced {
 			maxTasks = 2
 			childPrompt = fmt.Sprintf(`Call orchestrator_capabilities, then use delegate_task once with target runtime "claude", model %q, mode "async", and task "Reply SASA_NESTED_TOKEN_716 without tools or files." End this turn when you have the task ID. On its completion notice, call task_status to confirm its token. Then use your native AskUserQuestion tool once with the question "Choose a color" and options Blue and Green. After receiving the answer Blue, reply SASA_CHILD_TOKEN_716. Do not use files.`, model)
 			onQuestion = `On a question notice use task_question with action "read", then action "respond" with Blue for the actual question ID. The user expressly chooses Blue. End the turn after answering.`
 		}
-		parent.State.Draft = fmt.Sprintf(`Call the Sasa MCP tool orchestrator_capabilities. Then use the Sasa MCP tool delegate_task once with target=%s, mode="async", clientRequestId="live-check-%d", and task=%q. After receiving the taskId, end this turn. %s When the application sends the completion notification, call the Sasa MCP tool task_status for that taskId. If its summary contains SASA_CHILD_TOKEN_716, reply %s. Do not write files.`, targetInput, round, childPrompt, onQuestion, token)
+		if crossRuntime {
+			maxTasks = 2
+			receipt = "SASA_GRANDCHILD_" + rand.Text()
+			if err := os.WriteFile(filepath.Join(cwd, "receipt.txt"), []byte(receipt), 0600); err != nil {
+				t.Fatal(err)
+			}
+			childPrompt = `Call orchestrator_capabilities, then delegate_task once with target.runtime="codex", runtimeMode="read-only", isolation="shared", mode="async", and task "Read receipt.txt in your working directory and reply with its contents. Do not write files." End this turn when you receive the task ID. On the completion notice, call task_status for that ID. Reply with SASA_CHILD_TOKEN_716 followed by one space and the receipt from its summary. Only the grandchild should open the file.`
+			parentReply += " followed by one space and the receipt returned by Claude. Only the grandchild should open the file"
+		}
+		parent.State.Draft = fmt.Sprintf(`Call the Sasa MCP tool orchestrator_capabilities. Then use the Sasa MCP tool delegate_task once with target=%s, mode="async", clientRequestId="live-check-%d", and task=%q. After receiving the taskId, end this turn. %s When the application sends the completion notification, call the Sasa MCP tool task_status for that taskId. If its summary contains SASA_CHILD_TOKEN_716, reply %s. Do not write files.`, targetInput, round, childPrompt, onQuestion, parentReply)
 		a.send()
 		questionAnswered := false
 		for {
@@ -244,6 +265,29 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 				_, reply := parent.latestReply()
 				if !strings.Contains(task.Summary, "SASA_CHILD_TOKEN_716") || !strings.Contains(reply, token) {
 					t.Fatalf("child result or parent continuation missing: child=%q parent=%q", task.Summary, reply)
+				}
+				if crossRuntime {
+					if len(a.delegation.tasks) != base+2 || parent.kind.Normalized() != agent.Codex ||
+						task.Parent != parent.id || task.ParentThread != parent.State.ThreadID || task.Runtime != agent.Claude {
+						t.Fatalf("expected Codex -> Claude -> Codex: %+v", a.delegation.tasks[base:])
+					}
+					nested := a.delegation.tasks[base+1]
+					if nested.Parent != task.Child || nested.ParentThread != task.ChildThread || nested.Runtime != agent.Codex ||
+						!nested.ReadOnly || nested.Status != delegation.Completed || nested.Delivery != "read" {
+						t.Fatalf("expected a completed read-only Codex task read by Claude: %+v", nested)
+					}
+					grandchild := a.findDelegationSession(nested.Child)
+					if grandchild == nil || grandchild.kind != agent.Codex {
+						t.Fatal("missing Codex grandchild session")
+					}
+					var sandbox struct{ Type string }
+					if err := json.Unmarshal([]byte(grandchild.State.Sandbox), &sandbox); err != nil || sandbox.Type != "readOnly" {
+						t.Fatalf("Codex grandchild reported sandbox %q, expected readOnly", grandchild.State.Sandbox)
+					}
+					if !strings.Contains(nested.Summary, receipt) || !strings.Contains(task.Summary, "SASA_CHILD_TOKEN_716 "+receipt) ||
+						!strings.Contains(reply, token+" "+receipt) {
+						t.Fatalf("receipt %q did not reach the parent: grandchild=%q child=%q parent=%q", receipt, nested.Summary, task.Summary, reply)
+					}
 				}
 				if advanced {
 					if len(a.delegation.tasks) != base+2 || a.delegation.tasks[base+1].Parent != task.Child ||

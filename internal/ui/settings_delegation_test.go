@@ -117,7 +117,7 @@ func TestDelegationModelPriorityAndDisableDuringCatalogLookup(t *testing.T) {
 	}
 	defer desktop.delegation.close()
 	defer close(desktop.shutdown)
-	request := delegation.Request{Task: "Review fixture", Isolation: "shared", Mode: "async",
+	request := delegation.Request{Task: "Review fixture", Isolation: "shared", Mode: "async", ClientRequestID: "catalog-retry",
 		Target: delegation.Target{Runtime: agent.Claude, Model: "catalog-id"}}
 	result := make(chan delegationCallResult[delegation.Task], 1)
 	run := func() {
@@ -152,7 +152,18 @@ func TestDelegationModelPriorityAndDisableDuringCatalogLookup(t *testing.T) {
 	takeDelegationTestEvent(t, ctx, nil, claude.requests)
 	claude.results <- []agent.Model{{ID: "catalog-id", Model: "explicit-claude"}}
 	takeDelegationTestEvent(t, ctx, nil, updates)()
-	if accepted := takeDelegationTestEvent(t, ctx, nil, result); accepted.err != nil || accepted.value.Model != "explicit-claude" {
+	accepted := takeDelegationTestEvent(t, ctx, nil, result)
+	if accepted.err != nil || accepted.value.Model != "explicit-claude" {
 		t.Fatalf("explicit model did not override the default: %+v", accepted)
+	}
+	// No catalog response is available on retry. The accepted task is already authoritative.
+	run()
+	if replay := takeDelegationTestEvent(t, ctx, nil, result); replay.err != nil || replay.value.ID != accepted.value.ID || replay.value.Child != accepted.value.Child {
+		t.Fatalf("retry failed to recover the accepted task: %+v", replay)
+	}
+	request.Task = "different task"
+	run()
+	if conflict := takeDelegationTestEvent(t, ctx, nil, result); conflict.err == nil || !strings.Contains(conflict.err.Error(), "该请求 ID 已用于其他委派") || len(desktop.delegation.tasks) != 1 {
+		t.Fatalf("reused request key accepted different input: %+v", conflict)
 	}
 }

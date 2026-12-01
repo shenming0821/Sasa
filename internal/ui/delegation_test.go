@@ -181,6 +181,9 @@ func testDelegatedLifecycle(t *testing.T, cancelChild, waitTimeout bool) {
 		args = strings.TrimSuffix(args, "}") + `,"mode":"wait","timeoutMs":1}`
 	}
 	initial := runTool("delegate_task", args)
+	if initial.ChildSession == 0 || initial.ChildSession != a.delegation.tasks[0].Child {
+		t.Errorf("initial delegation receipt lost its allocated child: %+v", initial)
+	}
 	if waitTimeout && (!initial.WaitTimedOut || initial.Next == "") {
 		t.Fatalf("timeout must preserve the completion wake: %+v", initial)
 	}
@@ -199,6 +202,9 @@ func testDelegatedLifecycle(t *testing.T, cancelChild, waitTimeout bool) {
 	a.applyBatch([]agent.Event{delegationTestEvent(agent.Claude, "test", "child", "turn/started", `{"turn":{"id":"child-turn"}}`)})
 
 	a.preferences.DelegationDisabled = true
+	if retry := runTool("delegate_task", args); retry.TaskID != initial.TaskID || len(a.delegation.tasks) != 1 {
+		t.Fatalf("retry did not return the accepted task: %+v", retry)
+	}
 	taskArgs := `{"taskId":"` + initial.TaskID + `"}`
 	if cancelChild {
 		result := runTool("task_cancel", taskArgs)

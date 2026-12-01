@@ -375,6 +375,10 @@ func (c *Client) applyThreadLaunch(ctx context.Context, params map[string]any, l
 		params["sandbox"], params["approvalPolicy"] = "workspace-write", "on-request"
 		if launch.ReadOnly {
 			params["sandbox"], params["approvalPolicy"] = "read-only", "never"
+			// Plugins and apps can register MCP servers outside mcp_servers.
+			config["features.plugins"] = false
+			config["features.apps"] = false
+			config["features.connectors"] = false
 			cwd, _ := params["cwd"].(string)
 			if id, ok := params["threadId"].(string); cwd == "" && ok {
 				thread, err := c.ReadThreadMeta(ctx, id)
@@ -445,17 +449,22 @@ func (c *Client) verifyDelegatedThread(ctx context.Context, id string, rawSandbo
 			NextCursor *string `json:"nextCursor"`
 		}
 		err := c.Call(ctx, "mcpServerStatus/list", map[string]any{"threadId": id, "detail": "toolsAndAuthOnly"}, &result)
-		validServers := err == nil && result.NextCursor == nil
+		if err != nil {
+			return &agent.NotSubmittedError{Err: fmt.Errorf("读取只读子会话 MCP 状态失败：%w", err)}
+		}
+		if result.NextCursor != nil {
+			return &agent.NotSubmittedError{Err: fmt.Errorf("只读子会话 MCP 状态列表未读完")}
+		}
 		sasaReady := launch.MCPURL == ""
 		for _, server := range result.Data {
 			if server.Name == "sasa" && launch.MCPURL != "" {
 				sasaReady = server.Tools["delegate_task"] != nil
 			} else if !disabled[server.Name] || len(server.Tools) != 0 {
-				validServers = false
+				return &agent.NotSubmittedError{Err: fmt.Errorf("只读子会话发现未隔离的 MCP 服务 %q（%d 个工具）", server.Name, len(server.Tools))}
 			}
 		}
-		if !validServers || !sasaReady {
-			return &agent.NotSubmittedError{Err: fmt.Errorf("Codex 无法确认只读子会话没有外部 MCP 工具")}
+		if !sasaReady {
+			return &agent.NotSubmittedError{Err: fmt.Errorf("只读子会话的 Sasa 委派工具未就绪")}
 		}
 	}
 	return nil

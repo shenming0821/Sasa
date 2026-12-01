@@ -208,14 +208,26 @@ func (a *App) delegationRuntimes() []delegationTarget {
 	return targets
 }
 
-func (a *App) delegationTargets(owner int) ([]delegationTarget, error) {
-	if a.preferences.DelegationDisabled {
-		return nil, fmt.Errorf("本机委派已停用，请在设置 → 智能体中启用")
-	}
+func (a *App) delegationCaller(owner int) (*session, error) {
 	parent := a.findDelegationSession(owner)
 	if parent == nil || !parent.State.Busy || parent.State.ThreadID == "" || parent.State.TurnID == "" ||
 		parent.State.Stopping() || parent.State.Disconnected || a.quitStopping {
 		return nil, fmt.Errorf("委派工具需要当前会话拥有活动的原生轮次")
+	}
+	return parent, nil
+}
+
+func (a *App) delegationTargets(owner int) ([]delegationTarget, error) {
+	parent, err := a.delegationCaller(owner)
+	if err != nil {
+		return nil, err
+	}
+	return a.delegationTargetsFor(parent)
+}
+
+func (a *App) delegationTargetsFor(parent *session) ([]delegationTarget, error) {
+	if a.preferences.DelegationDisabled {
+		return nil, fmt.Errorf("本机委派已停用，请在设置 → 智能体中启用")
 	}
 	targets := a.delegationRuntimes()
 	for index := range targets {
@@ -323,14 +335,38 @@ func (a *App) ownedDelegation(owner int, id string) (delegation.Task, error) {
 	return task, nil
 }
 
+func (a *App) acceptedDelegation(parent *session, key, digest string) (delegation.Task, error) {
+	if key != "" {
+		for _, task := range a.delegation.tasks {
+			if task.Parent == parent.id && task.ParentThread == parent.State.ThreadID && task.RequestKey == key {
+				if task.RequestDigest != digest {
+					return delegation.Task{}, fmt.Errorf("该请求 ID 已用于其他委派")
+				}
+				return task, nil
+			}
+		}
+	}
+	return delegation.Task{}, nil
+}
+
 func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.Request) (delegation.Task, error) {
+	raw, _ := json.Marshal(request)
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	var accepted delegation.Task
 	target, err := delegationOnUI(ctx, a, func() (delegationTarget, error) {
-		targets, err := a.delegationTargets(owner)
+		parent, err := a.delegationCaller(owner)
+		if err != nil {
+			return delegationTarget{}, err
+		}
+		accepted, err = a.acceptedDelegation(parent, request.ClientRequestID, digest)
+		if err != nil || accepted.ID != "" {
+			return delegationTarget{}, err
+		}
+		targets, err := a.delegationTargetsFor(parent)
 		if err != nil {
 			return delegationTarget{}, err
 		}
 		var selected delegationTarget
-		parent := a.findDelegationSession(owner)
 		runtime := request.Target.Runtime
 		if runtime == "" && request.Target.ProviderInstance == "" {
 			runtime = parent.kind.Normalized()
@@ -360,8 +396,9 @@ func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.R
 	if err != nil {
 		return delegation.Task{}, err
 	}
-	raw, _ := json.Marshal(request)
-	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	if accepted.ID != "" {
+		return accepted, nil
+	}
 	options := agent.TurnOptions{Model: request.Target.Model, Effort: request.Target.Effort, ServiceTier: request.Target.Options["serviceTier"]}
 	if options.Model == "" {
 		options.Model = target.model
@@ -395,23 +432,17 @@ func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.R
 		}
 	}
 	return delegationOnUI(ctx, a, func() (delegation.Task, error) {
-		if a.preferences.DelegationDisabled {
-			return delegation.Task{}, fmt.Errorf("本机委派已停用，请在设置 → 智能体中启用")
-		}
 		parent := a.findDelegationSession(owner)
 		if parent == nil || parent.State.ThreadID != target.thread || parent.State.TurnID != target.turn ||
 			!parent.State.Busy || parent.State.Stopping() || parent.State.Disconnected || a.quitStopping {
 			return delegation.Task{}, fmt.Errorf("发起委派的原生轮次已结束")
 		}
-		if request.ClientRequestID != "" {
-			for _, task := range a.delegation.tasks {
-				if task.Parent == owner && task.ParentThread == target.thread && task.RequestKey == request.ClientRequestID {
-					if task.RequestDigest != digest {
-						return delegation.Task{}, fmt.Errorf("该请求 ID 已用于其他委派")
-					}
-					return task, nil
-				}
-			}
+		// Another call may have committed this request while we loaded the model catalog.
+		if task, err := a.acceptedDelegation(parent, request.ClientRequestID, digest); err != nil || task.ID != "" {
+			return task, err
+		}
+		if a.preferences.DelegationDisabled {
+			return delegation.Task{}, fmt.Errorf("本机委派已停用，请在设置 → 智能体中启用")
 		}
 		readOnly, canCreateWorktree, err := delegationAccess(parent)
 		if err != nil {
@@ -459,7 +490,7 @@ func (a *App) delegateLocal(ctx context.Context, owner int, request delegation.R
 			return delegation.Task{}, err
 		}
 		a.prepareDelegation(task, request.Task, options)
-		return task, nil
+		return a.ownedDelegation(owner, task.ID)
 	})
 }
 
