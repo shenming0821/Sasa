@@ -54,7 +54,7 @@ func (a *App) maintain(now time.Time) time.Duration {
 	}
 	a.advanceFileExit()
 	a.checkpointFiles()
-	a.releaseClosedSessions(now)
+	a.maintainSessionResources(now)
 	a.progressDelegations()
 	if now.Sub(a.trimmedAt) >= 30*time.Second {
 		a.trimEditorCaches()
@@ -108,6 +108,9 @@ func (a *App) maintenanceDelay(now time.Time) time.Duration {
 		}
 	}
 	for _, s := range a.sessions {
+		if !s.idleReleaseAt.IsZero() && s.canReleaseOpenRuntime() && !a.hasDelegationWork(s.id) {
+			delay = min(delay, max(100*time.Millisecond, s.idleReleaseAt.Sub(now)))
+		}
 		if s.stopOnClose && !s.open && !s.sideVisible && s.State.Busy {
 			delay = min(delay, time.Second)
 		}

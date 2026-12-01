@@ -12,16 +12,13 @@ import (
 type Model = agent.Model
 
 func (c *Client) ListModels(ctx context.Context) ([]Model, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	cmd := c.process.Cmd
-	catalog, err := Start(ctx, cmd.Path, cmd.Dir)
-	if err != nil {
-		return nil, err
-	}
-	defer catalog.Close()
-	return catalog.readModelCatalog(ctx)
+	return listModelsWithProcess(ctx, c.process.Cmd.Path, c.process.Cmd.Dir)
+}
+
+func listModelsWithProcess(ctx context.Context, executable, cwd string) ([]Model, error) {
+	return withTemporaryClient(ctx, executable, cwd, func(c *Client) ([]Model, error) {
+		return c.readModelCatalog(ctx)
+	})
 }
 
 func (c *Client) readModelCatalog(ctx context.Context) ([]Model, error) {

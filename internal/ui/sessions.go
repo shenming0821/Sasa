@@ -97,6 +97,8 @@ type session struct {
 	pendingInputs     []storage.PendingInput
 	followupSending   bool
 	releaseAfter      time.Time
+	idleReleaseAt     time.Time
+	releasedThread    string
 	releasing         bool
 	wasThinking       bool
 }

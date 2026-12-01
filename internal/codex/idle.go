@@ -34,9 +34,17 @@ func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error)
 	if err := c.Call(ctx, "thread/backgroundTerminals/list", map[string]any{"threadId": id, "limit": 1}, &terminals); err != nil {
 		return false, err
 	}
-	if len(terminals.Data) != 0 || terminals.NextCursor != nil {
+	if terminals.Data == nil || len(terminals.Data) != 0 || terminals.NextCursor != nil {
 		return false, nil
 	}
+	c.mu.Lock()
+	for _, request := range c.server {
+		if request.thread == id {
+			c.mu.Unlock()
+			return false, nil
+		}
+	}
+	c.mu.Unlock()
 	var result struct {
 		Status string `json:"status"`
 	}
@@ -67,6 +75,9 @@ func (c *Client) hasLiveDescendants(ctx context.Context, id string) (bool, error
 		}
 		if err := c.Call(ctx, "thread/loaded/list", map[string]any{"cursor": cursor, "limit": 100}, &page); err != nil {
 			return false, err
+		}
+		if page.Data == nil {
+			return false, fmt.Errorf("Codex did not confirm loaded threads")
 		}
 		for _, loadedID := range page.Data {
 			if loadedID == id {
@@ -115,7 +126,7 @@ func (c *Client) hasLiveDescendants(ctx context.Context, id string) (bool, error
 			if err := c.Call(ctx, "thread/backgroundTerminals/list", map[string]any{"threadId": child.ID, "limit": 1}, &terminals); err != nil {
 				return false, err
 			}
-			if len(terminals.Data) > 0 || terminals.NextCursor != nil {
+			if terminals.Data == nil || len(terminals.Data) > 0 || terminals.NextCursor != nil {
 				return true, nil
 			}
 		}

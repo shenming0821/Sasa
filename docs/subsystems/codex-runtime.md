@@ -2,7 +2,9 @@
 
 ## 入口与资源归属
 
-`cmd/desktop/main.go` 校验初始目录、恢复本地索引并创建窗口，随后后台启动自有 App Server。`internal/ui/startup.go` 在主线程安装连接并恢复对应会话；退出时取消启动并等待加载器执行 `Client.Close()`，随后 main 才根据错误设置退出码。Sasa 不连接或终止共享 Codex daemon，不改动用户登录、模型或权限配置。
+`cmd/desktop/main.go` 校验初始目录、恢复本地索引并创建窗口，随后后台启动自有 App Server。`internal/ui/startup.go` 在主线程安装连接并恢复对应会话；退出时取消启动并等待加载器执行 `Runtime.Close()`，随后 main 才根据错误设置退出码。Sasa 不连接或终止共享 Codex daemon，不改动用户登录、模型或权限配置。
+
+打开的 Codex 会话空闲 2 分钟后，确认没有活动轮次、待处理交互、子任务或后台终端，再通过 `thread/unsubscribe` 卸载。标签页保留消息、草稿和阅读位置。共享 App Server 在确认无已加载线程及待处理请求后退出。下次发送或执行 `/compact` 时，按需初始化 App Server，并用原生 thread ID 恢复会话。恢复失败时保留输入并报告未发送。技能刷新和默认模型读取使用短生命周期的独立连接。
 
 窗口创建后的后台加载器调用 `internal/runtime/codex.go` 的 `ResolveCodex`：根据当前用户目录、继承环境和有时限的交互式登录 shell 探测定位可执行文件，并返回包含 Node.js 安装目录的 PATH。在启动 Agent 子进程前更新 Sasa 进程的 PATH；保留其余环境、`CODEX_HOME` 与用户原生配置。显式路径失效时直接报错，不替换为另一安装。脚本包装入口单独检查 Node.js 依赖；自动搜索不使用项目当前目录。版本探测与 App Server 初始化并行，分别采用 5 秒和 60 秒截止时间，普通 RPC 截止时间保持原约定。
 

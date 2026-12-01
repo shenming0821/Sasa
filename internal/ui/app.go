@@ -321,7 +321,8 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 			}
 		}
 	}
-	modelBackend, supportsModels := a.sessionBackend().(modelSender)
+	backend := a.sessionBackend()
+	modelBackend, supportsModels := backend.(modelSender)
 	if options.Model != "" && !supportsModels {
 		a.modelError = "当前连接不支持切换模型"
 		return
@@ -352,6 +353,13 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	a.State.DraftImages = images
 	a.titleConversationChanged(time.Now())
 	a.State.BeginMessage(text, messageID)
+	a.idleReleaseAt = time.Time{}
+	resume := a.State.ThreadID != "" && a.releasedThread == a.State.ThreadID
+	if resume {
+		a.State.Phase = "正在恢复 Codex 会话"
+	} else if a.kind.Normalized() == agent.Codex && a.State.ThreadID == "" {
+		a.State.Phase = "正在启动 Codex"
+	}
 	a.activeOptions = options
 	if preserveDraft {
 		a.State.Draft, a.State.DraftImages = draft, draftImages
@@ -381,6 +389,12 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	a.submitStop = false
 	go func() {
 		defer cancel()
+		if resume {
+			if err := a.resumeReleasedThread(ctx, backend, sequence, threadID, cwd, "正在发送"); err != nil {
+				a.fail(sequence, text, err, false)
+				return
+			}
+		}
 		if supportsModels && options.Model == "" {
 			var err error
 			options.Model, err = defaultModelFromCatalog(ctx, modelBackend, cwd, models)
@@ -414,7 +428,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 			return
 		}
 		if threadID == "" {
-			thread, err := a.sessionBackend().StartThread(ctx, cwd)
+			thread, err := backend.StartThread(ctx, cwd)
 			if err != nil {
 				a.fail(sequence, text, err, false)
 				return
@@ -460,14 +474,14 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 			} else {
 				turn, err = modelBackend.SendWithModel(ctx, threadID, text, skills, images, options.Model)
 			}
-		} else if sender, ok := a.sessionBackend().(imageSender); ok && len(images) > 0 {
+		} else if sender, ok := backend.(imageSender); ok && len(images) > 0 {
 			turn, err = sender.SendWithImages(ctx, threadID, text, skills, images)
-		} else if sender, ok := a.sessionBackend().(interface {
+		} else if sender, ok := backend.(interface {
 			SendWithSkills(context.Context, string, string, []agent.Skill) (agent.Turn, error)
 		}); ok && len(skills) > 0 {
 			turn, err = sender.SendWithSkills(ctx, threadID, text, skills)
 		} else {
-			turn, err = a.sessionBackend().Send(ctx, threadID, text)
+			turn, err = backend.Send(ctx, threadID, text)
 		}
 		if err != nil {
 			a.fail(sequence, text, err, true)
@@ -659,7 +673,7 @@ func (a *App) applyBatch(batch []agent.Event) {
 		a.forSession(s).applySessionBatch(batch)
 	}
 	a.updateNativeSubagentPanel(batch)
-	a.releaseClosedSessions(time.Now())
+	a.maintainSessionResources(time.Now())
 	a.progressDelegations()
 	for _, event := range batch {
 		if event.Method == "turn/completed" || event.Method == "sasa/disconnected" {

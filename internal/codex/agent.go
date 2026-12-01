@@ -7,6 +7,10 @@ import (
 )
 
 func (c *Client) Capabilities() agent.Capabilities {
+	return codexCapabilities()
+}
+
+func codexCapabilities() agent.Capabilities {
 	return agent.Capabilities{
 		Models: true, Skills: true, Images: true, Approval: true, SessionRules: true,
 		History: true, Resume: true, Reconcile: true, Occupied: true, Fork: true,

@@ -59,16 +59,22 @@ func TestThinkingShimmerAndReducedMotion(t *testing.T) {
 			t.Run(fmt.Sprintf("dark=%v/reduce=%v", dark, reduce), func(t *testing.T) {
 				tt := native.NewTester(func(c *native.Context) {
 					native.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-						(&App{}).thinkingIndicator(c)
+						(&App{}).thinkingIndicator(c, "正在思考")
 					})
 				}, 200, 60)
 				tt.SetDark(dark)
 				tt.SetPreferences(native.Preferences{ReduceMotion: reduce})
 				before := append([]byte(nil), tt.Image().Pix...)
-				tt.Advance(650 * time.Millisecond)
-				same := bytes.Equal(before, tt.Image().Pix)
-				if same != reduce {
-					t.Fatalf("shimmer unchanged=%v with reduced motion=%v", same, reduce)
+				changed := false
+				for range 10 {
+					tt.Advance(180 * time.Millisecond)
+					if !bytes.Equal(before, tt.Image().Pix) {
+						changed = true
+						break
+					}
+				}
+				if changed == reduce {
+					t.Fatalf("shimmer changed=%v with reduced motion=%v", changed, reduce)
 				}
 			})
 		}
@@ -84,7 +90,7 @@ func TestShimmerFrameRateFollowsWindowFocus(t *testing.T) {
 			tt := native.NewTester(func(c *native.Context) {
 				frames++
 				if name == "正在思考" {
-					a.thinkingIndicator(c)
+					a.thinkingIndicator(c, "正在思考")
 				} else {
 					a.processDisclosure(c, name, name, nil, nil, true, nil, nil)
 				}
@@ -151,7 +157,7 @@ func TestThinkingAnimationStaysInsideSingleTextGlyphs(t *testing.T) {
 			animated := native.NewTester(func(c *native.Context) {
 				applyFontTheme(c)
 				native.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-					(&App{}).thinkingIndicator(c)
+					(&App{}).thinkingIndicator(c, "正在思考")
 				})
 			}, 200, 60)
 			animated.SetDark(dark)

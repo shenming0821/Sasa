@@ -70,6 +70,19 @@ func Start(ctx context.Context, executable, cwd string) (*Client, error) {
 	return c, nil
 }
 
+func withTemporaryClient[T any](ctx context.Context, executable, cwd string, call func(*Client) (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	client, err := Start(ctx, executable, cwd)
+	if err != nil {
+		return zero, err
+	}
+	defer client.Close()
+	return call(client)
+}
+
 func Version(ctx context.Context, executable string) (string, error) {
 	data, err := exec.CommandContext(ctx, executable, "--version").Output()
 	return string(data), err

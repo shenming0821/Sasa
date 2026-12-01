@@ -1,14 +1,22 @@
 package ui
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/agent"
 )
 
+const codexThreadIdleTimeout = 2 * time.Minute
+
 func (s *session) canReleaseRuntime() bool {
-	if s.open || s.sideVisible || !s.loaded || s.releasing || s.editPreparing || s.editSending ||
+	return !s.open && !s.sideVisible && s.runtimeReleaseSafe()
+}
+
+func (s *session) runtimeReleaseSafe() bool {
+	if !s.loaded || s.releasing || s.editPreparing || s.editSending ||
 		s.State.ThreadID == "" || s.State.TurnID == "" || s.State.Busy || s.State.Disconnected ||
 		s.recovering || s.recoveryBlocked || s.historyLoading || s.forking ||
 		s.forkUncertain || s.reviewRequired || s.writerOccupied || s.imagesImporting ||
@@ -23,6 +31,35 @@ func (s *session) canReleaseRuntime() bool {
 		}
 	}
 	return true
+}
+
+func (s *session) canReleaseOpenRuntime() bool {
+	return (s.open || s.sideVisible) && s.kind.Normalized() == agent.Codex &&
+		s.releasedThread != s.State.ThreadID && s.State.PendingSubmission() == nil &&
+		s.runtimeReleaseSafe()
+}
+
+func (a *App) maintainSessionResources(now time.Time) {
+	a.releaseClosedSessions(now)
+	if a.quitting || a.quitStopping || !a.canAsync() {
+		return
+	}
+	for _, s := range a.sessions {
+		if !s.canReleaseOpenRuntime() || a.hasDelegationWork(s.id) {
+			s.idleReleaseAt = time.Time{}
+			continue
+		}
+		if _, ok := a.forSession(s).sessionBackend().(agent.IdleThreadReleaser); !ok {
+			continue
+		}
+		if s.idleReleaseAt.IsZero() {
+			s.idleReleaseAt = now.Add(codexThreadIdleTimeout)
+		}
+		if !now.Before(s.idleReleaseAt) {
+			s.idleReleaseAt = now.Add(time.Minute)
+			a.releaseSessionRuntime(s, now)
+		}
+	}
 }
 
 func (a *App) releaseClosedSessions(now time.Time) {
@@ -41,9 +78,12 @@ func (a *App) releaseClosedSessions(now time.Time) {
 }
 
 func (a *App) releaseClosedSession(s *session, now time.Time) {
-	if !s.canReleaseRuntime() || a.hasDelegationWork(s.id) {
-		return
+	if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) {
+		a.releaseSessionRuntime(s, now)
 	}
+}
+
+func (a *App) releaseSessionRuntime(s *session, now time.Time) {
 	bound := a.forSession(s)
 	backend, ok := bound.sessionBackend().(agent.IdleThreadReleaser)
 	if !ok {
@@ -55,6 +95,11 @@ func (a *App) releaseClosedSession(s *session, now time.Time) {
 		s.releaseAfter = now.Add(time.Minute)
 		return
 	}
+	if s.releasedThread == s.State.ThreadID {
+		s.discardReleasedHistory()
+		return
+	}
+	wasOpen := s.open || s.sideVisible
 	s.releasing = true
 	s.releaseAfter = now.Add(time.Minute)
 	threadID, epoch := s.State.ThreadID, s.recoveryEpoch
@@ -72,24 +117,57 @@ func (a *App) releaseClosedSession(s *session, now time.Time) {
 			}
 			// An uncertain response can mean unsubscribe succeeded. Require a
 			// fresh resume before sending; retain the existing display and draft.
+			s.releasedThread = threadID
+			if wasOpen && (s.open || s.sideVisible) {
+				bound.drainInputs()
+				return
+			}
 			s.loaded, s.recoveryBlocked = false, true
 			if s.open || s.sideVisible {
 				a.recoverSession(s)
 			} else if err == nil {
-				s.State.Messages = nil
-				s.clearConversationHistory()
-				s.conversationCache = conversationCache{}
-				s.conversationNavigation = conversationNavigation{}
-				s.rows, s.commandGroups, s.changeSummaries = nil, nil, nil
-				s.streamedMessages = nil
-				s.expandedProcesses = nil
-				s.processProgress = nil
-				s.processHeights = nil
-				s.processScrollHold = false
-				s.disclosureMoving = false
-				s.readingContext = nil
-				s.list, s.scroll = native.ListState{}, native.ScrollState{}
+				s.discardReleasedHistory()
 			}
 		})
 	}()
+}
+
+func (s *session) discardReleasedHistory() {
+	s.loaded, s.recoveryBlocked = false, true
+	s.State.Messages = nil
+	s.clearConversationHistory()
+	s.conversationCache = conversationCache{}
+	s.conversationNavigation = conversationNavigation{}
+	s.rows, s.commandGroups, s.changeSummaries = nil, nil, nil
+	s.streamedMessages = nil
+	s.expandedProcesses = nil
+	s.processProgress = nil
+	s.processHeights = nil
+	s.processScrollHold = false
+	s.disclosureMoving = false
+	s.readingContext = nil
+	s.list, s.scroll = native.ListState{}, native.ScrollState{}
+}
+
+func (a *App) resumeReleasedThread(ctx context.Context, backend Backend, sequence int, id, cwd, nextPhase string) error {
+	history, ok := backend.(historyBackend)
+	if !ok {
+		return &agent.NotSubmittedError{Err: fmt.Errorf("当前连接不支持恢复 Codex 会话")}
+	}
+	thread, err := history.ResumeThread(ctx, id)
+	if err == nil && (thread.ThreadMeta.ID != id || thread.Cwd != cwd || thread.ThreadMeta.Status.Type != "idle") {
+		err = fmt.Errorf("Codex 未确认原会话标识、工作目录和空闲状态")
+	}
+	if err != nil {
+		return &agent.NotSubmittedError{Err: err}
+	}
+	a.update(func() {
+		if a.State.ThreadID == id && a.State.Sequence == sequence {
+			a.releasedThread = ""
+			if a.State.Busy && a.State.TurnID == "" && !a.State.Stopping() {
+				a.State.Phase = nextPhase
+			}
+		}
+	})
+	return nil
 }

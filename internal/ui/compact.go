@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/attachment"
@@ -41,10 +42,15 @@ func (a *App) validateCompact(text string, images []attachment.Image) bool {
 
 func (a *App) sendCompact(text, messageID string) {
 	a.State.BeginMessage(text, messageID)
+	a.idleReleaseAt = time.Time{}
 	if message := a.State.PendingSubmission(); message != nil {
 		message.Delivery = "command"
 	}
 	a.State.Phase = "正在压缩上下文"
+	resume := a.releasedThread == a.State.ThreadID
+	if resume {
+		a.State.Phase = "正在恢复 Codex 会话"
+	}
 	if err := a.persist(); err != nil {
 		a.abortBeforeTurn(text, err)
 		return
@@ -52,12 +58,24 @@ func (a *App) sendCompact(text, messageID string) {
 	a.processScrollHold = false
 	a.list.FollowEnd = true
 	a.scrollToLatest()
-	sequence, threadID := a.State.Sequence, a.State.ThreadID
-	sender := a.sessionBackend().(threadCompactor)
+	sequence, threadID, cwd := a.State.Sequence, a.State.ThreadID, a.State.Cwd
+	backend := a.sessionBackend()
+	sender := backend.(threadCompactor)
 	ctx, cancel := agent.RequestContext()
+	ctx = agent.WithThreadLaunch(ctx, a.threadLaunch())
 	a.submitCancel, a.submitStop = cancel, false
 	go func() {
 		defer cancel()
+		if resume {
+			if err := a.resumeReleasedThread(ctx, backend, sequence, threadID, cwd, "正在压缩上下文"); err != nil {
+				a.fail(sequence, text, err, false)
+				return
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			a.fail(sequence, text, &agent.NotSubmittedError{Err: err}, false)
+			return
+		}
 		err := sender.CompactThread(ctx, threadID)
 		a.update(func() {
 			if a.State.Sequence != sequence {

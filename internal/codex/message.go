@@ -14,6 +14,10 @@ import (
 // GenerateCommitMessage uses the same resolved executable and user model
 // configuration as the App Server, in an ephemeral read-only working directory.
 func (c *Client) GenerateCommitMessage(ctx context.Context, prompt string) (string, error) {
+	return generateCommitMessage(ctx, c.process.Cmd.Path, prompt)
+}
+
+func generateCommitMessage(ctx context.Context, executable, prompt string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -23,7 +27,7 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, prompt string) (stri
 	}
 	defer os.RemoveAll(dir)
 	output := filepath.Join(dir, "message.txt")
-	p, err := process.Start(c.process.Cmd.Path, []string{
+	p, err := process.Start(executable, []string{
 		"exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
 		"-c", "approval_policy=\"never\"", "--color", "never", "--output-last-message", output, "-",
 	}, dir, io.Discard)

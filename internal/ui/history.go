@@ -115,6 +115,8 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			}
 			s.clearConversationHistory()
 			s.State, s.loaded, s.historyCursor = state, true, page.NextCursor
+			s.releasedThread = ""
+			s.idleReleaseAt = time.Time{}
 			bound.settleInputs()
 			bound.restorePendingMessages()
 			if err := bound.settleInputsFromHistory(page.Data); err != nil {

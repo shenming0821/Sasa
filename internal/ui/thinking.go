@@ -31,8 +31,17 @@ func (a *App) thinking() bool {
 	return false
 }
 
-func (a *App) thinkingIndicator(c *native.Context) {
-	a.shimmerText(c, "正在思考", 15).AlignSelf(native.Start)
+func (a *App) thinkingLabel() string {
+	switch a.State.Phase {
+	case "正在启动 Codex", "正在恢复 Codex 会话":
+		return a.State.Phase
+	default:
+		return "正在思考"
+	}
+}
+
+func (a *App) thinkingIndicator(c *native.Context, label string) {
+	a.shimmerText(c, label, 15).AlignSelf(native.Start)
 }
 
 func (a *App) streamingReply() bool {

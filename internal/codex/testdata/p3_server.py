@@ -14,6 +14,7 @@ root.mkdir(parents=True, exist_ok=True)
 path = root / "native-history.json"
 threads = json.loads(path.read_text()) if path.exists() else {}
 requests = {}
+loaded = set() if "--track-loaded" in sys.argv else None
 
 
 def save():
@@ -35,7 +36,8 @@ def metadata(thread):
     return {
         "id": thread, "cwd": data["cwd"], "preview": data.get("title", ""),
         "parentThreadId": data.get("parentThreadId"),
-        "turns": [], "status": {"type": "active" if (root / (thread + ".active")).exists() else "idle"},
+        "turns": [], "status": {"type": "active" if (root / (thread + ".active")).exists()
+                                 else "notLoaded" if loaded is not None and thread not in loaded else "idle"},
     }
 
 
@@ -49,18 +51,30 @@ for line in sys.stdin:
     result = None
     if method == "initialize":
         result = {"userAgent": "P3-local-fixture"}
+    elif method == "skills/list" and loaded is not None:
+        result = {"data": []}
     elif method == "thread/start":
         thread = "fixture-" + str(len(threads) + 1)
         threads[thread] = {"cwd": p["cwd"], "turns": []}
+        if loaded is not None:
+            loaded.add(thread)
         save()
         result = {"thread": metadata(thread), "cwd": p["cwd"], "model": "P3-fixture",
                   "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}
     elif method == "thread/resume":
         thread = p["threadId"]
+        closing = root / (thread + ".closing")
+        if closing.exists():
+            closing.unlink()
+            emit({"id": m["id"], "error": {"code": -32600,
+                  "message": f"thread {thread} is closing; retry thread/resume after the thread is closed"}})
+            continue
         if (root / (thread + ".occupied")).exists():
             emit({"id": m["id"], "error": {"code": -32600,
                   "message": "thread " + thread + " already has an active writer"}})
             continue
+        if loaded is not None:
+            loaded.add(thread)
         result = {"thread": metadata(thread), "cwd": threads[thread]["cwd"],
                   "model": "P3-fixture", "approvalPolicy": "on-request",
                   "sandbox": {"type": "readOnly"}}
@@ -77,7 +91,7 @@ for line in sys.stdin:
                   "model": "P3-fixture", "approvalPolicy": "on-request",
                   "sandbox": {"type": "readOnly"}}
     elif method == "thread/loaded/list":
-        result = {"data": list(threads), "nextCursor": None}
+        result = {"data": list(threads) if loaded is None else sorted(loaded), "nextCursor": None}
     elif method == "thread/list":
         values = [metadata(t) for t in reversed(threads)]
         start = int(p.get("cursor") or "0")
@@ -101,9 +115,14 @@ for line in sys.stdin:
         if (root / (thread + ".unsubscribe-error")).exists():
             emit({"id": m["id"], "error": {"code": -32603, "message": "uncertain unsubscribe"}})
             continue
+        if loaded is not None:
+            loaded.discard(thread)
         result = {"status": "unsubscribed"}
     elif method == "turn/start":
         thread = p["threadId"]
+        if loaded is not None and thread not in loaded:
+            emit({"id": m["id"], "error": {"code": -32600, "message": "thread is not loaded"}})
+            continue
         text = p["input"][0]["text"]
         turn = thread + "-turn-" + str(len(threads[thread]["turns"]) + 1)
         threads[thread]["title"] = threads[thread].get("title", text)

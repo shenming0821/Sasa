@@ -343,7 +343,7 @@ func (a *App) conversation(c *native.Context) {
 						if replying {
 							a.shimmerText(c, "正在生成回复", 15).AlignSelf(native.Start)
 						} else {
-							a.thinkingIndicator(c)
+							a.thinkingIndicator(c, a.thinkingLabel())
 						}
 					})
 				})

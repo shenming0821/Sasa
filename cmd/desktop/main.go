@@ -210,9 +210,7 @@ func loadRuntimes(ctx context.Context, executable, dataDir string, publish func(
 	if err != nil {
 		serverDir = os.TempDir()
 	}
-	startCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	client, err := codex.Start(startCtx, resolved, serverDir)
-	cancel()
+	client, err := codex.StartRuntime(ctx, resolved, serverDir)
 	result := ui.RuntimeConnection{Kind: agent.Codex, Err: err}
 	if client != nil {
 		defer client.Close()

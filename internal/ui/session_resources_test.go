@@ -20,6 +20,74 @@ type resourceBackend struct {
 	stopErr  error
 }
 
+type idleResumeBackend struct {
+	*resourceBackend
+	operations chan string
+}
+
+func (b *idleResumeBackend) ResumeThread(ctx context.Context, id string) (agent.ResumedThread, error) {
+	b.operations <- "resume:" + id
+	return b.resourceBackend.ResumeThread(ctx, id)
+}
+
+func (b *idleResumeBackend) Send(_ context.Context, id, text string) (agent.Turn, error) {
+	b.operations <- "send:" + id + ":" + text
+	return agent.Turn{ID: "next-turn"}, nil
+}
+
+func TestVisibleCodexSessionRecoversOnSendAfterIdleRelease(t *testing.T) {
+	for _, resumeFails := range []bool{false, true} {
+		name := "continues on the same thread"
+		if resumeFails {
+			name = "failed resume preserves draft"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, base, queue := resourceApp(t)
+			backend := &idleResumeBackend{resourceBackend: base, operations: make(chan string, 2)}
+			a.backend = backend
+			original := a.State.Messages[0]
+			now := time.Now()
+			a.maintainSessionResources(now)
+			a.maintainSessionResources(now.Add(codexThreadIdleTimeout - time.Millisecond))
+			if a.releasing {
+				t.Fatal("released before the idle deadline")
+			}
+			a.maintainSessionResources(now.Add(codexThreadIdleTimeout))
+			if !a.releasing || a.canSend() {
+				t.Fatal("not releasing, or a submission could race native unsubscribe")
+			}
+			base.results <- true
+			pumpUpdate(t, queue)
+			if !a.open || !a.loaded || a.State.Disconnected || !a.canSend() ||
+				a.State.Draft != "keep draft" || a.State.Messages[0] != original || len(backend.operations) != 0 {
+				t.Fatal("parking a visible thread changed the displayed history, draft, or accessibility")
+			}
+			if resumeFails {
+				base.err = errors.New("native resume failed")
+			}
+			a.send()
+			if a.thinkingLabel() != "正在恢复 Codex 会话" {
+				t.Fatalf("resume phase: %q", a.State.Phase)
+			}
+			pumpUpdate(t, queue)
+			if got := <-backend.operations; got != "resume:native" {
+				t.Fatalf("the first action should resume the original thread: %s", got)
+			}
+			if resumeFails {
+				if a.State.Draft != "keep draft" || a.State.Disconnected || a.State.Busy || len(backend.operations) != 0 {
+					t.Fatal("failed resume sent a message or lost the draft")
+				}
+				return
+			}
+			pumpUpdate(t, queue)
+			if got := <-backend.operations; got != "send:native:keep draft" || a.State.TurnID != "next-turn" ||
+				a.releasedThread != "" || a.State.Messages[0] != original {
+				t.Fatalf("continuation did not use the same thread: %s", got)
+			}
+		})
+	}
+}
+
 func (b *resourceBackend) Interrupt(_ context.Context, thread, turn string) error {
 	b.stops <- thread + "/" + turn
 	return b.stopErr

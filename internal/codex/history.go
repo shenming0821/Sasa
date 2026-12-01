@@ -2,6 +2,9 @@ package codex
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 )
@@ -55,6 +58,24 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 		return result, err
 	}
 	err = c.Call(ctx, "thread/resume", params, &result)
+	var rpc *RPCError
+	closing := fmt.Sprintf("thread %s is closing; retry thread/resume after the thread is closed", id)
+	if errors.As(err, &rpc) && rpc.Code == -32600 && rpc.Message == closing {
+		// A send can arrive as Codex is processing the unsubscribe. Only this
+		// explicit rejection is safe to retry, and no turn has been submitted.
+		retryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for errors.As(err, &rpc) && rpc.Code == -32600 && rpc.Message == closing {
+			select {
+			case <-retryCtx.Done():
+				return result, retryCtx.Err()
+			case <-ticker.C:
+				err = c.Call(retryCtx, "thread/resume", params, &result)
+			}
+		}
+	}
 	if err == nil && launch.Delegated {
 		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch, disabled)
 	}
