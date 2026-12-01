@@ -25,6 +25,7 @@ type Session struct {
 	PendingInputs       []PendingInput            `json:",omitempty"`
 	EditDraft           *MessageEdit              `json:",omitempty"`
 	ReplacedThreads     []string                  `json:",omitempty"`
+	HistorySources      []string                  `json:",omitempty"`
 	TurnTimings         map[string]app.TurnTiming `json:",omitempty"`
 	Agent               agent.AgentKind
 	Runtime             string

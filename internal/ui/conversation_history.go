@@ -310,6 +310,7 @@ func (a *App) loadConversationHistory(older bool) {
 	s.history.cancel = cancel
 	request, epoch, threadID, cwd := s.history.request, s.recoveryEpoch, s.State.ThreadID, s.State.Cwd
 	bound := a.forSession(s)
+	backend = continuedHistory{backend, slices.Clone(s.saved.HistorySources)}
 	go func() {
 		defer cancel()
 		reader := historyReader{ctx: ctx, backend: backend, thread: threadID, cwd: cwd, prepare: bound.prepareHistoryPage}

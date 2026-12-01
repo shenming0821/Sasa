@@ -67,6 +67,59 @@ func TestMissingHistoryAppearsAndOpensReadOnly(t *testing.T) {
 	}
 }
 
+type writableHistoryBackend struct {
+	missingHistoryBackend
+	continuations int
+}
+
+func (b *writableHistoryBackend) ContinueHistory(_ context.Context, _ string, sources []string) (agent.ResumedThread, error) {
+	b.continuations++
+	r := b.resumed
+	r.ThreadMeta.ID = "continued"
+	return r, nil
+}
+
+func (b *writableHistoryBackend) ResumeThread(_ context.Context, id string) (agent.ResumedThread, error) {
+	if id == "native" {
+		return agent.ResumedThread{}, &agent.RPCError{Code: -32600, Message: "no rollout found for thread id native"}
+	}
+	r := b.resumed
+	r.ThreadMeta.ID = id
+	return r, nil
+}
+
+func (b *writableHistoryBackend) ListTurns(_ context.Context, id string, _ *string) (agent.TurnsPage, error) {
+	if id == "native" {
+		return b.pages[0], nil
+	}
+	return agent.TurnsPage{}, nil
+}
+
+func TestContinuedHistorySurvivesRestart(t *testing.T) {
+	backend := &writableHistoryBackend{missingHistoryBackend: missingHistoryBackend{occupiedBackend: occupiedBackend{recoveryBackend: recoveredBackend("inProgress")}}}
+	store, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Save(storage.Snapshot{Sessions: []storage.Session{{ID: 1, ThreadID: "native", Cwd: "/first", AutoTitle: "清理磁盘空间", Draft: "继续", Active: true, TurnID: "old-turn"}}, Selected: 1, OpenTabs: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		a := New(backend, "test", "/first", nil)
+		if err := a.AttachStore(store); err != nil {
+			t.Fatal(err)
+		}
+		q := make(chan func(), 8)
+		a.dispatch = func(f func()) { q <- f }
+		a.recoverSession(a.session)
+		pumpUpdate(t, q)
+		if !a.canSend() || a.State.ThreadID != "continued" || len(a.State.Messages) != 3 || a.State.Notice != "" || a.State.Error != "" || a.title() != "清理磁盘空间" || backend.continuations != 1 {
+			t.Fatalf("open %d: send=%t id=%s count=%d phase=%s notice=%s error=%s", i, a.canSend(), a.State.ThreadID, len(a.State.Messages), a.State.Phase, a.State.Notice, a.State.Error)
+		}
+	}
+}
+
 func (backend *failingHistoryBackend) ListThreads(ctx context.Context, cursor *string) (agent.ThreadsPage, error) {
 	if backend.failure != nil {
 		return agent.ThreadsPage{}, backend.failure

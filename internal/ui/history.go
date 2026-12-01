@@ -50,6 +50,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	s.recoveryEpoch++
 	epoch, threadID := s.recoveryEpoch, s.State.ThreadID
 	kind := s.kind.Normalized()
+	sources := slices.Clone(s.saved.HistorySources)
 	launch := bound.threadLaunch()
 	go func() {
 		ctx, cancel := agent.RequestContext()
@@ -64,6 +65,22 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 		}
 		occupied := agent.IsActiveWriter(err, threadID)
 		missingRollout := kind == agent.Codex && agent.IsMissingRollout(err, threadID)
+		activeID := threadID
+		if missingRollout {
+			if writer, ok := backend.(interface {
+				ContinueHistory(context.Context, string, []string) (agent.ResumedThread, error)
+			}); ok {
+				chain := append(slices.Clone(sources), threadID)
+				resumed, err = writer.ContinueHistory(ctx, threadID, chain)
+				if err == nil {
+					activeID = resumed.ThreadMeta.ID
+					if activeID != threadID {
+						sources = chain
+					}
+					missingRollout = false
+				}
+			}
+		}
 		if occupied || missingRollout {
 			if reader, ok := backend.(historyMetaReader); ok {
 				resumed.ThreadMeta, err = reader.ReadThreadMeta(ctx, threadID)
@@ -75,13 +92,13 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 		var unfinished bool
 		var projectErr error
 		if err == nil {
-			page, err = backend.ListTurns(ctx, threadID, nil)
+			page, err = (continuedHistory{backend, sources}).ListTurns(ctx, activeID, nil)
 			if err == nil {
 				if missingRollout {
 					page.ReadOnly = true
 				}
 				bound.prepareHistoryPage(&page)
-				state, unfinished, projectErr = app.History(resumed.Cwd, threadID, page.Data)
+				state, unfinished, projectErr = app.History(resumed.Cwd, activeID, page.Data)
 				limitRecentHistory(&state, page.Data)
 			}
 		}
@@ -100,13 +117,25 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				s.recoveryEvents, s.recoveryBytes = nil, 0
 				return
 			}
-			if resumed.ThreadMeta.ID != threadID || resumed.Cwd == "" {
+			if resumed.ThreadMeta.ID != activeID || activeID == "" || resumed.Cwd == "" || activeID != threadID && resumed.Cwd != s.State.Cwd {
 				s.State.Error = "原生恢复的会话标识或目录不完整，请核验记录。"
 				return
 			}
 			if projectErr != nil {
 				s.State.Error = "历史投影失败：" + projectErr.Error()
 				return
+			}
+			if activeID != threadID {
+				previous := s.saved
+				s.saved.ReplacedThreads = append(slices.Clone(s.saved.ReplacedThreads), threadID)
+				s.saved.HistorySources = sources
+				s.saved.Active, s.saved.TurnID = false, ""
+				s.State.ThreadID = activeID
+				if err := bound.persist(); err != nil {
+					s.saved, s.State.ThreadID = previous, threadID
+					s.State.Error = "保存恢复的会话失败：" + err.Error()
+					return
+				}
 			}
 			state.Agent = s.kind.Normalized()
 			state.RestoreTimings(s.saved.TurnTimings)
@@ -122,6 +151,9 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			}
 			s.clearConversationHistory()
 			s.State, s.loaded, s.historyCursor = state, true, page.NextCursor
+			if activeID != threadID {
+				bound.recordThreadHistory()
+			}
 			s.historyReadOnly = page.ReadOnly
 			s.releasedThread = ""
 			s.idleReleaseAt = time.Time{}
