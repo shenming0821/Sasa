@@ -249,7 +249,7 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 					a.occupiedCard(c)
 					return
 				}
-				if a.recoveryBlocked && !a.recovering && !a.State.Disconnected {
+				if a.recoveryBlocked && !a.historyReadOnly && !a.recovering && !a.State.Disconnected {
 					if a.State.ThreadID != "" && actionButton(c, "重新核验原生会话").Clicked() {
 						a.application().recoverSession(a.session)
 					}

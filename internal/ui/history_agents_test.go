@@ -52,6 +52,13 @@ func TestMissingHistoryAppearsAndOpensReadOnly(t *testing.T) {
 		a.snapshot().Sessions[0].Active || len(a.State.Messages) != 3 {
 		t.Fatalf("expected readable history with original draft and no writer: %+v", a.session)
 	}
+	tester.Frame()
+	if !tester.HasText(a.State.Notice) {
+		t.Fatal("missing read-only history notice")
+	}
+	if _, visible := tester.Find("重新核验原生会话"); visible {
+		t.Fatal("read-only history shows a native session retry button")
+	}
 	backend.err = nil
 	a.recoverSession(a.session)
 	pumpUpdate(t, queue)
