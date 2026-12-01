@@ -159,7 +159,7 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 				d.gitMidGlow[index] = glow
 			}
 		}
-		box.Draw(func(p *native.Painter, r native.Rect) {
+		drawBands := func(p *native.Painter, r native.Rect) {
 			p.Fill(r, palette.text.Alpha(0.02).Over(palette.background), 0)
 			p.Fill(native.Rect{X: r.X, Y: r.Y, W: 1, H: r.H}, palette.border, 0)
 			if len(rows) == 0 || len(d.gitPairs) == 0 {
@@ -229,6 +229,9 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 				edge := float32(0.4) + 0.4*d.gitMidGlow[index]
 				p.StrokePathGradient(&edges, 1, native.LinearGradient{From: lc.Alpha(edge), To: rc.Alpha(edge), Angle: 90})
 			}
+		}
+		box.Draw(func(p *native.Painter, r native.Rect) {
+			p.Clip(r, 0, func() { drawBands(p, r) })
 		})
 		if d.canRevertDiff() {
 			box.Children(func() {

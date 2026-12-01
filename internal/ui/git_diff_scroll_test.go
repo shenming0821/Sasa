@@ -11,6 +11,44 @@ import (
 	gitview "github.com/shenming0821/Sasa/internal/git"
 )
 
+func TestSplitDiffGradientClipsToRowViewport(t *testing.T) {
+	a, _, _ := p4App(t)
+	d := &filePage{}
+	d.gitPairs = make([]diffCodePair, 80)
+	tt := native.NewTester(func(c *native.Context) {
+		native.Column(c).Fill().Padding(24, 0).Children(func() {
+			a.diffMidColumn(c, d, githubEditorPalette(false))
+		})
+	}, 60, 180)
+	header, ok := tt.Find(" ")
+	if !ok {
+		t.Fatal("missing split diff gutter header")
+	}
+	top, bottom := int(header.Y+header.H), 180-24
+	baseline := tt.Image()
+	for i := range d.gitPairs {
+		d.gitPairs[i].left.kind, d.gitPairs[i].right.kind = '-', '+'
+	}
+	for _, scroll := range []float32{0, 400, 1400, 100} {
+		d.gitSplitY = scroll
+		tt.Frame()
+		frame := tt.Image()
+		for y := 0; y < 180; y++ {
+			if y >= top && y < bottom {
+				continue
+			}
+			for x := 1; x < int(diffMidW)-1; x++ {
+				if frame.RGBAAt(x, y) != baseline.RGBAAt(x, y) {
+					t.Fatalf("gradient leaked outside gutter at (%d,%d), scroll %v", x, y, scroll)
+				}
+			}
+		}
+		if frame.RGBAAt(20, 90) == baseline.RGBAAt(20, 90) {
+			t.Fatalf("gradient missing inside gutter at scroll %v", scroll)
+		}
+	}
+}
+
 func TestGitDiffInitiallyCentersFirstChange(t *testing.T) {
 	for _, mode := range []string{"inline", "split", "narrow"} {
 		t.Run(mode, func(t *testing.T) {
