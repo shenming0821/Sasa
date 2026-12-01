@@ -11,6 +11,76 @@ import (
 	gitview "github.com/shenming0821/Sasa/internal/git"
 )
 
+func TestEditorVerticalScrollbarStaysAtViewportEdge(t *testing.T) {
+	long := strings.Repeat("wide ", 90)
+	for _, mode := range []string{"file", "inline", "split"} {
+		t.Run(mode, func(t *testing.T) {
+			text := long + "\n" + strings.Repeat("short\n", 100)
+			a, queue, d := highlightFixture(t, text)
+			if mode != "file" {
+				d.kind, d.gitSplit = "diff", mode == "split"
+				patch := "@@ -1,101 +1,101 @@\n-" + long + "\n" + strings.Repeat("-old\n", 100) +
+					"+" + long + "\n" + strings.Repeat("+new\n", 100)
+				review := gitview.ParsePatch(patch)
+				a.gitSetDiffText(d, patch, &review)
+			}
+			tt := native.NewTester(func(c *native.Context) {
+				native.Row(c).Fill().Children(func() { a.fileView(c, d, false, false) })
+			}, 1000, 440)
+			p4Wait(t, tt, queue, func() bool { return d.contentWidth > 0 && !d.highlighting })
+
+			type pane struct {
+				label string
+				h, v  *native.ScrollState
+			}
+			panes := []pane{{"文件内容 " + d.path, &d.hscroll, &d.scroll}}
+			if mode == "split" {
+				panes = []pane{{"差异 原版本", &d.gitLeftHScroll, &d.gitLeftScroll}, {"差异 新版本", &d.gitRightHScroll, &d.gitRightScroll}}
+			}
+			for _, side := range panes {
+				r, ok := tt.Find(side.label)
+				if !ok || side.h.MaxX <= 0 || side.v.MaxY <= 0 {
+					t.Fatalf("expected overflow on both axes in %s", side.label)
+				}
+				x, y := r.X+r.W-6, r.Y+10
+				for _, fraction := range []float32{0, .5, 1} {
+					side.h.X = fraction * side.h.MaxX
+					d.scroll.Y, d.gitSplitY, d.gitLeftScroll.Y, d.gitRightScroll.Y = 0, 0, 0, 0
+					tt.Move(0, 0)
+					tt.Frame()
+					background := tt.Image().RGBAAt(int(x), int(y))
+					tt.Move(x, y)
+					tt.Frame()
+					if tt.Image().RGBAAt(int(x), int(y)) == background {
+						t.Fatalf("%s at horizontal position %.0f%%: missing thumb at viewport edge", side.label, fraction*100)
+					}
+					beforeX := side.h.X
+					tt.Press(x, y)
+					tt.Move(x, y+80)
+					tt.Release(x, y+80)
+					tt.Frame()
+					if side.v.Y <= 0 || side.h.X != beforeX {
+						t.Fatalf("%s: vertical drag moved (%v, 0) to (%v, %v)", side.label, beforeX, side.h.X, side.v.Y)
+					}
+					if mode == "split" && d.gitLeftScroll.Y != d.gitRightScroll.Y {
+						t.Fatal("vertical drag did not scroll both panes together")
+					}
+				}
+				// At the rightmost position the horizontal thumb occupies the corner.
+				bottom, beforeY := r.Y+r.H-6, side.v.Y
+				tt.Move(x, bottom)
+				tt.Press(x, bottom)
+				tt.Move(x-80, bottom)
+				tt.Release(x-80, bottom)
+				tt.Frame()
+				if side.h.X >= side.h.MaxX || side.v.Y != beforeY {
+					t.Fatalf("%s: dragging the bottom corner did not scroll only horizontally", side.label)
+				}
+			}
+		})
+	}
+}
+
 func TestDiffHorizontalEndRevealsWholeLine(t *testing.T) {
 	for _, split := range []bool{false, true} {
 		for _, text := range []string{

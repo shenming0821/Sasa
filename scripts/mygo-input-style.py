@@ -70,6 +70,25 @@ def main():
         "\t\t}\n"
         "\t\ttarget.editor.pressMods = mods",
     )]
+    # A wide editor scrolls vertically inside a horizontal viewport. Position
+    # its overlay on the visible edge using this frame's layout. The painter,
+    # pointer hit testing and thumb dragging all use the committed insets.
+    edits["ui/runtime.go"] = [(
+        "s.barInset = e.barInset",
+        """s.barInset = e.barInset
+		p := e.parent
+		if p != nil && p.flags&flagScrollX != 0 && e.flags&flagScrollY != 0 && e.flags&flagScrollX == 0 && p.contentW > float64(p.w)+0.5 {
+			s.barInset[1] += max(0, e.x+e.w-(p.x+p.w))
+			s.barInset[3] += max(0, p.x-e.x)
+			// Leave the bottom corner to the horizontal track.
+			trackTop := p.y + p.h - p.barInset[2] - rt.c.theme.scrollbarWidth() - 6
+			s.barInset[2] = max(s.barInset[2], e.y+e.h-trackTop)
+		}""",
+    )]
+    edits["ui/paint.go"] = [(
+        "scrollBars(Rect{e.x, e.y, e.w, e.h}, e.barInset,",
+        "scrollBars(Rect{e.x, e.y, e.w, e.h}, st.barInset,",
+    )]
     # AX setters cache their argument in AppKit even when the next projected
     # password value is still empty. Redact that cache, retaining the original
     # argument only for the editor action.
