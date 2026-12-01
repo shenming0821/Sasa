@@ -89,6 +89,43 @@ def main():
         "scrollBars(Rect{e.x, e.y, e.w, e.h}, e.barInset,",
         "scrollBars(Rect{e.x, e.y, e.w, e.h}, st.barInset,",
     )]
+    # A text area's drag updates its caret in content coordinates. Scroll the
+    # enclosing horizontal viewport once per frame while the press is captured.
+    edits["ui/textselection.go"] = [(
+        "// scrollTextSelection follows a drag",
+        """func (rt *engine) scrollTextSelectionHorizontally() {
+	pressed := rt.pressed
+	if pressed == nil || rt.pressButton != 0 {
+		return
+	}
+	if !rt.selection.dragging && (pressed.editor == nil || !pressed.editor.dragging) {
+		return
+	}
+	// AppKit can send mouseExited before the first captured drag event.
+	// In that case the incremental drag tracker skipped that first move.
+	dx, dy := rt.pointerX-pressed.drag.ox, rt.pointerY-pressed.drag.oy
+	if !pressed.drag.far && dx*dx+dy*dy < dragStart*dragStart {
+		return
+	}
+	for s := pressed; s != nil; s = rt.states[s.parent] {
+		if s.flags&flagScrollX == 0 {
+			continue
+		}
+		x, _ := s.local(rt.pointerX, rt.pointerY)
+		edge := min(float32(dragScrollEdge), s.w/2)
+		dx := min(x-edge, 0) + max(x-(s.w-edge), 0)
+		if dx != 0 && scrollBy(s, max(-edge, min(dx, edge))/2, 0) {
+			rt.animating = true
+		}
+		return
+	}
+}
+
+// scrollTextSelection follows a drag""",
+    ), (
+        "func (rt *engine) scrollTextSelection() {\n",
+        "func (rt *engine) scrollTextSelection() {\n\trt.scrollTextSelectionHorizontally()\n",
+    )]
     # AX setters cache their argument in AppKit even when the next projected
     # password value is still empty. Redact that cache, retaining the original
     # argument only for the editor action.

@@ -6,10 +6,94 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/app"
 	gitview "github.com/shenming0821/Sasa/internal/git"
 )
+
+func TestMessageCodeDragCopiesBeyondViewport(t *testing.T) {
+	a, _, _ := p4App(t)
+	code := strings.Repeat("0123456789", 500)
+	message := &app.Message{ID: "code", Role: "assistant", Text: "```text\n" + code + "\n```"}
+	tt := native.NewTester(func(c *native.Context) {
+		native.Column(c).Fill().Selectable().Children(func() { a.messageMarkdown(c, message) })
+	}, 400, 150)
+	block, ok := tt.Find("Code, text")
+	if !ok {
+		t.Fatal("missing message code block")
+	}
+	y := block.Y + block.H - 20
+	tt.Press(30, y)
+	tt.Move(410, y)
+	tt.Advance(350 * time.Millisecond)
+	tt.Release(410, y)
+	tt.Command("copy")
+	selection := tt.Clipboard()
+	if len(selection) < 80 || !strings.Contains(code, selection) {
+		t.Fatalf("expected copied code to extend beyond one viewport, got %d characters", len(selection))
+	}
+}
+
+func TestCodeSelectionScrollsHorizontallyWhileHeld(t *testing.T) {
+	line := strings.Repeat("select this code ", 180)
+	for _, mode := range []string{"file", "inline", "split-left", "split-right"} {
+		t.Run(mode, func(t *testing.T) {
+			a, queue, d := highlightFixture(t, line)
+			split := strings.HasPrefix(mode, "split")
+			if mode != "file" {
+				d.kind, d.gitSplit = "diff", split
+				patch := "@@ -1 +1 @@\n-" + line + "\n+" + line + " changed\n"
+				review := gitview.ParsePatch(patch)
+				a.gitSetDiffText(d, patch, &review)
+			}
+			tt := native.NewTester(func(c *native.Context) {
+				native.Row(c).Fill().Children(func() { a.fileView(c, d, false, false) })
+			}, 1000, 420)
+			p4Wait(t, tt, queue, func() bool { return d.contentWidth > 0 && !d.highlighting })
+			label, h, anchor, caret := "文件内容 "+d.path, &d.hscroll, &d.anchor, &d.caret
+			if mode == "split-left" {
+				label, h, anchor, caret = "差异 原版本", &d.gitLeftHScroll, &d.gitSplitAnchor[0], &d.gitSplitCaret[0]
+			} else if mode == "split-right" {
+				label, h, anchor, caret = "差异 新版本", &d.gitRightHScroll, &d.gitSplitAnchor[1], &d.gitSplitCaret[1]
+			}
+			r, ok := tt.Find(label)
+			if !ok || h.MaxX <= 0 {
+				t.Fatal("expected a horizontally scrollable text area", label)
+			}
+			y := r.Y + 16
+			if mode != "file" {
+				y += 20 // below the hunk header
+			}
+			tt.Press(r.X+120, y)
+			start := *anchor
+			tt.Move(r.X+r.W+20, y)
+			x, end := h.X, *caret
+			tt.Advance(200 * time.Millisecond)
+			if h.X <= x || *caret <= end || *anchor != start {
+				t.Fatalf("held right edge: scroll %v -> %v, selection %d:%d -> %d:%d", x, h.X, start, end, *anchor, *caret)
+			}
+			tt.Move(r.X+r.W/2, y)
+			x = h.X
+			tt.Advance(100 * time.Millisecond)
+			if h.X != x {
+				t.Fatal("scroll continued inside viewport")
+			}
+			tt.Move(r.X-20, y)
+			tt.Advance(100 * time.Millisecond)
+			if h.X >= x || *anchor != start || *caret >= end {
+				t.Fatalf("held left edge: scroll %v -> %v, selection %d:%d", x, h.X, *anchor, *caret)
+			}
+			tt.Release(r.X-20, y)
+			x = h.X
+			tt.Advance(200 * time.Millisecond)
+			if h.X != x || mode == "split-left" && d.gitRightHScroll.X != 0 || mode == "split-right" && d.gitLeftHScroll.X != 0 {
+				t.Fatal("drag scrolled after release or moved the other pane")
+			}
+		})
+	}
+}
 
 func TestEditorVerticalScrollbarStaysAtViewportEdge(t *testing.T) {
 	long := strings.Repeat("wide ", 90)
