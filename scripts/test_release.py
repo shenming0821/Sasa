@@ -304,6 +304,73 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.app / release.EXECUTABLE).read_bytes(), b'old-program')
         self.assertEqual((self.data / 'draft').read_text(), 'newer draft')
 
+    def test_promotions_retire_old_snapshots_and_latest_still_restores(self):
+        releases = self.app.parent / '.Sasa-releases'
+
+        def promote():
+            release.promote(self.build_id, self.app, self.data)
+            return releases / release.read_json(releases / 'latest.json')['transaction']
+
+        first = promote()
+        with patch.object(release.MacOS, 'running', return_value=[123]):
+            second = promote()
+        self.assertTrue((first / 'previous.app').exists())
+        self.assertTrue((first / 'data-before/draft').is_file())
+        (self.data / 'draft').write_text('before third install')
+        with patch.object(release.MacOS, 'running', return_value=[]):
+            third = promote()
+        self.assertEqual({entry.name for entry in releases.iterdir()}, {third.name, 'latest.json', 'release.lock'})
+        self.assertNotEqual(second, third)
+        (self.data / 'draft').write_text('after third install')
+        release.rollback(self.app, self.data, 1, restore=True, platform=FakePlatform())
+        self.assertEqual((self.app / release.EXECUTABLE).read_bytes(), b'tested-program')
+        self.assertEqual((self.data / 'draft').read_text(), 'before third install')
+
+    def test_cleanup_preserves_foreign_and_incomplete_transactions(self):
+        release.promote(self.build_id, self.app, self.data)
+        releases = self.app.parent / '.Sasa-releases'
+        first = releases / release.read_json(releases / 'latest.json')['transaction']
+        original = release.read_json(first / 'receipt.json')
+        for i, change in enumerate([{'state': 'prepared'}, {'app': 'other.app'}, {'data': 'other-data'}]):
+            folder = releases / f'{self.build_id}-{i:08x}'
+            folder.mkdir()
+            release.write_json(folder / 'receipt.json', dict(original, **change))
+        protected = set(releases.iterdir()) - {first}
+        with patch.object(release.MacOS, 'running', return_value=[]):
+            release.promote(self.build_id, self.app, self.data)
+        self.assertFalse(first.exists())
+        self.assertTrue(all(path.exists() for path in protected))
+
+    def test_failed_install_preserves_previous_rollback_snapshot(self):
+        release.promote(self.build_id, self.app, self.data)
+        releases = self.app.parent / '.Sasa-releases'
+        latest = release.read_json(releases / 'latest.json')
+        with patch.object(release, 'snapshot_data', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                release.promote(self.build_id, self.app, self.data)
+        self.assertEqual(release.read_json(releases / 'latest.json'), latest)
+        release.rollback(self.app, self.data, 1, restore=True, platform=FakePlatform())
+        self.assertEqual((self.app / release.EXECUTABLE).read_bytes(), b'old-program')
+
+    def test_cleanup_error_is_retried_after_next_install(self):
+        releases = self.app.parent / '.Sasa-releases'
+        release.promote(self.build_id, self.app, self.data)
+        first = releases / release.read_json(releases / 'latest.json')['transaction']
+        rmtree = shutil.rmtree
+
+        def fail_old_backup(path, *args, **kwargs):
+            if path == first / 'data-before':
+                raise PermissionError('busy')
+            return rmtree(path, *args, **kwargs)
+
+        with patch.object(release.MacOS, 'running', return_value=[]):
+            with patch.object(shutil, 'rmtree', side_effect=fail_old_backup):
+                release.promote(self.build_id, self.app, self.data)
+            self.assertNotEqual(release.read_json(releases / 'latest.json')['transaction'], first.name)
+            self.assertTrue((first / 'receipt.json').is_file())
+            release.promote(self.build_id, self.app, self.data)
+        self.assertFalse(first.exists())
+
     def test_schema_rollback_requires_explicit_restore_and_preserves_newer_backup(self):
         release.promote(self.build_id, self.app, self.data)
         with sqlite3.connect(self.data / 'sasa.db') as database:

@@ -451,6 +451,45 @@ def point_installed_entries(app):
         command.unlink()
 
 
+def prune_release_snapshots(current, app, data):
+    platform = MacOS()
+    try:
+        folders = list(current.parent.iterdir())
+    except OSError as error:
+        print(f'无法枚举旧快照：{error}', file=sys.stderr)
+        return
+    for folder in folders:
+        if folder == current or folder.is_symlink() or not folder.is_dir():
+            continue
+        build_id, _, suffix = folder.name.rpartition('-')
+        if not build_id or len(suffix) != 8 or any(c not in '0123456789abcdef' for c in suffix):
+            continue
+        record = folder / 'receipt.json'
+        try:
+            if record.is_symlink() or not record.is_file():
+                continue
+            receipt = read_json(record)
+            if (not isinstance(receipt, dict) or receipt.get('buildID') != build_id
+                    or receipt.get('app') != str(app) or receipt.get('data') != str(data)
+                    or receipt.get('state') not in ('installed', 'rolled-back')):
+                continue
+            if any(platform.running(bundle) for bundle in folder.glob('*.app')):
+                print(f'旧版应用仍在运行，快照留待下次安装清理：{folder}', file=sys.stderr)
+                continue
+            # Keep the receipt until the payload is gone so failed deletions can be retried.
+            for entry in folder.iterdir():
+                if entry == record:
+                    continue
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+            record.unlink()
+            folder.rmdir()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, plistlib.InvalidFileException) as error:
+            print(f'旧快照清理暂缓：{folder}（{error}）', file=sys.stderr)
+
+
 def promote(build_id, app, data, check=False):
     source, identity, expected_files = candidate(build_id)
     validate_destination(app, data)
@@ -505,6 +544,7 @@ def promote(build_id, app, data, check=False):
                     LEGACY_APP.rename(work / 'legacy-installed.app')
             except OSError as alias_error:
                 print(f'正式版已更新，应用入口清理失败：{alias_error}。请从 {app} 启动。', file=sys.stderr)
+        prune_release_snapshots(work, app, data)
         print(f'正式版已就位，将在下次启动时生效：{build_id}\n应用：{app}\n恢复资料：{work}')
 
 
