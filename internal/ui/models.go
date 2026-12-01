@@ -404,18 +404,28 @@ func (a *App) modelPicker(c *native.Context) {
 		model = "读取模型…"
 	}
 	effort := a.chosenModelEffort()
+	tier := a.chosenModelTier()
 	for i := range root.models {
-		if root.models[i].Model != a.turnModel() {
+		current := &root.models[i]
+		if current.Model != a.turnModel() {
 			continue
 		}
 		if effort == "" {
-			effort = root.models[i].DefaultReasoningEffort
+			effort = current.DefaultReasoningEffort
+		}
+		if modelHasTier(current, tier) {
+			tier = modelTierLabel(current.ServiceTiers, tier)
+		} else {
+			tier = ""
 		}
 		break
 	}
 	label := modelButtonLabel(model)
 	if effort != "" {
 		label += " " + effortLabel(effort)
+	}
+	if tier != "" {
+		label += " " + tier
 	}
 	trigger := quietButton(c, "选择模型").Gap(5).MinWidth(0).Shrink(1)
 	trigger.Children(func() {
@@ -592,6 +602,15 @@ func modelHasTier(m *agent.Model, tier string) bool {
 	return false
 }
 
+func modelTierLabel(tiers []agent.ModelServiceTier, value string) string {
+	for _, service := range tiers {
+		if service.ID == value && service.Name != "" {
+			return service.Name
+		}
+	}
+	return value
+}
+
 func (a *App) selectedTurnOptions() agent.TurnOptions {
 	return agent.TurnOptions{Model: a.turnModel(), Effort: a.chosenModelEffort(), ServiceTier: a.chosenModelTier(), Mode: a.selectedMode}
 }
@@ -761,12 +780,7 @@ func (a *App) turnOptionsMenu(c *native.Context, disabled bool) {
 			tierOptions = append(tierOptions, agent.ReasoningEffortOption{ReasoningEffort: service.ID, Description: service.Description})
 		}
 		tierLabel := func(value string) string {
-			for _, service := range current.ServiceTiers {
-				if service.ID == value {
-					return service.Name
-				}
-			}
-			return value
+			return modelTierLabel(current.ServiceTiers, value)
 		}
 		optionRow("速度", func() {
 			picker("速度", tier, tierLabel(tier), &a.session.tierPickerOpen, &a.session.effortPickerOpen, tierOptions, tierLabel,

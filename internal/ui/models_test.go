@@ -444,8 +444,8 @@ func TestModelMenuEffortAndSpeedOptionsSendAndPersist(t *testing.T) {
 	if a.selectedEffort != "high" || a.selectedTier != "priority" || !a.modelMenuOpen {
 		t.Fatal("option choice lost or menu closed", a.selectedEffort, a.selectedTier, a.modelMenuOpen)
 	}
-	if !tt.HasText("Model One high") {
-		t.Fatal("chosen effort not shown on the model button")
+	if !tt.HasText("Model One high Fast") {
+		t.Fatal("chosen effort and speed not shown on the model button")
 	}
 	restored := New(b, "test", "/workspace", nil)
 	if err := restored.AttachStore(store); err != nil {
@@ -460,9 +460,9 @@ func TestModelMenuEffortAndSpeedOptionsSendAndPersist(t *testing.T) {
 	if a.selectedEffort != "" || a.selectedTier != "" {
 		t.Fatal("options survived a model change", a.selectedEffort, a.selectedTier)
 	}
-	for _, label := range []string{"low", "medium", "high"} {
+	for _, label := range []string{"low", "medium", "high", "Fast"} {
 		if tt.HasText("Model Two " + label) {
-			t.Fatal("effort shown for a model without catalog entries")
+			t.Fatal("option shown for a model without catalog entries", label)
 		}
 	}
 	if err := tt.Click("选择模型"); err != nil {
@@ -476,7 +476,7 @@ func TestModelMenuEffortAndSpeedOptionsSendAndPersist(t *testing.T) {
 	if err := tt.Click("选择模型 Model One"); err != nil {
 		t.Fatal(err)
 	}
-	if a.selectedEffort != "high" || a.selectedTier != "priority" || !tt.HasText("Model One high") {
+	if a.selectedEffort != "high" || a.selectedTier != "priority" || !tt.HasText("Model One high Fast") {
 		t.Fatal("remembered model options were not restored", a.selectedEffort, a.selectedTier)
 	}
 	if err := tt.Click("选择模型"); err != nil {
@@ -488,7 +488,7 @@ func TestModelMenuEffortAndSpeedOptionsSendAndPersist(t *testing.T) {
 	if err := tt.Click("推理强度选项 medium"); err != nil {
 		t.Fatal(err)
 	}
-	if a.selectedEffort != "medium" || !tt.HasText("Model One medium") {
+	if a.selectedEffort != "medium" || !tt.HasText("Model One medium Fast") {
 		t.Fatal("updated model effort not applied", a.selectedEffort)
 	}
 	if err := tt.Click("选择模型 Model Two"); err != nil {
@@ -500,7 +500,7 @@ func TestModelMenuEffortAndSpeedOptionsSendAndPersist(t *testing.T) {
 	if err := tt.Click("选择模型 Model One"); err != nil {
 		t.Fatal(err)
 	}
-	if a.selectedEffort != "medium" || !tt.HasText("Model One medium") {
+	if a.selectedEffort != "medium" || !tt.HasText("Model One medium Fast") {
 		t.Fatal("updated model effort not remembered on reselect", a.selectedEffort)
 	}
 	if err := tt.Click("选择模型"); err != nil {
