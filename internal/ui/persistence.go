@@ -285,7 +285,7 @@ func (a *App) snapshot() storage.Snapshot {
 			if !s.recoveryBlocked {
 				item.TurnID = s.State.TurnID
 			}
-			if !s.writerOccupied {
+			if !s.writerOccupied && !s.historyReadOnly {
 				item.Active = s.State.Busy || s.recoveryBlocked
 			}
 			item.Expanded = maps.Clone(s.saved.Expanded)

@@ -719,7 +719,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		if a.session.bufferRecovery(e) {
 			continue
 		}
-		if a.writerOccupied && e.Method != "sasa/disconnected" {
+		if (a.writerOccupied || a.historyReadOnly) && e.Method != "sasa/disconnected" {
 			continue
 		}
 		if e.Method == "sasa/disconnected" {

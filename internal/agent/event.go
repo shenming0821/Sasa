@@ -30,3 +30,10 @@ func IsActiveWriter(err error, id string) bool {
 	}
 	return rpc.Code == -32600 && rpc.Message == "thread "+id+" already has an active writer"
 }
+
+func IsMissingRollout(err error, id string) bool {
+	var rpc *RPCError
+	return errors.As(err, &rpc) && rpc.Code == -32600 &&
+		(rpc.Message == "no rollout found for thread id "+id ||
+			rpc.Message == "invalid paginated history lineage for "+id+": missing source rollout")
+}

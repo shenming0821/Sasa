@@ -29,6 +29,7 @@ type envelope struct {
 
 type Client struct {
 	process          *process.Process
+	codexHome        string
 	modelDiagnostics *modelDiagnostics
 	writeMu          sync.Mutex
 	mu               sync.Mutex
@@ -55,7 +56,9 @@ func Start(ctx context.Context, executable, cwd string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	var result json.RawMessage
+	var result struct {
+		CodexHome string `json:"codexHome"`
+	}
 	err = c.Call(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "sasa", "title": "Sasa", "version": "0.1.0"},
 		"capabilities": map[string]bool{"experimentalApi": true},
@@ -67,6 +70,7 @@ func Start(ctx context.Context, executable, cwd string) (*Client, error) {
 		c.Close()
 		return nil, fmt.Errorf("initialize Codex: %w", err)
 	}
+	c.codexHome = result.CodexHome
 	return c, nil
 }
 

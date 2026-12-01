@@ -17,6 +17,10 @@ import (
 
 type historyBackend = agent.HistoryBackend
 
+type historyMetaReader interface {
+	ReadThreadMeta(context.Context, string) (agent.ThreadMeta, error)
+}
+
 const recentHistoryTurns = 10
 
 func (a *App) recoverSession(s *session) {
@@ -45,6 +49,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	s.State.Phase, s.State.Error = "正在核验原生历史", ""
 	s.recoveryEpoch++
 	epoch, threadID := s.recoveryEpoch, s.State.ThreadID
+	kind := s.kind.Normalized()
 	launch := bound.threadLaunch()
 	go func() {
 		ctx, cancel := agent.RequestContext()
@@ -58,10 +63,9 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			resumed, err = backend.ResumeThread(ctx, threadID)
 		}
 		occupied := agent.IsActiveWriter(err, threadID)
-		if occupied {
-			if reader, ok := backend.(interface {
-				ReadThreadMeta(context.Context, string) (agent.ThreadMeta, error)
-			}); ok {
+		missingRollout := kind == agent.Codex && agent.IsMissingRollout(err, threadID)
+		if occupied || missingRollout {
+			if reader, ok := backend.(historyMetaReader); ok {
 				resumed.ThreadMeta, err = reader.ReadThreadMeta(ctx, threadID)
 				resumed.Cwd = resumed.ThreadMeta.Cwd
 			}
@@ -73,6 +77,9 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 		if err == nil {
 			page, err = backend.ListTurns(ctx, threadID, nil)
 			if err == nil {
+				if missingRollout {
+					page.ReadOnly = true
+				}
 				bound.prepareHistoryPage(&page)
 				state, unfinished, projectErr = app.History(resumed.Cwd, threadID, page.Data)
 				limitRecentHistory(&state, page.Data)
@@ -115,8 +122,22 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			}
 			s.clearConversationHistory()
 			s.State, s.loaded, s.historyCursor = state, true, page.NextCursor
+			s.historyReadOnly = page.ReadOnly
 			s.releasedThread = ""
 			s.idleReleaseAt = time.Time{}
+			for _, m := range s.State.Messages {
+				if m.Tool != nil {
+					m.Tool.Expanded = s.saved.Expanded[m.ID]
+				}
+			}
+			if s.historyReadOnly {
+				s.writerOccupied, s.reviewRequired = false, false
+				s.State.Phase = "历史只读"
+				s.State.Notice = "Codex 原始会话文件缺失，已显示数据库中保留的对话。"
+				s.recoveryEvents, s.recoveryBytes = nil, 0
+				s.restoreReading()
+				return
+			}
 			bound.settleInputs()
 			bound.restorePendingMessages()
 			if err := bound.settleInputsFromHistory(page.Data); err != nil {
@@ -146,11 +167,6 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				s.State.Notice = "上次发送未取得任务 ID，结果不能自动确认。请检查已恢复历史，确认后再继续；不会自动重发。"
 			} else {
 				s.reviewRequired = false
-			}
-			for _, m := range s.State.Messages {
-				if m.Tool != nil {
-					m.Tool.Expanded = s.saved.Expanded[m.ID]
-				}
 			}
 			events := s.recoveryEvents
 			s.recoveryEvents, s.recoveryBytes = nil, 0
@@ -310,6 +326,36 @@ func (a *App) threadBackends() map[backendKey]historyBackend {
 	return backends
 }
 
+func (a *App) indexedCodexThreads() []string {
+	var ids []string
+	for _, s := range a.sessions {
+		if s.kind.Normalized() == agent.Codex && s.runtimeKey == "" && s.State.ThreadID != "" {
+			ids = append(ids, s.State.ThreadID)
+		}
+	}
+	return ids
+}
+
+func listHistoryPage(ctx context.Context, backend historyBackend, cursor *string, indexed []string) (agent.ThreadsPage, error) {
+	page, err := backend.ListThreads(ctx, cursor)
+	if err != nil || cursor != nil || len(indexed) == 0 {
+		return page, err
+	}
+	if reader, ok := backend.(interface {
+		MissingHistoryThreads(context.Context, []string) ([]agent.ThreadMeta, error)
+	}); ok {
+		if recovered, err := reader.MissingHistoryThreads(ctx, indexed); err == nil {
+			for _, thread := range recovered {
+				// A file can be restored between the two reads.
+				if !slices.ContainsFunc(page.Data, func(native agent.ThreadMeta) bool { return native.ID == thread.ID }) {
+					page.Data = append(page.Data, thread)
+				}
+			}
+		}
+	}
+	return page, nil
+}
+
 func sortThreadSources(sources []backendKey) {
 	sort.Slice(sources, func(first, second int) bool {
 		if sources[first].kind != sources[second].kind {
@@ -358,6 +404,7 @@ func (a *App) loadThreadList() {
 	sortThreadSources(sources)
 	tl.loading, tl.err = true, ""
 	states := make(map[backendKey]threadSource, len(sources))
+	indexed := a.indexedCodexThreads()
 	for _, source := range sources {
 		states[source] = tl.sources[source]
 		if len(tl.sources) == 0 && source == (backendKey{kind: agent.Codex}) {
@@ -370,7 +417,11 @@ func (a *App) loadThreadList() {
 		var incoming []agent.ThreadMeta
 		var failures []string
 		for _, source := range sources {
-			page, err := backends[source].ListThreads(ctx, states[source].cursor)
+			var candidates []string
+			if source == (backendKey{kind: agent.Codex}) {
+				candidates = indexed
+			}
+			page, err := listHistoryPage(ctx, backends[source], states[source].cursor, candidates)
 			if err != nil {
 				failures = append(failures, source.kind.String()+"："+err.Error())
 				continue
@@ -449,13 +500,18 @@ func (a *App) refreshThreadHead() {
 	}
 	sortThreadSources(sources)
 	tl.headPending, tl.loading = false, true
+	indexed := a.indexedCodexThreads()
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
 		var incoming []agent.ThreadMeta
 		var failures []string
 		for _, source := range sources {
-			page, err := backends[source].ListThreads(ctx, nil)
+			var candidates []string
+			if source == (backendKey{kind: agent.Codex}) {
+				candidates = indexed
+			}
+			page, err := listHistoryPage(ctx, backends[source], nil, candidates)
 			if err != nil {
 				failures = append(failures, source.kind.String()+"："+err.Error())
 				continue

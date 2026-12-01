@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
@@ -83,10 +84,16 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 }
 
 func (c *Client) ListTurns(ctx context.Context, id string, cursor *string) (TurnsPage, error) {
+	if cursor != nil && strings.HasPrefix(*cursor, storedTurnsCursor) {
+		return c.listStoredTurns(ctx, id, *cursor)
+	}
 	var result TurnsPage
 	err := c.Call(ctx, "thread/turns/list", map[string]any{
 		"threadId": id, "cursor": cursor, "limit": 20, "sortDirection": "desc", "itemsView": "full",
 	}, &result)
+	if cursor == nil && agent.IsMissingRollout(err, id) && c.codexHome != "" {
+		return c.listStoredTurns(ctx, id, "")
+	}
 	return result, err
 }
 

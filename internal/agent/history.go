@@ -57,6 +57,7 @@ type ResumedThread struct {
 type TurnsPage struct {
 	Data       []HistoryTurn `json:"data"`
 	NextCursor *string       `json:"nextCursor"`
+	ReadOnly   bool          `json:"-"`
 }
 
 type ThreadsPage struct {

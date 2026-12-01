@@ -7,12 +7,57 @@ import (
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/codex"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
 
 type failingHistoryBackend struct {
 	threadPagesBackend
 	failure error
+}
+
+type missingHistoryBackend struct {
+	occupiedBackend
+}
+
+func (b *missingHistoryBackend) MissingHistoryThreads(_ context.Context, ids []string) ([]agent.ThreadMeta, error) {
+	for _, id := range ids {
+		if id == "native" {
+			return []agent.ThreadMeta{{ID: id, Cwd: b.resumed.Cwd, Preview: "Missing rollout history"}}, nil
+		}
+	}
+	return nil, nil
+}
+
+func TestMissingHistoryAppearsAndOpensReadOnly(t *testing.T) {
+	backend := &missingHistoryBackend{occupiedBackend: occupiedBackend{recoveryBackend: recoveredBackend("completed")}}
+	backend.err = &codex.RPCError{Code: -32600, Message: "no rollout found for thread id native"}
+	a := New(backend, "test", backend.resumed.Cwd, nil)
+	a.State.ThreadID, a.State.Draft, a.loaded = "native", "keep draft", false
+	a.saved.AutoTitle = "清理磁盘空间"
+	queue := make(chan func(), 8)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.loadThreadList()
+	pumpUpdate(t, queue)
+	a.historyOpen = true
+	tester := native.NewTester(a.view, 1400, 800)
+	if !tester.HasText("清理磁盘空间") {
+		t.Fatal("saved Sasa title is missing from history")
+	}
+	if err := tester.Click("打开历史 native"); err != nil {
+		t.Fatal(err)
+	}
+	pumpUpdate(t, queue)
+	if !a.loaded || !a.historyReadOnly || a.canSend() || a.State.Draft != "keep draft" ||
+		a.snapshot().Sessions[0].Active || len(a.State.Messages) != 3 {
+		t.Fatalf("expected readable history with original draft and no writer: %+v", a.session)
+	}
+	backend.err = nil
+	a.recoverSession(a.session)
+	pumpUpdate(t, queue)
+	if a.historyReadOnly || !a.canSend() {
+		t.Fatal("restored native source did not re-enable sending")
+	}
 }
 
 func (backend *failingHistoryBackend) ListThreads(ctx context.Context, cursor *string) (agent.ThreadsPage, error) {

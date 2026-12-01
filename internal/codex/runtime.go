@@ -281,6 +281,12 @@ func (r *Runtime) ListThreads(ctx context.Context, cursor *string) (ThreadsPage,
 	return withClient(ctx, r, func(c *Client) (ThreadsPage, error) { return c.ListThreads(ctx, cursor) })
 }
 
+func (r *Runtime) MissingHistoryThreads(ctx context.Context, ids []string) ([]ThreadMeta, error) {
+	return withClient(ctx, r, func(c *Client) ([]ThreadMeta, error) {
+		return c.MissingHistoryThreads(ctx, ids)
+	})
+}
+
 func (r *Runtime) ReadThread(ctx context.Context, id string) (json.RawMessage, error) {
 	return withClient(ctx, r, func(c *Client) (json.RawMessage, error) { return c.ReadThread(ctx, id) })
 }

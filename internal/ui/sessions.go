@@ -90,6 +90,7 @@ type session struct {
 	historyOverflow   bool
 	reviewRequired    bool
 	writerOccupied    bool
+	historyReadOnly   bool
 	forking           bool
 	forkUncertain     bool
 	submitCancel      context.CancelFunc

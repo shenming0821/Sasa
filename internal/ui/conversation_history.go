@@ -265,7 +265,7 @@ func (a *App) loadNewer() { a.loadConversationHistory(false) }
 func (a *App) loadConversationHistory(older bool) {
 	s := a.session
 	backend, ok := a.sessionBackend().(historyBackend)
-	if !ok || s.historyLoading || s.recovering || s.releasing || s.edit != nil || s.State.ThreadID == "" || older && !s.hasOlderHistory() {
+	if !ok || s.historyLoading || s.recovering || s.releasing || s.edit != nil && !s.historyReadOnly || s.State.ThreadID == "" || older && !s.hasOlderHistory() {
 		return
 	}
 	messages := s.conversationMessages()
