@@ -37,7 +37,7 @@ func (a *App) trimEditorCaches() {
 		for _, s := range d.redo {
 			history += s.ByteLen()
 		}
-		colors += (len(d.highlights) + len(d.highlightWindow.startTokens) + len(d.highlightWindow.endTokens)) * 32
+		colors += d.highlightCacheBytes()
 		if d.id != a.activeTab && d.loaded && !d.highlighting {
 			cache = append(cache, d)
 		}
@@ -48,10 +48,13 @@ func (a *App) trimEditorCaches() {
 	sort.Slice(cache, func(i, j int) bool { return cache[i].lastVisited.Before(cache[j].lastVisited) })
 	sort.Slice(hidden, func(i, j int) bool { return hidden[i].lastVisited.Before(hidden[j].lastVisited) })
 	for _, d := range cache {
-		if colors > 16<<20 {
-			colors -= (len(d.highlights) + len(d.highlightWindow.startTokens) + len(d.highlightWindow.endTokens)) * 32
+		if size := d.highlightCacheBytes(); colors > 16<<20 && size > 0 {
+			colors -= size
 			d.highlights = nil
-			d.highlightVersion = 0
+			d.gitLeftHighlights, d.gitRightHighlights = nil, nil
+			// Fresh read-only buffers also have version zero. Mark the
+			// document for a refresh when its colors are requested again.
+			d.contentWidth, d.highlightVersion = 0, 0
 			d.highlightWindow = editorHighlightWindow{}
 		}
 		if history > 32<<20 {
@@ -80,6 +83,7 @@ func (a *App) trimEditorCaches() {
 			d.gitReview, d.gitLeft, d.gitRight, d.gitConflict = nil, nil, nil, nil
 			d.gitLeftLines, d.gitRightLines = native.TextLines{}, native.TextLines{}
 			d.gitRows, d.gitPairs = nil, nil
+			d.gitSyntaxSources = nil
 			d.gitLeftHighlights, d.gitRightHighlights = nil, nil
 			d.wordMatchCache, d.gitSplitWords = wordMatchCache{}, wordMatchCache{}
 			d.findBuffer, d.findScanBuffer = nil, nil
@@ -102,6 +106,11 @@ func (a *App) trimEditorCaches() {
 	}
 }
 
+func (d *filePage) highlightCacheBytes() int {
+	return (len(d.highlights) + len(d.gitLeftHighlights) + len(d.gitRightHighlights) +
+		len(d.highlightWindow.startTokens) + len(d.highlightWindow.endTokens)) * 32
+}
+
 func gitDocumentBytes(d *filePage) int {
 	total := 0
 	for _, buffer := range []*native.TextBuffer{d.buffer, d.gitLeft, d.gitRight} {
@@ -113,6 +122,11 @@ func gitDocumentBytes(d *filePage) int {
 		total += len(d.gitReview.Patch) + len(d.gitReview.BeforeText)
 	}
 	total += len(d.gitRows)*64 + len(d.gitPairs)*128
+	if d.gitSyntaxSources != nil {
+		for _, side := range d.gitSyntaxSources {
+			total += side.snapshot.ByteLen()
+		}
+	}
 	if d.turnReview != nil {
 		for _, f := range d.turnReview.files {
 			total += len(f.Patch)

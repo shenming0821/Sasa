@@ -2,14 +2,18 @@ package ui
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v2"
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/app"
 	gitview "github.com/shenming0821/Sasa/internal/git"
 )
 
@@ -274,6 +278,140 @@ func diffTestLineColors(palette editorPalette, tokens []syntaxToken, start, end 
 		}
 	}
 	return colors
+}
+
+func TestLargeDiffColorsFollowSourceAndScroll(t *testing.T) {
+	const row = "const item = { title: \"中文\", valid: true };\n"
+	before := "<script setup lang=\"ts\">\n" + strings.Repeat(row, 11000) + "</script>\n"
+	after := strings.Replace(before, row+"</script>", "const changed = 123;\n</script>", 1)
+	for _, split := range []bool{false, true} {
+		a, queue, root := p4App(t)
+		review := diffReviewFixture(t, before, after)
+		d := &filePage{id: "diff", path: filepath.Join(root, "large.vue"), kind: "diff"}
+		d.gitSplit = split
+		a.files = map[string]*filePage{d.id: d}
+		a.gitSetDiffText(d, review.Patch, &review)
+		var palette editorPalette
+		tester := native.NewTester(func(c *native.Context) {
+			palette = a.activeEditorPalette(c.Theme())
+			native.Row(c).Fill().Children(func() { a.fileView(c, d, false, false) })
+		}, 1100, 500)
+		check := func(sourceLine int) {
+			t.Helper()
+			waitDiffHighlights(t, tester, queue, d)
+			checkRow := func(buf *native.TextBuffer, tokens []syntaxToken, i int) {
+				t.Helper()
+				if i < 0 {
+					t.Fatalf("missing display row for source line %d", sourceLine)
+				}
+				start, _ := buf.Snapshot().LineRange(i)
+				for _, token := range tokens {
+					if token.Start == start && token.End == start+5 && token.Type.InCategory(chroma.Keyword) {
+						label, pad := "文件内容 "+d.path, d.diffInlineTextX()
+						if split {
+							label, pad = "差异 原版本", diffSideTextX
+							if buf == d.gitRight {
+								label = "差异 新版本"
+							}
+						}
+						bounds, ok := tester.Find(label)
+						if !ok {
+							t.Fatal("missing diff text area", label)
+						}
+						frame := tester.Image()
+						want := palette.syntaxColor(token.Type)
+						for y := int(bounds.Y); y < int(bounds.Y+bounds.H); y++ {
+							for x := int(bounds.X + pad); x < int(bounds.X+pad+36); x++ {
+								pixel := frame.RGBAAt(x, y)
+								if nearColor(native.RGB(pixel.R, pixel.G, pixel.B), want, 20) {
+									return
+								}
+							}
+						}
+						t.Fatalf("missing keyword color in rendered %s at source line %d", label, sourceLine)
+					}
+				}
+				t.Fatalf("missing TypeScript keyword at source line %d, display row %d, split=%v", sourceLine, i, split)
+			}
+			if split {
+				i := slices.IndexFunc(d.gitPairs, func(p diffCodePair) bool { return p.left.old == sourceLine })
+				checkRow(d.gitLeft, d.gitLeftHighlights, i)
+				checkRow(d.gitRight, d.gitRightHighlights, i)
+			} else {
+				for _, i := range []int{
+					slices.IndexFunc(d.gitRows, func(r diffCodeRow) bool { return r.old == sourceLine }),
+					slices.IndexFunc(d.gitRows, func(r diffCodeRow) bool { return r.next == sourceLine }),
+				} {
+					checkRow(d.buffer, d.highlights, i)
+				}
+			}
+		}
+		check(11001)
+		marker := slices.IndexFunc(d.gitRows, diffCodeRow.foldMarker)
+		a.gitToggleRange(d, d.gitRows[marker].fold)
+		waitDiffHighlights(t, tester, queue, d)
+		for _, line := range []int{6200, 3000} {
+			y := float32((line - 1) * 20)
+			if split {
+				d.gitLeftScroll.Y = y
+			} else {
+				d.scroll.Y = y
+			}
+			check(line)
+		}
+	}
+}
+
+func waitDiffHighlights(t *testing.T, tester *native.Tester, queue chan func(), d *filePage) {
+	t.Helper()
+	if tester != nil {
+		tester.Frame()
+	}
+	deadline := time.After(90 * time.Second)
+	for d.highlighting {
+		select {
+		case update := <-queue:
+			update()
+			if tester != nil {
+				tester.Frame()
+			}
+		case <-deadline:
+			t.Fatal("large diff highlighting did not finish")
+		}
+	}
+}
+
+func TestTurnDiffColorsBeyondWholeSourceLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		count      int
+	}{
+		{"bytes", "//" + strings.Repeat("x", 1024) + "\n", 4200},
+		{"tokens", strings.Repeat("f(1); ", 10) + "\n", 2500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, queue, root := p4App(t)
+			path := filepath.Join(root, "large.go")
+			if err := os.WriteFile(path, []byte(strings.Repeat(tc.line, tc.count)+"var changed = 2\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			patch := fmt.Sprintf("@@ -%d +%d @@\n-var old = 1\n+var changed = 2\n", tc.count+1, tc.count+1)
+			messages := []*app.Message{changeMessage("edit", "turn", path, patch)}
+			a.openTurnReview(messages, a.summarizeChanges(messages), 0)
+			d := a.currentFile()
+			if d == nil || d.gitReview == nil || !d.gitReview.BeforeKnown {
+				t.Fatal("could not reconstruct the two versions from the recorded change")
+			}
+			a.requestHighlight(d)
+			waitDiffHighlights(t, nil, queue, d)
+			for _, kind := range []byte{'-', '+'} {
+				row := slices.IndexFunc(d.gitRows, func(r diffCodeRow) bool { return r.kind == kind })
+				if got := tokenAtHighlightLine(d, row); got != chroma.KeywordDeclaration {
+					t.Fatalf("%c row starts with %s, want Go declaration", kind, got)
+				}
+			}
+		})
+	}
 }
 
 func TestDiffHighlightProjectsFullText(t *testing.T) {

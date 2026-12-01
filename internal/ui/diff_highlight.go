@@ -1,12 +1,23 @@
 package ui
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/alecthomas/chroma/v2"
+	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/editor"
 	gitview "github.com/shenming0821/Sasa/internal/git"
 )
+
+func diffWholeTokens(ctx context.Context, lexer chroma.Lexer, text string) ([]syntaxToken, bool) {
+	if len(text) > editor.EditBytes || strings.Count(text, "\n") > editorHighlightWholeLines {
+		return nil, true
+	}
+	return collectHighlightText(ctx, lexer, text, 0, editorHighlightTokenLimit)
+}
 
 func diffHighlightSources(review *gitview.Review) (string, string) {
 	rows := diffSourceRows(review)
@@ -29,14 +40,119 @@ func diffHighlightSource(rows []diffCodeRow, old bool) string {
 		if line != nextLine {
 			break
 		}
-		if text.Len()+len(row.text)+1 > editor.EditBytes {
-			return ""
-		}
 		text.WriteString(row.text)
 		text.WriteByte('\n')
 		nextLine++
 	}
 	return text.String()
+}
+
+// Keep each side in source order so a fold or alignment filler cannot
+// change the lexer context. Only the display rows around the viewport
+// need projected tokens, including when two distant hunks are adjacent.
+type diffSyntaxSource struct {
+	snapshot native.TextSnapshot
+	sections []vueHighlightSection
+}
+
+func newDiffSyntaxSource(ctx context.Context, path, text string) diffSyntaxSource {
+	source := diffSyntaxSource{snapshot: native.NewTextBuffer(text).Snapshot()}
+	if strings.EqualFold(filepath.Ext(path), ".vue") {
+		source.sections = indexVueHighlightSections(ctx, text)
+	}
+	return source
+}
+
+func (s diffSyntaxSource) project(ctx context.Context, lexer chroma.Lexer, rows []diffHighlightRow, offset int) []syntaxToken {
+	var result, tokens []syntaxToken
+	last := -1
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return nil
+		}
+		target := row.line - 1
+		start := offset
+		offset += row.length + 1
+		if target < 0 || row.length == 0 || target >= s.snapshot.LineCount() {
+			continue
+		}
+		if target > last {
+			var window editorHighlightWindow
+			tokens, window = highlightViewport(ctx, lexer, s.snapshot, s.sections, target, target)
+			last = window.last
+		}
+		from, to := s.snapshot.LineRange(target)
+		if to-from != row.length {
+			continue
+		}
+		for len(tokens) > 0 && tokens[0].End <= from {
+			tokens = tokens[1:]
+		}
+		for _, t := range tokens {
+			if t.Start >= to {
+				break
+			}
+			result = append(result, syntaxToken{start + max(t.Start, from) - from, start + min(t.End, to) - from, t.Type})
+		}
+	}
+	return result
+}
+
+type diffSyntaxViewport struct {
+	inline                  []diffCodeRow
+	pairs                   []diffCodePair
+	leftOffset, rightOffset int
+}
+
+func (d *filePage) diffSyntaxViewport(split bool, first, last, count int) (diffSyntaxViewport, editorHighlightWindow) {
+	window := editorHighlightWindow{
+		active: true, split: split, margin: editorHighlightAhead,
+		first: max(0, first-2*editorHighlightAhead),
+		last:  min(count-1, last+2*editorHighlightAhead),
+	}
+	from, end := window.first, window.last+1
+	if split {
+		left, _ := d.gitLeft.Snapshot().LineRange(from)
+		right, _ := d.gitRight.Snapshot().LineRange(from)
+		return diffSyntaxViewport{pairs: d.gitPairs[from:end], leftOffset: left, rightOffset: right}, window
+	}
+	offset, _ := d.buffer.Snapshot().LineRange(from)
+	return diffSyntaxViewport{inline: d.gitRows[from:end], leftOffset: offset, rightOffset: offset}, window
+}
+
+// Small reviews keep both layouts ready. If either side outgrows the
+// whole-file lexer budget, keep the two source snapshots for scrolling.
+func prepareDiffSyntax(ctx context.Context, lexer chroma.Lexer, path string, review *gitview.Review, rows []diffCodeRow, pairs []diffCodePair) (sources *[2]diffSyntaxSource, inline, left, right []syntaxToken) {
+	old, next := diffHighlightSources(review)
+	oldTokens, oldLarge := diffWholeTokens(ctx, lexer, old)
+	if !oldLarge {
+		nextTokens, nextLarge := diffWholeTokens(ctx, lexer, next)
+		if !nextLarge {
+			inlineOld, inlineNext := diffInlineHighlightRows(rows)
+			inline = mergeDiffTokens(projectDiffTokens(oldTokens, old, inlineOld), projectDiffTokens(nextTokens, next, inlineNext))
+			leftRows, rightRows := diffPairRows(pairs)
+			left = projectDiffTokens(oldTokens, old, diffHighlightRows(leftRows, true))
+			right = projectDiffTokens(nextTokens, next, diffHighlightRows(rightRows, false))
+			return nil, inline, left, right
+		}
+	}
+	return &[2]diffSyntaxSource{newDiffSyntaxSource(ctx, path, old), newDiffSyntaxSource(ctx, path, next)}, nil, nil, nil
+}
+
+func (v diffSyntaxViewport) project(ctx context.Context, lexer chroma.Lexer, sources *[2]diffSyntaxSource) (inline, left, right []syntaxToken) {
+	var old, next []diffHighlightRow
+	if v.pairs == nil {
+		old, next = diffInlineHighlightRows(v.inline)
+	} else {
+		leftRows, rightRows := diffPairRows(v.pairs)
+		old, next = diffHighlightRows(leftRows, true), diffHighlightRows(rightRows, false)
+	}
+	left = sources[0].project(ctx, lexer, old, v.leftOffset)
+	right = sources[1].project(ctx, lexer, next, v.rightOffset)
+	if v.pairs == nil {
+		return mergeDiffTokens(left, right), nil, nil
+	}
+	return nil, left, right
 }
 
 // diffHighlightRow is one visible row of a diff layout: its 1-based line in

@@ -89,6 +89,7 @@ type gitDiffState struct {
 	gitInitialCenter                      [2]bool
 	gitSplit                              bool
 	gitSplitShown                         bool
+	gitSyntaxSources                      *[2]diffSyntaxSource
 	gitLeft, gitRight                     *native.TextBuffer
 	gitLeftScroll                         native.ScrollState
 	gitRightScroll                        native.ScrollState
@@ -612,6 +613,7 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 	sameReview := previous != nil && review != nil && previous.Entry.Path == review.Entry.Path &&
 		previous.Patch == review.Patch && previous.BeforeText == review.BeforeText && previous.BeforeKnown == review.BeforeKnown
 	if !sameReview {
+		d.gitSyntaxSources = nil
 		d.gitOpenFolds, d.gitToggleFold = nil, nil
 		d.gitFocusFold, d.gitOpenLine = nil, false
 	}
@@ -630,6 +632,7 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 		d.highlightCancel()
 	}
 	d.contentWidth, d.highlightVersion = 0, 0
+	d.highlightWindow = editorHighlightWindow{}
 	d.gitLeftWidth, d.gitRightWidth = 0, 0
 	d.highlights = nil
 	d.gitLeftHighlights, d.gitRightHighlights = nil, nil

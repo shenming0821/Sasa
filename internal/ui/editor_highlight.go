@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,13 +30,18 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 		return
 	}
 	lineCount := snapshot.LineCount()
-	visibleFirst := min(lineCount-1, max(0, int(d.scroll.Y/20)))
+	scrollY := d.scroll.Y
+	split := d.gitSplitShown && d.gitLeft != nil && d.gitRight != nil
+	if split {
+		lineCount, scrollY = len(d.gitPairs), d.gitSplitY
+	}
+	visibleFirst := min(lineCount-1, max(0, int(scrollY/20)))
 	visibleRows := editorHighlightViewRows
 	if height > 0 {
 		visibleRows = int(height/20) + 2
 	}
 	visibleLast := min(lineCount-1, visibleFirst+visibleRows-1)
-	if !refreshDocument && window.covers(visibleFirst, visibleLast, lineCount) {
+	if !refreshDocument && window.split == split && window.covers(visibleFirst, visibleLast, lineCount) {
 		return
 	}
 
@@ -52,16 +56,12 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 	largeReadOnly := isFile && d.file.Reason == editor.LargeFileReadOnly
 	decorate := isFile && (d.file.Reason == "" || largeReadOnly) || d.kind == "diff" && len(d.gitRows) > 0
 	useWindow := isFile && (!refreshDocument || largeReadOnly || lineCount > editorHighlightWholeLines || snapshot.ByteLen() > editor.EditBytes)
-	var leftText, rightText string
-	var diffRows []diffCodeRow
-	var leftRows, rightRows []diffCodeRow
-	if refreshDocument && review != nil {
-		leftText, rightText = diffPairText(d.gitPairs)
-		diffRows = slices.Clone(d.gitRows)
-		leftRows, rightRows = make([]diffCodeRow, len(d.gitPairs)), make([]diffCodeRow, len(d.gitPairs))
-		for index, pair := range d.gitPairs {
-			leftRows[index], rightRows[index] = pair.left, pair.right
-		}
+	diffRows, pairs := d.gitRows, d.gitPairs
+	sources := d.gitSyntaxSources
+	var diffArea diffSyntaxViewport
+	var diffWindow editorHighlightWindow
+	if review != nil && len(diffRows) > 0 {
+		diffArea, diffWindow = d.diffSyntaxViewport(split, visibleFirst, visibleLast, lineCount)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.highlightCancel = cancel
@@ -70,10 +70,11 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 		current := func() bool {
 			return a.files[d.id] == d && d.buffer == buffer && buffer.Version() == snapshot.Version() && d.path == path && family == a.codeFontFamily()
 		}
-		publishPreview := func(preview []syntaxToken, previewWindow editorHighlightWindow) {
+		publishPreview := func(preview, left, right []syntaxToken, previewWindow editorHighlightWindow) {
 			a.update(func() {
 				if ctx.Err() == nil && current() {
 					d.highlights = preview
+					d.gitLeftHighlights, d.gitRightHighlights = left, right
 					d.highlightVersion = snapshot.Version()
 					d.highlightWindow = previewWindow
 				}
@@ -102,10 +103,13 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 				d.highlights = ranges
 				d.highlightVersion = snapshot.Version()
 				d.highlightWindow = resultWindow
+				if review != nil {
+					d.gitSyntaxSources = sources
+					d.gitLeftHighlights, d.gitRightHighlights = leftRanges, rightRanges
+				}
 				if refreshDocument {
 					d.contentWidth = width
 					d.gitLeftWidth, d.gitRightWidth = leftWidth, rightWidth
-					d.gitLeftHighlights, d.gitRightHighlights = leftRanges, rightRanges
 					d.modified = isFile && text != d.savedText
 				}
 			})
@@ -120,29 +124,28 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 			last := min(lineCount-1, first+max(200, visibleRows+50))
 			lo, _ := snapshot.LineRange(first)
 			_, hi := snapshot.LineRange(last)
-			publishPreview(highlightText(ctx, lexer, snapshot.Slice(lo, hi), lo), editorHighlightWindow{})
+			publishPreview(highlightText(ctx, lexer, snapshot.Slice(lo, hi), lo), nil, nil, editorHighlightWindow{})
 		}
 		if refreshDocument && ctx.Err() == nil {
 			text = snapshot.String()
 		}
-		if whole && ctx.Err() == nil {
-			if review != nil {
-				leftSource, rightSource := diffHighlightSources(review)
-				leftTokens := highlightText(ctx, lexer, leftSource, 0)
-				rightTokens := highlightText(ctx, lexer, rightSource, 0)
-				inlineLeft, inlineRight := diffInlineHighlightRows(diffRows)
-				ranges = mergeDiffTokens(
-					projectDiffTokens(leftTokens, leftSource, inlineLeft),
-					projectDiffTokens(rightTokens, rightSource, inlineRight))
-				leftRanges = projectDiffTokens(leftTokens, leftSource, diffHighlightRows(leftRows, true))
-				rightRanges = projectDiffTokens(rightTokens, rightSource, diffHighlightRows(rightRows, false))
-			} else {
-				var overflow bool
-				ranges, overflow = collectHighlightText(ctx, lexer, text, 0, editorHighlightTokenLimit)
-				if overflow {
-					ranges = nil
-					useWindow = isFile
+		if review != nil && decorate && lexer != nil && ctx.Err() == nil {
+			if sources == nil {
+				sources, ranges, leftRanges, rightRanges = prepareDiffSyntax(ctx, lexer, sourcePath, review, diffRows, pairs)
+			}
+			if sources != nil {
+				ranges, leftRanges, rightRanges = diffArea.project(ctx, lexer, sources)
+				resultWindow = diffWindow
+				if refreshDocument {
+					publishPreview(ranges, leftRanges, rightRanges, resultWindow)
 				}
+			}
+		} else if whole && ctx.Err() == nil {
+			var overflow bool
+			ranges, overflow = collectHighlightText(ctx, lexer, text, 0, editorHighlightTokenLimit)
+			if overflow {
+				ranges = nil
+				useWindow = isFile
 			}
 		}
 		if decorate && lexer != nil && useWindow && ctx.Err() == nil {
@@ -157,12 +160,13 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 			resultWindow.startTokens, resultWindow.endTokens = window.startTokens, window.endTokens
 			if refreshDocument {
 				resultWindow.cacheDocumentEnds(ctx, lexer, snapshot)
-				publishPreview(ranges, resultWindow)
+				publishPreview(ranges, nil, nil, resultWindow)
 			}
 		}
 		if refreshDocument {
 			width = editorTextWidthForFont(ctx, text, family, 13, 90)
 			if review != nil {
+				leftText, rightText := diffPairText(pairs)
 				leftWidth = editorTextWidthForFont(ctx, leftText, family, 12, 76)
 				rightWidth = editorTextWidthForFont(ctx, rightText, family, 12, 76)
 			}

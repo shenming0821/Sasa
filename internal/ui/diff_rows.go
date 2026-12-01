@@ -473,11 +473,16 @@ func diffRowsText(rows []diffCodeRow) string {
 }
 
 func diffPairText(pairs []diffCodePair) (string, string) {
+	left, right := diffPairRows(pairs)
+	return diffRowsText(left), diffRowsText(right)
+}
+
+func diffPairRows(pairs []diffCodePair) ([]diffCodeRow, []diffCodeRow) {
 	left, right := make([]diffCodeRow, len(pairs)), make([]diffCodeRow, len(pairs))
 	for index, pair := range pairs {
 		left[index], right[index] = pair.left, pair.right
 	}
-	return diffRowsText(left), diffRowsText(right)
+	return left, right
 }
 
 func diffHunkRow(rows []diffCodeRow, hunk int) int {

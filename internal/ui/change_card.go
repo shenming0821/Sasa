@@ -225,7 +225,7 @@ func (a *App) setTurnReviewFile(d *filePage) {
 	if f.Exact && len(review.Hunks) > 0 {
 		review.BeforeText, review.BeforeKnown = f.BeforeText, f.BeforeKnown
 		if !review.BeforeKnown && !f.Unpositioned && !f.DeletedFile {
-			if disk, err := editor.Read(d.path); err == nil && disk.Stamp.Size <= editor.EditBytes && disk.Text != "" {
+			if disk, err := editor.Read(d.path); err == nil && disk.Text != "" {
 				review.BeforeText, review.BeforeKnown = turnBaseFromResult(disk.Text, review.Hunks)
 			}
 			if review.BeforeKnown {

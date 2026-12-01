@@ -7,7 +7,28 @@ import (
 	"time"
 
 	native "github.com/egoist/mygo/ui"
+	gitview "github.com/shenming0821/Sasa/internal/git"
 )
+
+func TestDiffHighlightReturnsAfterCacheEviction(t *testing.T) {
+	a, queue, root := p4App(t)
+	d := &filePage{id: "diff", root: root, path: "example.go", kind: "diff"}
+	review := gitview.ParsePatch("@@ -1 +1 @@\n-var old = 1\n+var next = 2\n")
+	a.gitSetDiffText(d, review.Patch, &review)
+	a.files = map[string]*filePage{d.id: d}
+	d.contentWidth = 500
+	d.gitRightHighlights = make([]syntaxToken, (16<<20)/32+1)
+	a.trimEditorCaches()
+	if len(d.gitRightHighlights) != 0 || d.buffer == nil {
+		t.Fatal("the hidden split diff should release its colors and keep its text")
+	}
+	a.activeTab = d.id
+	a.requestHighlight(d)
+	waitDiffHighlights(t, nil, queue, d)
+	if len(d.highlights) == 0 || len(d.gitLeftHighlights) == 0 || len(d.gitRightHighlights) == 0 {
+		t.Fatal("reopening the diff did not restore syntax colors")
+	}
+}
 
 func TestP4DirtyBudgetRejectsWholeEditWithoutChangingOtherDrafts(t *testing.T) {
 	a := New(stubBackend{}, "test", "/workspace", nil)

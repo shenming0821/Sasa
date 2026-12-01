@@ -22,6 +22,7 @@ const (
 
 type editorHighlightWindow struct {
 	active      bool
+	split       bool
 	first, last int
 	margin      int
 	vueSections []vueHighlightSection

@@ -500,6 +500,7 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 		}
 	}
 	focusedSide := -1
+	a.requestHighlightAt(d, viewport)
 	native.Row(c.Key("split")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		for sideIndex, side := range []struct {
 			name    string

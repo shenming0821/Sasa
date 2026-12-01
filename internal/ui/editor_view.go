@@ -804,7 +804,7 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 		}
 		a.observeFile(d)
 		highlightScrollY := d.scroll.Y
-		if time.Since(d.changedAt) > 200*time.Millisecond {
+		if d.kind != "diff" && time.Since(d.changedAt) > 200*time.Millisecond {
 			a.requestHighlightAt(d, d.scroll.Bounds(c).H)
 		}
 		if d.highlightWindow.active && d.highlighting {
@@ -848,6 +848,9 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 		snap := d.buffer.Snapshot()
 		d.centerInitialDiff(false, d.scroll.Bounds(c).H)
 		a.gitPlaceFoldFocus(d, false, d.scroll.Bounds(c).H)
+		if d.kind == "diff" {
+			a.requestHighlightAt(d, d.scroll.Bounds(c).H)
+		}
 		viewY = d.scroll.Y
 		if d.gitInitialCenter[0] {
 			c.AnimationFrame()
@@ -919,7 +922,8 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 			d.findTargetFocused = area.Focused() && !d.findFocus
 			if d.highlightVersion == d.buffer.Version() {
 				first := max(0, int(d.scroll.Y/20)-2)
-				last := min(first+editorHighlightDrawRows, snap.LineCount()-1)
+				drawRows := max(editorHighlightDrawRows, int(d.scroll.Bounds(c).H/20)+4)
+				last := min(first+drawRows, snap.LineCount()-1)
 				lo, _ := snap.LineRange(first)
 				_, hi := snap.LineRange(last)
 				window := d.highlightWindow
