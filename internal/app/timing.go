@@ -33,7 +33,7 @@ func (s *State) FinishTiming() {
 func (s *State) RestoreTimings(timings map[string]TurnTiming) {
 	restored := make(map[string]bool)
 	for _, message := range s.Messages {
-		if timing, ok := timings[message.TurnID]; ok && message.Role == "user" && !restored[message.TurnID] {
+		if timing, ok := timings[message.TurnID]; ok && message.Role == "user" && message.Delivery != "appended" && !restored[message.TurnID] {
 			message.Timing = &timing
 			restored[message.TurnID] = true
 		}

@@ -197,13 +197,13 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 		_, delegated := a.activeDelegation()
 		padding, showComposer = 12, !delegated
 	}
-	a.list.FollowEnd = !a.processScrollHold && a.edit == nil && a.editScrollHold == 0
+	a.list.FollowEnd = a.history.messages == nil && !a.processScrollHold && a.edit == nil && a.editScrollHold == 0
 	if a.editScrollHold > 0 {
 		a.editScrollHold--
 		c.Invalidate()
 	}
 	thinking := a.thinking()
-	if thinking && !a.session.wasThinking && a.list.AtEnd() {
+	if thinking && !a.session.wasThinking && a.history.messages == nil && a.list.AtEnd() {
 		a.list.ScrollToEnd()
 	}
 	a.session.wasThinking = thinking
@@ -220,7 +220,7 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 				}
 			})
 		}
-		if len(a.State.Messages) > 0 {
+		if len(a.conversationMessages()) > 0 {
 			a.conversation(c)
 		} else if sidePanel {
 			native.Column(c).Grow(1).FillWidth().Center().Padding(12).Children(func() {
@@ -320,8 +320,8 @@ func (a *App) conversation(c *native.Context) {
 			}
 		}
 	}
-	thinking := a.thinking()
-	replying := a.streamingReply()
+	thinking := a.history.messages == nil && a.thinking()
+	replying := a.history.messages == nil && a.streamingReply()
 	timings := a.conversationTimings(rows)
 	count := len(messages)
 	if thinking || replying {
@@ -389,7 +389,7 @@ func (a *App) conversation(c *native.Context) {
 				}
 			}
 		})
-		list.Selectable().Fill().Padding(24, padding, scrollFadeHeight, padding).Gap(0).TrackScroll(&a.scroll)
+		list.Selectable().Fill().Padding(24, padding, scrollFadeHeight, padding).Gap(0).TrackScroll(&a.scroll).HandleInput(a.scrollHistory)
 		if a.renderingPane != nil {
 			// A Selectable container takes over its text's context menus:
 			// give it the pane's, with the text's editing items on top.
@@ -400,8 +400,11 @@ func (a *App) conversation(c *native.Context) {
 			})
 		}
 		a.selSeed = findSeed(list.SelectedTexts())
-		a.loadHistoryNearTop()
-		if !a.list.AtEnd() {
+		a.loadHistoryAtEdges(len(messages))
+		if a.historyLoading {
+			c.After(50 * time.Millisecond)
+		}
+		if !a.list.AtEnd() || a.history.messages != nil {
 			// The tint fades into the composer surface without intercepting scrolling.
 			native.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(scrollFadeHeight).
 				PassThrough().Gradient(t.Background.Alpha(0), t.Background, 180)
@@ -424,7 +427,7 @@ func (a *App) conversation(c *native.Context) {
 					}
 				})
 				if b.Clicked() {
-					a.list.ScrollToEnd()
+					a.scrollToLatest()
 				}
 			})
 		}

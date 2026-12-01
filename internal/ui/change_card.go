@@ -48,7 +48,8 @@ func (s *session) summarizeChanges(messages []*app.Message) app.ChangeSummary {
 	result := cached.summary
 	turn := messages[0].TurnID
 	missing := s.State.Incomplete && turn == s.State.TurnID
-	missing = missing || (s.State.DisplayTrimmed && len(s.State.Messages) > 0 && s.State.Messages[0].TurnID == turn && s.State.Messages[0].Role != "user")
+	display := s.conversationMessages()
+	missing = missing || (s.hasOlderHistory() && len(display) > 0 && display[0].TurnID == turn && display[0].Role != "user")
 	if missing {
 		result.Exact = false
 		result.Files = append([]app.ChangedFile(nil), result.Files...)

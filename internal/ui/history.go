@@ -17,6 +17,8 @@ import (
 
 type historyBackend = agent.HistoryBackend
 
+const recentHistoryTurns = 10
+
 func (a *App) recoverSession(s *session) {
 	a.loadSessionHistory(s, nil)
 }
@@ -38,7 +40,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	}
 	bound := a.forSession(s)
 	s.recovering, s.recoveryBlocked = true, true
-	s.historyAtTop = false
+	s.cancelHistoryLoad()
 	s.historyOverflow = false
 	s.State.Phase, s.State.Error = "正在核验原生历史", ""
 	s.recoveryEpoch++
@@ -65,10 +67,15 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			}
 		}
 		var page agent.TurnsPage
+		var state app.State
+		var unfinished bool
+		var projectErr error
 		if err == nil {
 			page, err = backend.ListTurns(ctx, threadID, nil)
 			if err == nil {
-				bound.materializeHistoryImages(&page)
+				bound.prepareHistoryPage(&page)
+				state, unfinished, projectErr = app.History(resumed.Cwd, threadID, page.Data)
+				limitRecentHistory(&state, page.Data)
 			}
 		}
 		bound.update(func() {
@@ -90,8 +97,6 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				s.State.Error = "原生恢复的会话标识或目录不完整，请核验记录。"
 				return
 			}
-			slices.Reverse(page.Data)
-			state, unfinished, projectErr := app.History(resumed.Cwd, threadID, page.Data)
 			if projectErr != nil {
 				s.State.Error = "历史投影失败：" + projectErr.Error()
 				return
@@ -108,6 +113,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			if s.selectedMode == "" && resumed.CollaborationMode != nil && resumed.CollaborationMode.Mode.Valid() {
 				s.selectedMode = resumed.CollaborationMode.Mode
 			}
+			s.clearConversationHistory()
 			s.State, s.loaded, s.historyCursor = state, true, page.NextCursor
 			bound.settleInputs()
 			bound.restorePendingMessages()
@@ -149,7 +155,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			if occupied {
 				s.State.Phase, s.State.Notice = "已在另一个应用中打开", ""
 				s.restoreReading()
-				if s.restoreOffset && !s.hasSavedAnchor() && s.historyCursor != nil {
+				if s.restoreOffset && !s.hasSavedAnchor() && s.hasOlderHistory() {
 					bound.loadOlder()
 				}
 				return
@@ -168,20 +174,39 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			bound.applySessionBatch(controls)
 			bound.recoverDelegatedTurns(page.Data)
 			s.restoreReading()
-			if s.restoreOffset && !s.hasSavedAnchor() && s.historyCursor != nil {
+			if s.restoreOffset && !s.hasSavedAnchor() && s.hasOlderHistory() {
 				bound.loadOlder()
 			}
 		})
 	}()
 }
 
+func limitRecentHistory(state *app.State, turns []agent.HistoryTurn) {
+	olderTurns := len(turns) - recentHistoryTurns
+	if olderTurns <= 0 {
+		return
+	}
+	older := make(map[string]bool, olderTurns)
+	for _, turn := range turns[:olderTurns] {
+		older[turn.ID] = true
+	}
+	start := slices.IndexFunc(state.Messages, func(message *app.Message) bool {
+		return !older[message.TurnID]
+	})
+	if start > 0 {
+		state.Messages = slices.Clone(state.Messages[start:])
+		state.DisplayTrimmed = true
+	}
+}
+
 func (s *session) restoreReading() {
+	s.restoreOffset = false
 	if s.saved.AtEnd || s.saved.Anchor == "" {
 		s.list.ScrollToEnd()
 		return
 	}
 	var question *app.Message
-	for _, message := range s.State.Messages {
+	for _, message := range s.conversationMessages() {
 		if message.Role == "user" {
 			question = message
 		}
@@ -214,13 +239,12 @@ func (s *session) restoreReading() {
 	}
 	// A saved anchor can be on an older native page. Keep its identity while
 	// paging backwards, so recovery never silently substitutes the latest row.
-	s.State.Notice += " 正在加载阅读位置所在的更早历史。"
-	s.restoreOffset = s.historyCursor != nil
+	s.restoreOffset = s.hasOlderHistory()
 	s.list.ScrollTo(0, native.Start)
 }
 
 func (s *session) hasSavedAnchor() bool {
-	for _, m := range s.State.Messages {
+	for _, m := range s.conversationMessages() {
 		if m.ID == s.saved.Anchor {
 			return true
 		}
@@ -242,97 +266,6 @@ func (s *session) restoreRowOffset(c *native.Context) {
 		}
 	}
 	c.Invalidate()
-}
-
-func (a *App) loadHistoryNearTop() {
-	first, last := a.list.Visible()
-	nearTop := last >= 0 && first <= 1 && (!a.list.AtEnd() || a.scroll.MaxY == 0)
-	if nearTop && !a.historyAtTop && !a.restoreOffset {
-		a.loadOlder()
-	}
-	// A failed page retries only after the user leaves and returns to the top.
-	a.historyAtTop = nearTop
-}
-
-func (a *App) loadOlder() {
-	s := a.session
-	backend, ok := a.sessionBackend().(historyBackend)
-	if !ok || s.historyCursor == nil || s.historyLoading || s.recovering {
-		return
-	}
-	s.historyLoading = true
-	cursor, epoch, threadID := s.historyCursor, s.recoveryEpoch, s.State.ThreadID
-	bound := a.forSession(s)
-	go func() {
-		ctx, cancel := agent.RequestContext()
-		defer cancel()
-		page, err := backend.ListTurns(ctx, threadID, cursor)
-		if err == nil {
-			bound.materializeHistoryImages(&page)
-		}
-		bound.update(func() {
-			s.historyLoading = false
-			if epoch != s.recoveryEpoch {
-				return
-			}
-			if err != nil {
-				s.State.Error = "加载更早历史失败：" + err.Error()
-				return
-			}
-			slices.Reverse(page.Data)
-			older, _, err := app.History(s.State.Cwd, threadID, page.Data)
-			if err != nil {
-				s.State.Error = err.Error()
-				return
-			}
-			older.RestoreTimings(s.saved.TurnTimings)
-			seen := make(map[string]bool)
-			for _, m := range s.State.Messages {
-				seen[m.ID] = true
-			}
-			var prepend []*app.Message
-			for _, m := range older.Messages {
-				if !seen[m.ID] {
-					if m.Tool != nil {
-						m.Tool.Expanded = s.saved.Expanded[m.ID]
-					}
-					prepend = append(prepend, m)
-				}
-			}
-			displayBytes := 0
-			for _, list := range [][]*app.Message{prepend, s.State.Messages} {
-				for _, m := range list {
-					raw, _ := json.Marshal(m)
-					displayBytes += len(raw)
-				}
-			}
-			if len(prepend)+len(s.State.Messages) > app.MaxMessages || displayBytes > app.MaxDisplayBytes {
-				s.State.Notice = "当前会话显示已达到 1000 条或 8 MiB 上限；原生记录仍完整保留。"
-				s.historyCursor = nil
-				s.restoreOffset = false
-				return
-			}
-			s.State.Messages = append(prepend, s.State.Messages...)
-			s.historyCursor = page.NextCursor
-			s.historyAtTop = false
-			if s.saved.Anchor != "" {
-				for _, m := range prepend {
-					if m.ID == s.saved.Anchor {
-						s.restoreReading()
-						break
-					}
-				}
-			}
-			if s.restoreOffset && !s.hasSavedAnchor() {
-				if s.historyCursor != nil {
-					bound.loadOlder()
-				} else {
-					s.restoreOffset = false
-					s.State.Notice = "原生历史已加载，但原阅读条目已不存在；已保留可用历史。"
-				}
-			}
-		})
-	}()
 }
 
 type threadSource struct {

@@ -52,7 +52,7 @@ func (a *App) messageEditReason(message *app.Message) string {
 	if message.NativeID == "" || message.TurnID == "" || message.Delivery == "unsent" {
 		return "此消息尚无已确认的原生记录"
 	}
-	for _, other := range a.State.Messages {
+	for _, other := range a.conversationMessages() {
 		if other != message && other.Role == "user" && other.TurnID == message.TurnID {
 			return "本轮包含追加消息，暂不支持单独编辑历史"
 		}
@@ -260,6 +260,7 @@ func (a *App) switchEditedHistory(result agent.HistoryEdit, restoring bool) erro
 		return err
 	}
 	a.historyCursor = nil
+	a.clearConversationHistory()
 	a.generation = 0
 	a.historyAtTop, a.historyOverflow, a.reviewRequired = false, false, false
 	a.recoveryEpoch++

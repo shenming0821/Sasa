@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -221,8 +222,8 @@ func TestOlderPageDoesNotOverwriteLiveTurnAndDraft(t *testing.T) {
 	a.State.TurnID, a.State.Draft = "live", "draft"
 	a.loadOlder()
 	pumpUpdate(t, queue)
-	if a.State.Messages[0].ID != "older-reply" || !a.State.Busy || a.State.TurnID != "live" ||
-		a.State.Draft != "draft" || a.historyCursor != nil {
+	if a.conversationMessages()[0].ID != "older-reply" || !a.State.Busy || a.State.TurnID != "live" ||
+		a.State.Draft != "draft" || a.hasOlderHistory() {
 		t.Fatal("older history replaced active state")
 	}
 }
@@ -245,12 +246,12 @@ func TestRecoveryAutomaticallyLoadsSavedReadingAnchor(t *testing.T) {
 	a.recoverSession(a.session)
 	pumpUpdate(t, queue)
 	pumpUpdate(t, queue)
-	if !a.hasSavedAnchor() || !a.restoreOffset || a.historyCursor != nil {
+	if !a.hasSavedAnchor() || !a.restoreOffset || a.hasOlderHistory() {
 		t.Fatal("recovery did not automatically find old native reading anchor")
 	}
 }
 
-func TestHistoryCapacityEndsUnresolvedAnchorRestoration(t *testing.T) {
+func TestHistoryRestoresAnchorBeyondDisplayCapacity(t *testing.T) {
 	b := recoveredBackend("completed")
 	b.pages = append(b.pages, codex.TurnsPage{Data: []codex.HistoryTurn{{
 		ID: "older", Status: "completed", Items: []json.RawMessage{
@@ -264,13 +265,14 @@ func TestHistoryCapacityEndsUnresolvedAnchorRestoration(t *testing.T) {
 	}
 	cursor := "older"
 	a.historyCursor, a.restoreOffset = &cursor, true
-	a.saved.Anchor = "unavailable-anchor"
+	a.saved.Anchor = "extra"
 	queue := make(chan func(), 4)
 	a.dispatch = func(fn func()) { queue <- fn }
 	a.loadOlder()
 	pumpUpdate(t, queue)
-	if a.restoreOffset || a.historyCursor != nil || len(a.State.Messages) != app.MaxMessages {
-		t.Fatal("capacity boundary kept an impossible anchor restoration alive")
+	if !a.restoreOffset || !a.hasSavedAnchor() || a.hasOlderHistory() ||
+		len(a.conversationMessages()) != app.MaxMessages || a.State.Notice != "" {
+		t.Fatal("capacity blocked history restoration or exposed a display notice")
 	}
 }
 
@@ -416,11 +418,162 @@ func TestScrollToTopLoadsOlderHistoryWithoutButton(t *testing.T) {
 	pumpUpdate(t, queue)
 	tt.Frame()
 	after := a.rows["0"].Bounds(a.readingContext)
-	if a.State.Messages[0].ID != "older-reply" || a.State.Draft != "keep draft" || a.historyCursor != nil {
+	if a.conversationMessages()[0].ID != "older-reply" || a.State.Draft != "keep draft" || a.hasOlderHistory() {
 		t.Fatal("pagination lost history or draft")
 	}
 	if math.Abs(float64(before.Y-after.Y)) > 2 {
 		t.Fatalf("pagination moved reading position: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestContinuedScrollLoadsHistoryAtVisibleEdge(t *testing.T) {
+	b := recoveredBackend("completed")
+	b.pages = append(b.pages, codex.TurnsPage{Data: []codex.HistoryTurn{{
+		ID: "earlier", Status: "completed",
+		Items: []json.RawMessage{json.RawMessage(`{"id":"older-reply","type":"agentMessage","text":"earlier result"}`)},
+	}}})
+	a := New(b, "test", "/first", nil)
+	a.State.ThreadID = "native"
+	for index := range 60 {
+		a.State.Messages = append(a.State.Messages, &app.Message{
+			ID: fmt.Sprint(index), Role: "user", Text: fmt.Sprintf("Message %d", index), Done: true,
+		})
+	}
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	tt := native.NewTester(a.view, 1000, 760)
+	a.list.ScrollTo(0, native.Start)
+	tt.Frame()
+	cursor := "older"
+	a.historyCursor, a.historyAtTop = &cursor, true
+	a.scroll.Y = 12
+	a.scrollHistory(native.InputEvent{Kind: native.InputScroll, DY: -20})
+	pumpUpdate(t, queue)
+	if a.conversationMessages()[0].ID != "older-reply" {
+		t.Fatal("continuing to scroll at a visible edge did not load the adjacent page")
+	}
+}
+
+type longConversationBackend struct {
+	recoveryBackend
+	turns []codex.HistoryTurn
+}
+
+func (b *longConversationBackend) ListTurns(_ context.Context, _ string, cursor *string) (codex.TurnsPage, error) {
+	end := len(b.turns)
+	if cursor != nil {
+		var err error
+		end, err = strconv.Atoi(*cursor)
+		if err != nil {
+			return codex.TurnsPage{}, err
+		}
+	}
+	start := max(0, end-20)
+	var page codex.TurnsPage
+	for index := end - 1; index >= start; index-- {
+		page.Data = append(page.Data, b.turns[index])
+	}
+	if start > 0 {
+		next := strconv.Itoa(start)
+		page.NextCursor = &next
+	}
+	return page, nil
+}
+
+func TestLongConversationScrollsBothWaysWithBoundedHistory(t *testing.T) {
+	b := &longConversationBackend{recoveryBackend: *recoveredBackend("completed")}
+	const turns = 260
+	for index := range turns {
+		id := fmt.Sprintf("row-%03d", index)
+		raw := fmt.Appendf(nil, `{"id":%q,"type":"agentMessage","text":"History %d"}`, id, index)
+		b.turns = append(b.turns, codex.HistoryTurn{ID: id, Status: "completed", Items: []json.RawMessage{raw}})
+	}
+	a := New(b, "test", "/first", nil)
+	a.State.ThreadID = "native"
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.recoverSession(a.session)
+	pumpUpdate(t, queue)
+	tt := native.NewTester(a.view, 1000, 760)
+	if a.historyLoading || len(a.State.Messages) != recentHistoryTurns {
+		t.Fatalf("opening at the latest should only show recent turns; loading=%v, count=%d", a.historyLoading, len(a.State.Messages))
+	}
+	scroll := func(delta float32) {
+		t.Helper()
+		list := a.list.Handle.Bounds(a.readingContext)
+		tt.Scroll(list.X+40, list.Y+list.H/2, 0, delta)
+		if a.historyLoading {
+			pumpUpdate(t, queue)
+		}
+		tt.Frame()
+		if count := len(a.conversationMessages()); count > app.MaxMessages {
+			t.Fatalf("retained %d displayed messages", count)
+		}
+		if a.State.Notice != "" || a.State.Error != "" || tt.HasText("加载更早消息") {
+			t.Fatalf("unexpected pagination UI: notice=%q error=%q", a.State.Notice, a.State.Error)
+		}
+	}
+	for attempt := 0; attempt < 40 && a.hasOlderHistory(); attempt++ {
+		scroll(-100000)
+	}
+	if first := a.conversationMessages()[0].ID; first != "row-000" || a.hasOlderHistory() {
+		t.Fatalf("history never reached its start: first=%s, has older=%v", first, a.hasOlderHistory())
+	}
+	if last := a.conversationMessages()[len(a.conversationMessages())-1].ID; last >= "row-250" {
+		t.Fatalf("old history retained the entire recent window: %s", last)
+	}
+	tt.Frame()
+	first, _ := a.list.Visible()
+	visible := a.displayMessages()[first].ID
+	before := a.rows[visible].Bounds(a.readingContext)
+	a.State.Begin("new task")
+	a.State.Apply(codex.Event{Method: "turn/started", Params: json.RawMessage(`{"threadId":"native","turn":{"id":"live"}}`)})
+	a.State.Apply(codex.Event{Method: "item/completed", Params: json.RawMessage(`{"threadId":"native","turnId":"live","item":{"id":"live-reply","type":"agentMessage","text":"Live response"}}`)})
+	tt.Frame()
+	after := a.rows[visible].Bounds(a.readingContext)
+	if math.Abs(float64(before.Y-after.Y)) > 2 || historyIndex(a.conversationMessages(), "live-reply") >= 0 {
+		t.Fatalf("an incoming reply interrupted reading old history: %s moved from %v to %v", visible, before, after)
+	}
+	for attempt := 0; attempt < 40 && a.history.messages != nil; attempt++ {
+		scroll(100000)
+	}
+	if a.history.messages != nil || !a.list.AtEnd() || !tt.HasText("Live response") {
+		t.Fatal("downward scrolling failed to return to the live tail")
+	}
+}
+
+func TestHistoryBatchKeepsOversizedTurnBrowsable(t *testing.T) {
+	const count = 80
+	items := make([]json.RawMessage, 0, count)
+	for index := range count {
+		items = append(items, fmt.Appendf(nil, `{"id":"work-%02d","type":"agentMessage","text":%q}`, index, strings.Repeat("x", 128*1024)))
+	}
+	b := &longConversationBackend{turns: []codex.HistoryTurn{{ID: "long-turn", Status: "completed", Items: items}}}
+	reader := historyReader{ctx: t.Context(), backend: b, thread: "native", cwd: "/first", prepare: func(*codex.TurnsPage) {}}
+	records, end, err := reader.adjacent("work-79", nil, nil, true)
+	if err != nil || end || len(records) < 2 || records[len(records)-1].message.ID != "work-78" {
+		t.Fatalf("failed to page within a long turn: %d rows, end=%v, err=%v", len(records), end, err)
+	}
+	size := 0
+	for _, entry := range records {
+		size += entry.message.DisplayBytes()
+	}
+	if size > historyBatchBytes {
+		t.Fatalf("page payload = %d bytes", size)
+	}
+}
+
+func TestHistoryWindowMakesProgressAcrossLargeAdjacentMessages(t *testing.T) {
+	text := strings.Repeat("x", app.MaxDisplayBytes*3/4)
+	records := []historyRecord{
+		{message: &app.Message{ID: "older", Text: text}},
+		{message: &app.Message{ID: "newer", Text: text}},
+	}
+	older, _, droppedNewer := limitHistoryWindow(records, "newer", 0, true)
+	newer, droppedOlder, _ := limitHistoryWindow(records, "older", 1, false)
+	if len(older) != 1 || older[0].message.ID != "older" || !droppedNewer ||
+		len(newer) != 1 || newer[0].message.ID != "newer" || !droppedOlder {
+		t.Fatal("keeping the reading anchor prevented reaching the adjacent message")
 	}
 }
 

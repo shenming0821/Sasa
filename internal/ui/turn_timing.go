@@ -13,7 +13,7 @@ func (s *session) animateProcesses(c *native.Context) map[string]native.Element 
 	progress := make(map[string]float32)
 	moving := s.disclosureMoving
 	s.disclosureMoving = false
-	for _, message := range s.State.Messages {
+	for _, message := range s.conversationMessages() {
 		if message.Role != "user" || message.Timing == nil {
 			continue
 		}
@@ -71,7 +71,7 @@ func timingText(timing *app.TurnTiming, now time.Time) string {
 func (s *session) turnProcess(question *app.Message) (bool, string) {
 	inTurn, hasReply, hasProcess := false, false, false
 	var summary toolSummary
-	for _, message := range s.State.Messages {
+	for _, message := range s.conversationMessages() {
 		if message.Role == "user" {
 			if inTurn {
 				if question.TurnID != "" && message.TurnID == question.TurnID {
@@ -171,20 +171,21 @@ func (s *session) turnTiming(c *native.Context, message *app.Message, motions ..
 }
 
 func (s *session) visibleConversationMessages() []*app.Message {
+	messages := s.conversationMessages()
 	var visible []*app.Message
-	for start := 0; start < len(s.State.Messages); {
-		message := s.State.Messages[start]
+	for start := 0; start < len(messages); {
+		message := messages[start]
 		if message.Role != "user" {
 			visible = append(visible, message)
 			start++
 			continue
 		}
 		end := start + 1
-		for end < len(s.State.Messages) && (s.State.Messages[end].Role != "user" || message.TurnID != "" && s.State.Messages[end].TurnID == message.TurnID) {
+		for end < len(messages) && (messages[end].Role != "user" || message.TurnID != "" && messages[end].TurnID == message.TurnID) {
 			end++
 		}
 		if message.Timing == nil || message.Timing.Finished.IsZero() {
-			visible = append(visible, s.State.Messages[start:end]...)
+			visible = append(visible, messages[start:end]...)
 			start = end
 			continue
 		}
@@ -192,26 +193,26 @@ func (s *session) visibleConversationMessages() []*app.Message {
 		// collapsed view; tool records otherwise expand below the answer.
 		folded := !s.expandedProcesses[message.ID] && s.processProgress[message.ID] <= 0
 		foreignTurn := false
-		for _, candidate := range s.State.Messages[start+1 : end] {
+		for _, candidate := range messages[start+1 : end] {
 			if message.TurnID != "" && candidate.Role != "user" && candidate.TurnID != "" && candidate.TurnID != message.TurnID {
 				foreignTurn = true
 				break
 			}
 		}
 		if foreignTurn {
-			visible = append(visible, s.State.Messages[start:end]...)
+			visible = append(visible, messages[start:end]...)
 			start = end
 			continue
 		}
 		visible = append(visible, message)
 		resultIndex := -1
-		for index, candidate := range s.State.Messages[start+1 : end] {
+		for index, candidate := range messages[start+1 : end] {
 			if candidate.Role == "assistant" && !candidate.ContextCompaction && candidate.Text != "" {
 				resultIndex = index
 			}
 		}
 		var result *app.Message
-		for index, candidate := range s.State.Messages[start+1 : end] {
+		for index, candidate := range messages[start+1 : end] {
 			if index == resultIndex {
 				result = candidate
 				continue

@@ -295,13 +295,15 @@ func (a *App) snapshot() storage.Snapshot {
 			for key, open := range s.commandGroups {
 				item.Expanded[key] = *open
 			}
-			for _, m := range s.State.Messages {
-				if m.Tool != nil {
-					item.Expanded[m.ID] = m.Tool.Expanded
+			for _, messages := range [][]*app.Message{s.State.Messages, s.history.messages} {
+				for _, m := range messages {
+					if m.Tool != nil {
+						item.Expanded[m.ID] = m.Tool.Expanded
+					}
 				}
 			}
 			if first, last := s.list.Visible(); last >= first && !s.restoreOffset {
-				item.AtEnd, item.ScrollY = s.list.AtEnd(), s.scroll.Y
+				item.AtEnd, item.ScrollY = s.list.AtEnd() && s.history.messages == nil, s.scroll.Y
 				messages := s.displayMessages()
 				if first < len(messages) {
 					item.Anchor = messages[first].ID

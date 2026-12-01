@@ -8,8 +8,8 @@ import (
 )
 
 const MaxToolBytes = 256 * 1024
-const MaxDisplayBytes = 8 * 1024 * 1024
-const MaxMessages = 1000
+const MaxDisplayBytes = 2 * 1024 * 1024
+const MaxMessages = 200
 
 type FileChange struct {
 	Path      string          `json:"path"`
@@ -123,7 +123,8 @@ func appendOutput(old, delta string, truncated bool) (string, bool) {
 	return old + clip(delta, room), true
 }
 
-func messageBytes(m *Message) int {
+// DisplayBytes estimates the retained display payload without serializing it.
+func (m *Message) DisplayBytes() int {
 	n := len(m.Text) + len(m.ID) + 128
 	for _, image := range m.Images {
 		n += len(image.Path) + len(image.URL) + len(image.Name)
@@ -156,31 +157,30 @@ func messageBytes(m *Message) int {
 	return n
 }
 
-// Evict the oldest display entries, never an unanswered interaction. The
-// runtime remains authoritative; eviction is always visible to the user.
+// Evict the oldest display entries while retaining unresolved interactions
+// and messages whose delivery still depends on the live projection.
 func (s *State) limitDisplay() {
 	total := 0
 	for _, m := range s.Messages {
-		total += messageBytes(m)
+		total += m.DisplayBytes()
 	}
-	for total > MaxDisplayBytes || len(s.Messages) > MaxMessages {
-		drop := -1
-		for i, m := range s.Messages {
-			if m.Interaction == nil || !m.Interaction.Active() {
-				drop = i
-				break
-			}
-		}
-		if drop < 0 {
-			break
-		}
-		total -= messageBytes(s.Messages[drop])
-		copy(s.Messages[drop:], s.Messages[drop+1:])
-		s.Messages[len(s.Messages)-1] = nil
-		s.Messages = s.Messages[:len(s.Messages)-1]
-		s.DisplayTrimmed = true
-		s.Notice = "较早的显示内容已移除以控制内存；完整记录仍由 " + s.Agent.String() + " 保留，可刷新原生历史核验。"
+	if total <= MaxDisplayBytes && len(s.Messages) <= MaxMessages {
+		return
 	}
+	kept, count := s.Messages[:0], len(s.Messages)
+	for _, message := range s.Messages {
+		protected := message.Interaction != nil && message.Interaction.Active() ||
+			message.Delivery == "pending" || message.Delivery == "queued" || message.Delivery == "unsent"
+		if !protected && (total > MaxDisplayBytes || count > MaxMessages) {
+			total -= message.DisplayBytes()
+			count--
+			continue
+		}
+		kept = append(kept, message)
+	}
+	s.DisplayTrimmed = s.DisplayTrimmed || len(kept) < len(s.Messages)
+	clear(s.Messages[len(kept):])
+	s.Messages = kept
 }
 
 func (f FileChange) Summary() string {

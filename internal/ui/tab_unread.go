@@ -14,7 +14,7 @@ func (s *session) latestReply() (id, text string) {
 
 func (a *App) readingSession(s *session) bool {
 	root := a.application()
-	if root.settingsOpen || root.viewerOpen || !s.loaded || s.recovering || s.historyLoading {
+	if root.settingsOpen || root.viewerOpen || !s.loaded || s.recovering || s.historyLoading || s.history.messages != nil {
 		return false
 	}
 	if !s.sideVisible && (root.activeTab != sessionTabID(s.id) || !root.sessionViewActive()) {

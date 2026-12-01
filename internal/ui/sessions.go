@@ -22,6 +22,7 @@ type session struct {
 	messageEditing
 	conversationCache
 	conversationNavigation
+	history            conversationHistory
 	delegationDispatch bool
 
 	kind              agent.AgentKind

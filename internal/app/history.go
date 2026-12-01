@@ -13,6 +13,17 @@ import (
 // Project persisted native turns without reviving old transport requests.
 // The caller decides whether any in-progress turn belongs to a live connection.
 func History(cwd, threadID string, turns []agent.HistoryTurn) (State, bool, error) {
+	return projectHistory(cwd, threadID, turns, true)
+}
+
+// HistoryPage projects a native page for paging. The consumer selects a
+// bounded range so even a long turn can be browsed without dropping its start.
+func HistoryPage(cwd, threadID string, turns []agent.HistoryTurn) ([]*Message, error) {
+	state, _, err := projectHistory(cwd, threadID, turns, false)
+	return state.Messages, err
+}
+
+func projectHistory(cwd, threadID string, turns []agent.HistoryTurn, limit bool) (State, bool, error) {
 	s := New(cwd)
 	s.ThreadID = threadID
 	unfinished := false
@@ -62,7 +73,7 @@ func History(cwd, threadID string, turns []agent.HistoryTurn) (State, bool, erro
 				continue
 			}
 			params, _ := json.Marshal(map[string]any{"threadId": threadID, "turnId": turn.ID, "item": raw})
-			s.Apply((agent.Event{Method: "item/completed", Params: params}).ForDisplay())
+			s.apply((agent.Event{Method: "item/completed", Params: params}).ForDisplay())
 			if turn.Status == "inProgress" {
 				for _, m := range s.Messages {
 					if m.ID == item.ID && m.Tool != nil && m.Tool.Status == "inProgress" {
@@ -75,17 +86,19 @@ func History(cwd, threadID string, turns []agent.HistoryTurn) (State, bool, erro
 		if turn.Status == "inProgress" {
 			unfinished = true
 			s.Phase = "旧任务待核验"
-			continue
+		} else {
+			if turn.Status != "completed" && turn.Status != "failed" && turn.Status != "interrupted" {
+				return s, false, fmt.Errorf("未知历史终态：%s", turn.Status)
+			}
+			params, _ := json.Marshal(map[string]any{"threadId": threadID, "turn": map[string]any{
+				"id": turn.ID, "status": turn.Status, "error": turn.Error,
+			}})
+			s.apply(agent.Event{Method: "turn/completed", Params: params})
 		}
-		if turn.Status != "completed" && turn.Status != "failed" && turn.Status != "interrupted" {
-			return s, false, fmt.Errorf("未知历史终态：%s", turn.Status)
+		if limit {
+			s.limitDisplay()
 		}
-		params, _ := json.Marshal(map[string]any{"threadId": threadID, "turn": map[string]any{
-			"id": turn.ID, "status": turn.Status, "error": turn.Error,
-		}})
-		s.Apply(agent.Event{Method: "turn/completed", Params: params})
 	}
 	s.Sequence = len(turns)
-	s.limitDisplay()
 	return s, unfinished, nil
 }

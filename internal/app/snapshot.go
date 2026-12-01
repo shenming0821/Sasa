@@ -76,7 +76,7 @@ func (s *State) Reconcile(raw json.RawMessage) error {
 		s.Incomplete = false
 		s.NeedsSnapshot = false
 		s.clearUnfinishedToolError(turn.ID)
-		s.Notice = "已按原生记录核验本轮终态；显示内容仍受容量上限约束。"
+		s.Notice = "已按原生记录核验本轮终态。"
 		if message := s.PendingSubmission(); message != nil && message.TurnID == turn.ID {
 			s.RejectSubmission()
 		}

@@ -12,7 +12,7 @@ import (
 	"github.com/shenming0821/Sasa/internal/attachment"
 )
 
-const MaxMessageBytes = 2 * 1024 * 1024
+const MaxMessageBytes = MaxDisplayBytes - 1024
 
 type Message struct {
 	ContextCompaction bool
@@ -121,6 +121,10 @@ func (s *State) BeginMessage(text, messageID string) {
 
 func (s *State) Apply(event agent.Event) {
 	defer s.limitDisplay()
+	s.apply(event)
+}
+
+func (s *State) apply(event agent.Event) {
 	if event.Session.Agent != "" {
 		s.Agent = event.Session.Agent.Normalized()
 	}

@@ -50,7 +50,7 @@ func (a *App) enqueueInput(text string, images []attachment.Image) {
 		return
 	}
 	a.list.FollowEnd = true
-	a.list.ScrollToEnd()
+	a.scrollToLatest()
 	a.drainInputs()
 }
 
@@ -260,7 +260,6 @@ func (a *App) drainInputs() {
 				if index >= 0 {
 					a.pendingInputs[index].Status = "accepted"
 				}
-				a.list.ScrollToEnd()
 			} else if index >= 0 {
 				status := "uncertain"
 				var rejected *agent.RPCError

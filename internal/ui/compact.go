@@ -51,7 +51,7 @@ func (a *App) sendCompact(text, messageID string) {
 	}
 	a.processScrollHold = false
 	a.list.FollowEnd = true
-	a.list.ScrollToEnd()
+	a.scrollToLatest()
 	sequence, threadID := a.State.Sequence, a.State.ThreadID
 	sender := a.sessionBackend().(threadCompactor)
 	ctx, cancel := agent.RequestContext()

@@ -31,10 +31,14 @@ type nativeSubagentPanel struct {
 }
 
 func (a *App) nativeSubagents() []nativeSubagent {
+	return a.nativeSubagentsIn(a.State.Messages)
+}
+
+func (a *App) nativeSubagentsIn(messages []*app.Message) []nativeSubagent {
 	var children []nativeSubagent
 	var states map[string]app.NativeAgentState
 	var seen map[string]bool
-	for _, message := range a.State.Messages {
+	for _, message := range messages {
 		tool := message.Tool
 		if tool == nil {
 			continue

@@ -93,6 +93,9 @@ func (a *App) delegationInteractions() []delegationInteraction {
 }
 
 func (s *session) scrollToInteraction(request *app.Interaction) {
+	if s.history.messages != nil {
+		s.scrollToLatest()
+	}
 	for row, message := range s.displayMessages() {
 		if message.Interaction == request {
 			s.restoreOffset = false
@@ -168,7 +171,8 @@ func (a *App) delegationTimeline(rows []conversationRow) map[int][]delegationTim
 			}
 		}
 	}
-	nativeAgents := a.nativeSubagents()
+	messages := a.conversationMessages()
+	nativeAgents := a.nativeSubagentsIn(messages)
 	if len(tasks) == 0 && len(nativeAgents) == 0 {
 		return nil
 	}
@@ -185,7 +189,7 @@ func (a *App) delegationTimeline(rows []conversationRow) map[int][]delegationTim
 	}
 	type callKey struct{ turn, task string }
 	calls := make(map[callKey]*app.Tool)
-	for _, message := range a.State.Messages {
+	for _, message := range messages {
 		if _, visible := anchors[message.TurnID]; !visible || message.Tool == nil {
 			continue
 		}

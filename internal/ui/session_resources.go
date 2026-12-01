@@ -77,6 +77,7 @@ func (a *App) releaseClosedSession(s *session, now time.Time) {
 				a.recoverSession(s)
 			} else if err == nil {
 				s.State.Messages = nil
+				s.clearConversationHistory()
 				s.conversationCache = conversationCache{}
 				s.conversationNavigation = conversationNavigation{}
 				s.rows, s.commandGroups, s.changeSummaries = nil, nil, nil

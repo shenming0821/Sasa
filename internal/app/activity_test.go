@@ -136,10 +136,10 @@ func TestOutputAndTotalDisplayLimits(t *testing.T) {
 	}
 	total := 0
 	for _, m := range s.Messages {
-		total += messageBytes(m)
+		total += m.DisplayBytes()
 	}
-	if total > MaxDisplayBytes || s.Notice == "" {
-		t.Fatalf("display grew to %d", total)
+	if total > MaxDisplayBytes || s.Notice != "" || !s.DisplayTrimmed {
+		t.Fatalf("display size=%d, trimmed=%v, notice=%q", total, s.DisplayTrimmed, s.Notice)
 	}
 	s = activeState()
 	for i := 0; i < MaxMessages+5; i++ {
@@ -148,8 +148,8 @@ func TestOutputAndTotalDisplayLimits(t *testing.T) {
 		}})
 		s.Apply(codex.Event{Method: "item/completed", Params: p})
 	}
-	if len(s.Messages) != MaxMessages || s.Notice == "" {
-		t.Fatalf("message count grew to %d without eviction notice", len(s.Messages))
+	if len(s.Messages) != MaxMessages || s.Notice != "" || !s.DisplayTrimmed {
+		t.Fatalf("message count=%d, trimmed=%v, notice=%q", len(s.Messages), s.DisplayTrimmed, s.Notice)
 	}
 }
 

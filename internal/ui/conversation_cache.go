@@ -30,14 +30,15 @@ func messageConversationKey(message *app.Message) conversationKey {
 }
 
 func (s *session) conversationUnchanged() bool {
-	unchanged := len(s.projectionKeys) == len(s.State.Messages)
-	if cap(s.projectionKeys) < len(s.State.Messages) {
-		s.projectionKeys = make([]conversationKey, len(s.State.Messages))
+	messages := s.conversationMessages()
+	unchanged := len(s.projectionKeys) == len(messages)
+	if cap(s.projectionKeys) < len(messages) {
+		s.projectionKeys = make([]conversationKey, len(messages))
 	} else {
-		clear(s.projectionKeys[len(s.State.Messages):cap(s.projectionKeys)])
-		s.projectionKeys = s.projectionKeys[:len(s.State.Messages)]
+		clear(s.projectionKeys[len(messages):cap(s.projectionKeys)])
+		s.projectionKeys = s.projectionKeys[:len(messages)]
 	}
-	for index, message := range s.State.Messages {
+	for index, message := range messages {
 		key := messageConversationKey(message)
 		if message.Role == "user" {
 			key.finished = message.Timing != nil && !message.Timing.Finished.IsZero()

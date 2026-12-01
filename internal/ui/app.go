@@ -370,7 +370,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		a.processScrollHold = false
 		a.editScrollHold = 0
 		a.list.FollowEnd = true
-		a.list.ScrollToEnd()
+		a.scrollToLatest()
 	}
 	sequence, cwd, threadID := a.State.Sequence, a.State.Cwd, a.State.ThreadID
 	models := a.models
@@ -710,6 +710,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		}
 		if e.Method == "sasa/disconnected" {
 			a.pauseInputs()
+			a.cancelHistoryLoad()
 			a.recoveryEpoch++
 			a.recovering, a.recoveryBlocked = false, true
 			a.recoveryEvents, a.recoveryBytes = nil, 0
@@ -760,7 +761,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 	// Answering is an explicit request to continue this workflow. Position its
 	// next step after the form shrinks; unrelated stream updates keep the anchor.
 	if follow {
-		a.list.ScrollToEnd()
+		a.scrollToLatest()
 	}
 	a.settleInputs()
 	a.reconcileInputDelivery()
