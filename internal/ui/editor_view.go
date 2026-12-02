@@ -804,8 +804,12 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 		}
 		a.observeFile(d)
 		highlightScrollY := d.scroll.Y
-		if d.kind != "diff" && time.Since(d.changedAt) > 200*time.Millisecond {
-			a.requestHighlightAt(d, d.scroll.Bounds(c).H)
+		if d.kind != "diff" {
+			if remaining := time.Until(d.changedAt.Add(200 * time.Millisecond)); remaining > 0 {
+				c.After(remaining)
+			} else {
+				a.requestHighlightAt(d, d.scroll.Bounds(c).H)
+			}
 		}
 		if d.highlightWindow.active && d.highlighting {
 			c.AnimationFrame()
@@ -920,20 +924,24 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 				d.focus = false
 			}
 			d.findTargetFocused = area.Focused() && !d.findFocus
-			if d.highlightVersion == d.buffer.Version() {
+			paintSnapshot := d.buffer.Snapshot()
+			if d.highlightBuffer == d.buffer && (d.kind == "file" || d.highlightVersion == paintSnapshot.Version()) {
+				if d.kind == "file" {
+					d.rebaseEditorHighlight(paintSnapshot)
+				}
 				first := max(0, int(d.scroll.Y/20)-2)
 				drawRows := max(editorHighlightDrawRows, int(d.scroll.Bounds(c).H/20)+4)
-				last := min(first+drawRows, snap.LineCount()-1)
-				lo, _ := snap.LineRange(first)
-				_, hi := snap.LineRange(last)
+				last := min(first+drawRows, paintSnapshot.LineCount()-1)
+				lo, _ := paintSnapshot.LineRange(first)
+				_, hi := paintSnapshot.LineRange(last)
 				window := d.highlightWindow
 				if window.active {
 					start, end := lo, hi
 					if d.caret == 0 {
 						start = 0
 					}
-					if d.caret == snap.Len() {
-						end = snap.Len()
+					if d.caret == paintSnapshot.Len() {
+						end = paintSnapshot.Len()
 					}
 					area.TextRanges(palette.ranges(window.startTokens, start, hi)...)
 					area.TextRanges(palette.ranges(window.endTokens, lo, end)...)
@@ -958,6 +966,9 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 				return false
 			})
 			area.OnTextKey(a.paneTextKey(func(k native.TextKey) bool {
+				if d.kind == "file" && d.file.Reason == "" && k.InsertTab() {
+					return true
+				}
 				if composing {
 					return false
 				}

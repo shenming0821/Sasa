@@ -133,6 +133,7 @@ type filePage struct {
 	pendingLocation                                                     *fileLocation
 	highlights                                                          []syntaxToken
 	highlightVersion                                                    uint64
+	highlightPaintSnapshot                                              native.TextSnapshot
 	highlightBuffer                                                     *native.TextBuffer
 	highlightBaseline                                                   editorHighlightBaseline
 	highlightVerification                                               context.CancelFunc
@@ -521,6 +522,7 @@ func (a *App) readFileThen(d *filePage, discard bool, place func() bool) {
 			d.undo, d.redo = nil, nil
 			d.checkpointVersion = 0
 			d.highlights = nil
+			d.highlightPaintSnapshot = native.TextSnapshot{}
 			d.highlightVersion = 0
 			d.resync = true
 			if afterDiffRead != nil {

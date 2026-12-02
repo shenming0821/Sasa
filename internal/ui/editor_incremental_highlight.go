@@ -19,6 +19,89 @@ type editorHighlightBaseline struct {
 	tokens []syntaxToken
 }
 
+// Keep existing colors aligned with committed text while the lexer is pending.
+// The painted ranges are provisional. The lexer baseline stays immutable.
+func (d *filePage) rebaseEditorHighlight(next native.TextSnapshot) {
+	previous := d.highlightPaintSnapshot
+	if previous == next {
+		return
+	}
+	d.highlightPaintSnapshot = next
+	window := &d.highlightWindow
+	if len(d.highlights)+len(window.startTokens)+len(window.endTokens) == 0 {
+		return
+	}
+	prefix := editorCommonRunes(previous, next, 0, false)
+	suffix := editorCommonRunes(previous, next, prefix, true)
+	oldEnd, newEnd := previous.Len()-suffix, next.Len()-suffix
+	d.highlights = rebaseSyntaxTokens(d.highlights, prefix, oldEnd, newEnd)
+	window.startTokens = rebaseSyntaxTokens(window.startTokens, prefix, oldEnd, newEnd)
+	window.endTokens = rebaseSyntaxTokens(window.endTokens, prefix, oldEnd, newEnd)
+}
+
+// Compare rune-aligned blocks so a small edit does not materialize both files.
+func editorCommonRunes(old, next native.TextSnapshot, prefix int, reverse bool) int {
+	limit := min(old.Len(), next.Len()) - prefix
+	for matched := 0; matched < limit; {
+		size := min(4096, limit-matched)
+		a, b := matched, matched
+		if reverse {
+			a, b = old.Len()-matched-size, next.Len()-matched-size
+		}
+		left, right := old.Slice(a, a+size), next.Slice(b, b+size)
+		if left == right {
+			matched += size
+			continue
+		}
+		decode := utf8.DecodeRuneInString
+		if reverse {
+			decode = utf8.DecodeLastRuneInString
+		}
+		for {
+			lr, ln := decode(left)
+			rr, rn := decode(right)
+			if lr != rr || ln != rn {
+				return matched
+			}
+			matched++
+			if reverse {
+				left, right = left[:len(left)-ln], right[:len(right)-rn]
+			} else {
+				left, right = left[ln:], right[rn:]
+			}
+		}
+	}
+	return limit
+}
+
+func rebaseSyntaxTokens(tokens []syntaxToken, start, oldEnd, newEnd int) []syntaxToken {
+	if oldEnd == start && newEnd == start || len(tokens) == 0 {
+		return tokens
+	}
+	shift := newEnd - oldEnd
+	result := make([]syntaxToken, 0, len(tokens))
+	for _, token := range tokens {
+		switch {
+		case token.End <= start:
+		case token.Start >= oldEnd:
+			token.Start += shift
+			token.End += shift
+		case token.Start < start && token.End > oldEnd:
+			// Typing within one token preserves its color until re-lexing.
+			token.End += shift
+		case token.Start < start:
+			token.End = start
+		case token.End > oldEnd:
+			token.Start = newEnd
+			token.End += shift
+		default:
+			continue
+		}
+		result = append(result, token)
+	}
+	return result
+}
+
 func (d *filePage) cancelEditorHighlight() {
 	if d.highlightCancel != nil {
 		d.highlightCancel()

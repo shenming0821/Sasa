@@ -32,6 +32,57 @@ func highlightUpdate(t *testing.T, q chan func()) {
 	}
 }
 
+func TestEditorTypingKeepsFocusAndSyntaxColors(t *testing.T) {
+	const source = "package main\n\nvar greeting = \"你好\"\n\nfunc run() {}\n"
+	a, queue, d := highlightFixture(t, source)
+	tester := native.NewTester(func(c *native.Context) {
+		native.Row(c).Fill().Children(func() {
+			a.fileView(c, d, false, false)
+			native.Button(c, "Other control")
+		})
+	}, 1000, 600)
+	p4Wait(t, tester, queue, func() bool { return !d.highlighting && d.highlightBuffer == d.buffer })
+	area, ok := tester.Find("文件内容 " + d.path)
+	if !ok {
+		t.Fatal("editor missing")
+	}
+	checkColor := func() {
+		t.Helper()
+		want := githubEditorPalette(false).syntaxColor(chroma.KeywordDeclaration)
+		image := tester.Image()
+		for y := int(area.Y) + 85; y < int(area.Y)+108; y++ {
+			for x := int(area.X) + 35; x < int(area.X)+180; x++ {
+				pixel := image.RGBAAt(x, y)
+				if nearColor(native.RGB(pixel.R, pixel.G, pixel.B), want, 24) {
+					return
+				}
+			}
+		}
+		t.Fatal("the keyword below the edited line lost its color while typing")
+	}
+	checkColor()
+	d.pendingSelection = &[2]int{len("package main\n\n"), len("package main\n\n")}
+	if err := tester.Click("文件内容 " + d.path); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, native.KeyTab)
+	tester.Type("/*🙂*/ ")
+	want := "package main\n\n\t/*🙂*/ var greeting = \"你好\"\n\nfunc run() {}\n"
+	if got := d.buffer.String(); got != want {
+		t.Fatalf("Tab or the following input was lost: %q", got)
+	}
+	if d.highlightVersion == d.buffer.Version() {
+		t.Fatal("test must check the frame before background lexing")
+	}
+	checkColor()
+	tester.Key(native.Cmd, native.KeyZ)
+	checkColor()
+	p4Wait(t, tester, queue, func() bool { return d.highlightVersion == d.buffer.Version() && !d.highlighting })
+	if exact := highlightText(t.Context(), editorLexer(d.path), d.buffer.String(), 0); !slices.Equal(d.highlights, exact) {
+		t.Fatal("lexing did not replace the provisional colors")
+	}
+}
+
 func TestP4CanceledHighlightLeavesQueueBeforeWorkerIsFree(t *testing.T) {
 	a, q, d := highlightFixture(t, "package original\n")
 	a.highlightWorkers = make(chan struct{}, 1)

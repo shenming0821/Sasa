@@ -316,6 +316,7 @@ func (a *App) renameEditorPath(root, path, name string) error {
 		page.focusOwner = nil
 		page.cancelEditorHighlight()
 		page.highlightBuffer = nil
+		page.highlightPaintSnapshot = native.TextSnapshot{}
 		page.highlightBaseline = editorHighlightBaseline{}
 		if dir := a.recoveryDir(); dir != "" && page.kind == "file" {
 			if err := editor.RemoveRecovery(dir, editor.RecoveryID(page.root, old)); err != nil {

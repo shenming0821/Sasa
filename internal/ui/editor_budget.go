@@ -56,6 +56,7 @@ func (a *App) trimEditorCaches() {
 			// document for a refresh when its colors are requested again.
 			d.contentWidth, d.highlightVersion = 0, 0
 			d.highlightBuffer = nil
+			d.highlightPaintSnapshot = native.TextSnapshot{}
 			d.highlightBaseline = editorHighlightBaseline{}
 			d.cancelEditorHighlight()
 			d.cancelEditorWidth()
@@ -79,6 +80,7 @@ func (a *App) trimEditorCaches() {
 			d.buffer = nil
 			d.loaded = false
 			d.highlightBuffer = nil
+			d.highlightPaintSnapshot = native.TextSnapshot{}
 			d.highlightBaseline = editorHighlightBaseline{}
 			d.cancelEditorHighlight()
 			d.cancelEditorWidth()

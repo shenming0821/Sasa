@@ -60,6 +60,22 @@ def main():
         "case KeyEnter:\n\t\treturn m == 0",
         "case KeyEnter:\n\t\treturn m == 0 || (ed.multiline && k.mods == Cmd)",
     )]
+    edits["ui/textinput.go"] = [(
+        "// Lines makes a text area",
+        """// InsertTab inserts a literal tab at the current selection when the focused
+// editor accepts it. Let the platform handle the key during composition.
+func (k TextKey) InsertTab() bool {
+	ed := k.valid()
+	if k.Key != KeyTab || k.Mods != 0 || !ed.multiline || ed.readOnly || ed.compositionActive || ed.compose != "" {
+		return false
+	}
+	ed.insert("\\t")
+	ed.client.publish()
+	return true
+}
+
+// Lines makes a text area""",
+    )]
     # Repositioning inside an already focused editor starts a visible caret
     # phase too; focus changes alone do not cover repeated pointer clicks.
     edits["ui/input.go"] = [(

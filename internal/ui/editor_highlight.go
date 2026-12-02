@@ -83,6 +83,9 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 					d.gitLeftHighlights, d.gitRightHighlights = left, right
 					d.highlightVersion = snapshot.Version()
 					d.highlightBuffer = buffer
+					if isFile {
+						d.highlightPaintSnapshot = snapshot
+					}
 					d.highlightWindow = previewWindow
 				}
 			})
@@ -110,6 +113,9 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 				d.highlights = ranges
 				d.highlightVersion = snapshot.Version()
 				d.highlightBuffer = buffer
+				if isFile {
+					d.highlightPaintSnapshot = snapshot
+				}
 				d.highlightWindow = resultWindow
 				if review != nil {
 					d.gitSyntaxSources = sources
