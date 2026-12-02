@@ -217,10 +217,11 @@ func TestCommandSummaryReportsFailuresAndKeepsAwaitingFinalVisible(t *testing.T)
 	}
 }
 
-func TestCompletedCommandsAndStreamingReplyHaveIndependentStatus(t *testing.T) {
+func TestStreamingReplyShowsContentWithoutExtraStatus(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reduced=%v", reduced), func(t *testing.T) {
 			a := New(nil, "test", "/tmp", nil)
+			a.md.Reveal = nil
 			a.State.Busy = true
 			a.State.Messages = []*app.Message{
 				{ID: "q", Role: "user", Text: "run"},
@@ -238,13 +239,9 @@ func TestCompletedCommandsAndStreamingReplyHaveIndependentStatus(t *testing.T) {
 				ID: "queued", Role: "user", Text: "下一项", Delivery: "queued",
 			})
 			tt.Frame()
-			if !tt.HasText("正在生成回复") || !tt.HasText("执行 1 条命令") || tt.HasText("正在思考") {
-				t.Fatal("streaming reply did not coexist with completed tools", tt.Texts())
-			}
-			reply.Done = true
-			tt.Frame()
-			if tt.HasText("正在生成回复") {
-				t.Fatal("completed reply still appeared to be streaming", tt.Texts())
+			if !tt.HasText("follow-up") || !tt.HasText("执行 1 条命令") ||
+				tt.HasText("正在生成回复") || tt.HasText("正在思考") {
+				t.Fatal("streaming reply should show its content alongside completed tools", tt.Texts())
 			}
 		})
 	}

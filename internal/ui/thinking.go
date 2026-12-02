@@ -44,29 +44,6 @@ func (a *App) thinkingIndicator(c *native.Context, label string) {
 	a.shimmerText(c, label, 15).AlignSelf(native.Start)
 }
 
-func (a *App) streamingReply() bool {
-	if !a.State.Busy || a.State.Disconnected || a.State.Stopping() ||
-		a.State.Error != "" || len(a.State.PendingInteractions()) != 0 {
-		return false
-	}
-	for index := len(a.State.Messages) - 1; index >= 0; index-- {
-		message := a.State.Messages[index]
-		switch message.Role {
-		case "user":
-			if message.Delivery != "queued" {
-				return false
-			}
-		case "tool", "interaction":
-			return false
-		case "assistant":
-			if !message.ContextCompaction && strings.TrimSpace(message.Text) != "" {
-				return !message.Done && (a.State.TurnID == "" || message.TurnID == "" || message.TurnID == a.State.TurnID)
-			}
-		}
-	}
-	return false
-}
-
 // shimmerText gives running process labels the same moving highlight as the
 // waiting indicator; reduce motion keeps the plain muted text.
 func (a *App) shimmerText(c *native.Context, label string, size float32) native.Element {

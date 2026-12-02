@@ -333,10 +333,9 @@ func (a *App) conversation(c *native.Context) {
 		}
 	}
 	thinking := a.history.messages == nil && a.thinking()
-	replying := a.history.messages == nil && a.streamingReply()
 	timings := a.conversationTimings(rows)
 	count := len(messages)
-	if thinking || replying {
+	if thinking {
 		count++
 	}
 	a.list.Key = func(i int) any {
@@ -351,13 +350,7 @@ func (a *App) conversation(c *native.Context) {
 			gap := conversationSpacing(rows, i)
 			if i == len(messages) {
 				native.Column(c).FillWidth().Padding(gap, 0, 0, 0).Children(func() {
-					readingColumn(c, func() {
-						if replying {
-							a.shimmerText(c, "正在生成回复", 15).AlignSelf(native.Start)
-						} else {
-							a.thinkingIndicator(c, a.thinkingLabel())
-						}
-					})
+					readingColumn(c, func() { a.thinkingIndicator(c, a.thinkingLabel()) })
 				})
 			} else {
 				row := native.Column(c).FillWidth().Bind(a.rowHandle(messages[i].ID))
