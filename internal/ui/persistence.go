@@ -113,6 +113,12 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 	a.projectOrder = slices.Clone(snapshot.ProjectOrder)
 	a.hiddenProjects = maps.Clone(snapshot.HiddenProjects)
 	a.worktreeNames = maps.Clone(snapshot.WorktreeNames)
+	if snapshot.SidebarWidth >= 200 {
+		a.sidebarWidth = snapshot.SidebarWidth
+	}
+	if snapshot.RightPanelWidth >= 240 {
+		a.rightPanelWidth = snapshot.RightPanelWidth
+	}
 	if len(snapshot.Sessions) == 0 {
 		if cwd == "" {
 			a.closeSessionTab(a.session)
@@ -122,12 +128,6 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 	startupError, disconnected := a.State.Error, a.State.Disconnected
 	a.sessions = nil
 	a.sidebarOpen = snapshot.SidebarOpen
-	if snapshot.SidebarWidth >= 200 && snapshot.SidebarWidth <= 320 {
-		a.sidebarWidth = snapshot.SidebarWidth
-	}
-	if snapshot.RightPanelWidth >= 240 && snapshot.RightPanelWidth <= 520 {
-		a.rightPanelWidth = snapshot.RightPanelWidth
-	}
 	a.historyOpen, a.collapsedProjects = snapshot.HistoryOpen, snapshot.CollapsedProjects
 	for _, saved := range snapshot.Sessions {
 		s := &session{

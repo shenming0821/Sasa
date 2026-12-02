@@ -206,6 +206,69 @@ func TestNavigationSettingsRestoreAndOldDefaults(t *testing.T) {
 	}
 }
 
+func TestSidebarWidthsRestoreWithoutSessions(t *testing.T) {
+	store, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Save(storage.Snapshot{SidebarWidth: 360, RightPanelWidth: 620}); err != nil {
+		t.Fatal(err)
+	}
+	a := New(stubBackend{}, "test", "", nil)
+	if err := a.AttachStore(store); err != nil {
+		t.Fatal(err)
+	}
+	if a.sidebarWidth != 360 || a.rightPanelWidth != 620 {
+		t.Fatalf("restored widths = %v, %v, want 360, 620", a.sidebarWidth, a.rightPanelWidth)
+	}
+}
+
+func TestDraggedSidebarWidthsRestoreAfterRestart(t *testing.T) {
+	a := savingApp(t)
+	a.historyOpen = true
+	const windowWidth = 1800
+	tt := native.NewTester(a.view, windowWidth, 760)
+	const leftWidth, rightWidth, y = 360, 620, 200
+	rightDivider := float32(windowWidth - rightWidth - 1)
+	tt.Press(240, y)
+	tt.Move(leftWidth, y)
+	tt.Release(leftWidth, y)
+	tt.Press(windowWidth-320-1, y)
+	tt.Move(rightDivider, y)
+	tt.Release(rightDivider, y)
+	tt.Frame()
+	if a.sidebarWidth != leftWidth || a.rightPanelWidth != rightWidth {
+		t.Fatalf("dragged widths = %v, %v, want %v, %v", a.sidebarWidth, a.rightPanelWidth, leftWidth, rightWidth)
+	}
+
+	tt.SetSize(640, 480)
+	a.maintain(a.saveDue)
+	directory := a.store.Directory()
+	if err := a.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reopened := New(stubBackend{}, "test", "/tmp", nil)
+	if err := reopened.AttachStore(store); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.sidebarWidth != leftWidth || reopened.rightPanelWidth != rightWidth {
+		t.Fatalf("restored widths = %v, %v, want %v, %v", reopened.sidebarWidth, reopened.rightPanelWidth, leftWidth, rightWidth)
+	}
+	restored := native.NewTester(reopened.view, windowWidth, 760)
+	for _, x := range []float32{leftWidth, rightDivider} {
+		restored.Move(x, y)
+		if restored.Cursor() != native.CursorResizeEW {
+			t.Fatalf("no restored divider at x=%v", x)
+		}
+	}
+}
+
 func TestRightPanelDividerDragLimitsAndSharedTabs(t *testing.T) {
 	a := New(stubBackend{}, "test", "/one", nil)
 	a.historyOpen = true
