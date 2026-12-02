@@ -345,10 +345,12 @@ func CommitFiles(ctx context.Context, root, hash string) ([]Entry, error) {
 	if from, to, ok := comparisonEnds(hash); ok {
 		return CompareFiles(ctx, root, from, to)
 	}
-	if !validHash(hash) {
-		return nil, errors.New("提交 ID 无效")
+	revisions, err := commitDiffRevisions(ctx, root, hash)
+	if err != nil {
+		return nil, err
 	}
-	out, err := run(ctx, root, "diff-tree", "--root", "--no-commit-id", "-r", "-m", "--first-parent", "--name-status", "-z", "--find-renames", hash)
+	args := []string{"diff-tree", "--root", "--no-commit-id", "-r", "--name-status", "-z", "--find-renames"}
+	out, err := run(ctx, root, append(args, revisions...)...)
 	if err != nil {
 		return nil, err
 	}

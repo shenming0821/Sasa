@@ -84,6 +84,36 @@ func TestStageUnstageCommitAndHistoryKeepDiskAndOtherChanges(t *testing.T) {
 	}
 }
 
+func TestCommitFilesUsesFirstParentForMerge(t *testing.T) {
+	root, git := actionRepo(t)
+	ctx := context.Background()
+	commitFile := func(path string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), []byte(path+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "--", path)
+		git("commit", "-m", path)
+	}
+
+	commitFile("base.txt")
+	git("switch", "-c", "feature")
+	commitFile("feature.txt")
+	git("switch", "main")
+	commitFile("target-only.txt")
+	git("merge", "--no-ff", "-m", "Merge feature", "feature")
+	hash := strings.TrimSpace(git("rev-parse", "HEAD"))
+
+	files, err := CommitFiles(ctx, root, hash)
+	if err != nil || len(files) != 1 || files[0].Path != "feature.txt" {
+		t.Fatal("merge commit files", files, err)
+	}
+	patch, err := CommitPatch(ctx, root, hash)
+	if err != nil || !strings.Contains(patch, "+feature.txt") || strings.Contains(patch, "target-only.txt") {
+		t.Fatal("merge commit patch", patch, err)
+	}
+}
+
 func TestHunkStageUnstageAndStaleReview(t *testing.T) {
 	root, git := actionRepo(t)
 	ctx := context.Background()

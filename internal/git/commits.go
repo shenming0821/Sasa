@@ -300,21 +300,28 @@ func CreateRef(ctx context.Context, root, name, hash string, tag bool) error {
 	return err
 }
 func CommitPatch(ctx context.Context, root, hash string) (string, error) {
-	if !validHash(hash) {
-		return "", errors.New("提交 ID 无效")
-	}
-	parents, err := run(ctx, root, "rev-list", "--parents", "-n", "1", hash, "--")
+	revisions, err := commitDiffRevisions(ctx, root, hash)
 	if err != nil {
 		return "", err
 	}
-	fields := strings.Fields(string(parents))
 	args := []string{"diff-tree", "--no-color", "--root", "--no-commit-id", "--binary", "--no-ext-diff", "--no-textconv", "-p", "-r"}
-	if len(fields) > 1 {
-		args = append(args, fields[1])
-	}
-	args = append(args, hash, "--")
-	out, err := run(ctx, root, args...)
+	out, err := run(ctx, root, append(args, revisions...)...)
 	return string(out), err
+}
+
+func commitDiffRevisions(ctx context.Context, root, hash string) ([]string, error) {
+	if !validHash(hash) {
+		return nil, errors.New("提交 ID 无效")
+	}
+	parents, err := run(ctx, root, "rev-list", "--parents", "-n", "1", hash, "--")
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Fields(string(parents))
+	if len(fields) > 1 {
+		return []string{fields[1], hash, "--"}, nil
+	}
+	return []string{hash, "--"}, nil
 }
 
 // CommitStat is the first-parent delta shown in the hover card.
