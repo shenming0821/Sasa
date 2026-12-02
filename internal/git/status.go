@@ -4,6 +4,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -137,6 +138,34 @@ func Read(ctx context.Context, root string) (Status, error) {
 	}
 	return Parse(raw)
 }
+
+// ReadSnapshot identifies both the porcelain state and changes to files
+// already marked dirty. Porcelain alone does not describe their contents.
+func ReadSnapshot(ctx context.Context, root string) (Status, string, error) {
+	raw, err := run(ctx, root, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
+	if err != nil {
+		return Status{}, "", err
+	}
+	status, err := Parse(raw)
+	if err != nil {
+		return Status{}, "", err
+	}
+	hash := sha256.New()
+	hash.Write(raw)
+	for _, entry := range status.Entries {
+		if err := ctx.Err(); err != nil {
+			return Status{}, "", err
+		}
+		if !entry.Unstaged() && !entry.Conflict || validPaths([]string{entry.Path}) != nil {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, entry.Path))
+		if err == nil {
+			fmt.Fprintf(hash, "\x00%s\x00%d:%d:%d", entry.Path, info.Size(), info.Mode(), info.ModTime().UnixNano())
+		}
+	}
+	return status, fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
 func Parse(raw []byte) (Status, error) {
 	var s Status
 	records := strings.Split(string(raw), "\x00")
@@ -238,9 +267,11 @@ func diff(ctx context.Context, root string, e Entry, staged bool) (string, error
 	return string(out), err
 }
 
-func noIndex(ctx context.Context, root, old, next string) (string, error) {
+func noIndex(ctx context.Context, root, old, next string, options ...string) (string, error) {
 	// --no-index also exits 1 for a successful nonempty diff.
-	cmd := exec.CommandContext(ctx, "git", "--no-pager", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", old, next)
+	args := []string{"--no-pager", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color"}
+	args = append(args, options...)
+	cmd := exec.CommandContext(ctx, "git", append(args, "--", old, next)...)
 	configureGitCommand(cmd)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")

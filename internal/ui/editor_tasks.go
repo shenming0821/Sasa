@@ -71,7 +71,10 @@ func (a *App) runHighlightTask(ctx context.Context, fn func()) {
 	if a.highlightWorkers == nil {
 		a.highlightWorkers = make(chan struct{}, 1)
 	}
-	workers := a.highlightWorkers
+	a.runEditorWorker(ctx, a.highlightWorkers, fn)
+}
+
+func (a *App) runEditorWorker(ctx context.Context, workers chan struct{}, fn func()) {
 	go func() {
 		select {
 		case workers <- struct{}{}:

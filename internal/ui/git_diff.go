@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -118,6 +119,12 @@ func diffChangeRuns(pairs []diffCodePair) []diffChangeRun {
 	return runs
 }
 
+func (d *filePage) visibleDiffRuns(first, end int) (int, int) {
+	lo := sort.Search(len(d.gitRuns), func(i int) bool { return d.gitRuns[i].to > first })
+	hi := sort.Search(len(d.gitRuns), func(i int) bool { return d.gitRuns[i].from >= end })
+	return lo, max(lo, hi)
+}
+
 // diffMidColumn draws the gutter between a split diff's sides: the 1 DIP
 // border of its left edge over a faint wash, and the band of every change
 // in view joining its lines of the left side to its lines of the right,
@@ -132,7 +139,11 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 		native.Text(c, " ").FontSize(10).Padding(5, 10).TextColor(native.RGBA(0, 0, 0, 0))
 		box := native.Box(c.Key("diff-mid-bands"))
 		box.FillWidth().Grow(1).MinHeight(0)
-		rows := diffChangeRuns(d.gitPairs)
+		if !d.gitRunsReady {
+			d.gitRuns = diffChangeRuns(d.gitPairs)
+			d.gitRunsReady = true
+		}
+		rows := d.gitRuns
 		// The pointer's row decides which change glows, as Mayoi's arrow
 		// hover does: the glow fades in and out over 140ms.
 		hovered := -1
@@ -141,23 +152,32 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 		}
 		hot := -1
 		if hovered >= 0 {
-			for index, run := range rows {
-				if hovered >= run.from && hovered < run.to {
-					hot = index
-					break
-				}
+			from, end := d.visibleDiffRuns(hovered, hovered+1)
+			if from < end {
+				hot = from
 			}
 		}
 		if d.gitMidGlow == nil {
 			d.gitMidGlow = map[int]float32{}
 		}
-		for key := range d.gitMidGlow {
-			delete(d.gitMidGlow, key)
-		}
-		for index := range rows {
-			if glow := box.Animate(struct{ k int }{index}, btoiff(index == hot), 140*time.Millisecond); glow > 0 {
+		animate := func(index int) {
+			key := struct {
+				generation uint64
+				index      int
+			}{d.gitRunsGeneration, index}
+			if glow := box.Animate(key, btoiff(index == hot), 140*time.Millisecond); glow > 0 || index == hot {
 				d.gitMidGlow[index] = glow
+			} else {
+				delete(d.gitMidGlow, index)
 			}
+		}
+		for index := range d.gitMidGlow {
+			if index != hot {
+				animate(index)
+			}
+		}
+		if hot >= 0 {
+			animate(hot)
 		}
 		drawBands := func(p *native.Painter, r native.Rect) {
 			p.Fill(r, palette.text.Alpha(0.02).Over(palette.background), 0)
@@ -180,8 +200,7 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 			// in Mayoi, so they cover the mid gutter too: the band's own
 			// faint tint and rail, without icon or label, which the left
 			// pane's strip carries.
-			first := max(0, int((d.gitSplitY-padding)/20)-1)
-			last := min(len(d.gitPairs), int((d.gitSplitY+r.H-padding)/20)+2)
+			first, last := d.diffMidVisibleRows(r.H)
 			for index := first; index < last; index++ {
 				row := d.gitPairs[index].left
 				height := float32(20)
@@ -200,7 +219,9 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 			xL, xR := r.X+1, r.X+diffMidW-1
 			cx := (xL + xR) / 2
 			line := palette.lineTheme()
-			for index, run := range rows {
+			from, end := d.visibleDiffRuns(first, last)
+			for index := from; index < end; index++ {
+				run := rows[index]
 				yt, yb := rowY(run.lt), rowY(run.lb)
 				yrT, yrB := rowY(run.rt), rowY(run.rb)
 				if max(yt, yrT) > r.Y+r.H || min(yb, yrB) < r.Y {
@@ -240,8 +261,10 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 					_, height = c.Size()
 					c.AnimationFrame()
 				}
-				for _, run := range rows {
-					y := 6 + float32(run.from)*20 - d.gitSplitY - 8
+				first, last := d.diffMidVisibleRows(height)
+				from, end := d.visibleDiffRuns(first, last)
+				for _, run := range rows[from:end] {
+					y := 6 + d.diffMidRowTop(run.from) - d.gitSplitY - 8
 					if !run.pureInsertion {
 						y += 10
 					}
@@ -254,6 +277,21 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 	})
 }
 
+func (d *filePage) diffMidRowTop(row int) float32 {
+	if d.gitLeftLines.Count() == len(d.gitPairs) && len(d.gitPairs) > 0 {
+		return d.gitLeftLines.Top(row)
+	}
+	return float32(row) * 20
+}
+
+func (d *filePage) diffMidVisibleRows(height float32) (int, int) {
+	start, end := d.gitSplitY-6, d.gitSplitY+height-6
+	if d.gitLeftLines.Count() == len(d.gitPairs) && len(d.gitPairs) > 0 {
+		return max(0, d.gitLeftLines.At(start)-1), min(len(d.gitPairs), d.gitLeftLines.At(end)+2)
+	}
+	return max(0, int(start/20)-1), min(len(d.gitPairs), int(end/20)+2)
+}
+
 // diffMidRowAt maps a y inside the mid column, relative to the column's
 // top, to the pair row under it, or -1 outside the rows.
 func (d *filePage) diffMidRowAt(y float32) int {
@@ -263,6 +301,12 @@ func (d *filePage) diffMidRowAt(y float32) int {
 		return -1
 	}
 	row := int(offset / 20)
+	if d.gitLeftLines.Count() == len(d.gitPairs) && len(d.gitPairs) > 0 {
+		if offset >= d.gitLeftLines.Top(len(d.gitPairs)) {
+			return -1
+		}
+		row = d.gitLeftLines.At(offset)
+	}
 	if row < 0 || row >= len(d.gitPairs) {
 		return -1
 	}

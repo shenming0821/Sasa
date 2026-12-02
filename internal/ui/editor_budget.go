@@ -55,6 +55,11 @@ func (a *App) trimEditorCaches() {
 			// Fresh read-only buffers also have version zero. Mark the
 			// document for a refresh when its colors are requested again.
 			d.contentWidth, d.highlightVersion = 0, 0
+			d.highlightBuffer = nil
+			d.highlightBaseline = editorHighlightBaseline{}
+			d.cancelEditorHighlight()
+			d.cancelEditorWidth()
+			d.widthCache = editorWidthCache{}
 			d.highlightWindow = editorHighlightWindow{}
 		}
 		if history > 32<<20 {
@@ -73,6 +78,11 @@ func (a *App) trimEditorCaches() {
 			total -= gitDocumentBytes(d)
 			d.buffer = nil
 			d.loaded = false
+			d.highlightBuffer = nil
+			d.highlightBaseline = editorHighlightBaseline{}
+			d.cancelEditorHighlight()
+			d.cancelEditorWidth()
+			d.widthCache = editorWidthCache{}
 			d.highlights = nil
 			d.highlightWindow = editorHighlightWindow{}
 			d.file.Text = ""
@@ -82,7 +92,9 @@ func (a *App) trimEditorCaches() {
 			d.redo = nil
 			d.gitReview, d.gitLeft, d.gitRight, d.gitConflict = nil, nil, nil, nil
 			d.gitLeftLines, d.gitRightLines = native.TextLines{}, native.TextLines{}
-			d.gitRows, d.gitPairs = nil, nil
+			d.gitRows = nil
+			d.setDiffPairs(nil)
+			d.gitMidGlow = nil
 			d.gitSyntaxSources = nil
 			d.gitLeftHighlights, d.gitRightHighlights = nil, nil
 			d.wordMatchCache, d.gitSplitWords = wordMatchCache{}, wordMatchCache{}
@@ -107,8 +119,13 @@ func (a *App) trimEditorCaches() {
 }
 
 func (d *filePage) highlightCacheBytes() int {
-	return (len(d.highlights) + len(d.gitLeftHighlights) + len(d.gitRightHighlights) +
-		len(d.highlightWindow.startTokens) + len(d.highlightWindow.endTokens)) * 32
+	extraTokens := 0
+	if len(d.highlightBaseline.tokens) != 0 && (len(d.highlights) == 0 || &d.highlightBaseline.tokens[0] != &d.highlights[0]) {
+		extraTokens = len(d.highlightBaseline.tokens)
+	}
+	return (len(d.highlights)+len(d.gitLeftHighlights)+len(d.gitRightHighlights)+
+		len(d.highlightWindow.startTokens)+len(d.highlightWindow.endTokens)+extraTokens)*32 +
+		len(d.highlightBaseline.text) + d.widthCache.bytes
 }
 
 func gitDocumentBytes(d *filePage) int {

@@ -19,12 +19,17 @@ func (a *App) requestHighlight(d *filePage) {
 }
 
 func (a *App) requestHighlightAt(d *filePage, height float32) {
-	if d.buffer == nil || d.highlighting || !a.canAsync() {
+	if d.buffer == nil || !a.canAsync() {
 		return
 	}
 	buffer := d.buffer
 	snapshot := buffer.Snapshot()
-	refreshDocument := d.contentWidth == 0 || d.highlightVersion != snapshot.Version()
+	a.requestEditorWidth(d, buffer, snapshot)
+	if d.highlighting {
+		return
+	}
+	repair := d.highlightRepair
+	refreshDocument := repair || d.highlightBuffer != buffer || d.highlightVersion != snapshot.Version()
 	window := d.highlightWindow
 	if !refreshDocument && !window.active {
 		return
@@ -45,7 +50,6 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 		return
 	}
 
-	family := a.codeFontFamily()
 	path := d.path
 	review := d.gitReview
 	sourcePath := path
@@ -66,9 +70,11 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.highlightCancel = cancel
 	d.highlighting = true
+	d.highlightRepair = false
+	baseline := d.highlightBaseline
 	a.runHighlightTask(ctx, func() {
 		current := func() bool {
-			return a.files[d.id] == d && d.buffer == buffer && buffer.Version() == snapshot.Version() && d.path == path && family == a.codeFontFamily()
+			return a.files[d.id] == d && d.buffer == buffer && buffer.Version() == snapshot.Version() && d.path == path
 		}
 		publishPreview := func(preview, left, right []syntaxToken, previewWindow editorHighlightWindow) {
 			a.update(func() {
@@ -76,6 +82,7 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 					d.highlights = preview
 					d.gitLeftHighlights, d.gitRightHighlights = left, right
 					d.highlightVersion = snapshot.Version()
+					d.highlightBuffer = buffer
 					d.highlightWindow = previewWindow
 				}
 			})
@@ -83,9 +90,9 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 		var text string
 		var ranges []syntaxToken
 		var leftRanges, rightRanges []syntaxToken
-		var width float32
-		var leftWidth, rightWidth float32
 		var resultWindow editorHighlightWindow
+		var exact editorHighlightBaseline
+		var verify bool
 		defer func() {
 			valid := ctx.Err() == nil
 			cancel()
@@ -102,15 +109,19 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 				}
 				d.highlights = ranges
 				d.highlightVersion = snapshot.Version()
+				d.highlightBuffer = buffer
 				d.highlightWindow = resultWindow
 				if review != nil {
 					d.gitSyntaxSources = sources
 					d.gitLeftHighlights, d.gitRightHighlights = leftRanges, rightRanges
 				}
 				if refreshDocument {
-					d.contentWidth = width
-					d.gitLeftWidth, d.gitRightWidth = leftWidth, rightWidth
 					d.modified = isFile && text != d.savedText
+				}
+				if verify {
+					a.scheduleHighlightVerification(d, buffer, snapshot.Version(), path, height)
+				} else if refreshDocument {
+					d.highlightBaseline = exact
 				}
 			})
 		}()
@@ -119,14 +130,24 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 		}
 		lexer := editorLexer(sourcePath)
 		whole := decorate && lexer != nil && !useWindow && snapshot.ByteLen() <= editor.EditBytes
-		if whole && isFile {
+		if whole && isFile && !repair && baseline.buffer == buffer && baseline.path == path {
+			text = snapshot.String()
+			if provisional, ok := incrementalEditorHighlight(ctx, lexer, baseline, text); ok {
+				ranges, verify = provisional, baseline.text != text
+				if !verify {
+					exact = baseline
+				}
+				return
+			}
+		}
+		if whole && isFile && !repair {
 			first := max(0, visibleFirst-50)
 			last := min(lineCount-1, first+max(200, visibleRows+50))
 			lo, _ := snapshot.LineRange(first)
 			_, hi := snapshot.LineRange(last)
 			publishPreview(highlightText(ctx, lexer, snapshot.Slice(lo, hi), lo), nil, nil, editorHighlightWindow{})
 		}
-		if refreshDocument && ctx.Err() == nil {
+		if refreshDocument && ctx.Err() == nil && text == "" {
 			text = snapshot.String()
 		}
 		if review != nil && decorate && lexer != nil && ctx.Err() == nil {
@@ -146,6 +167,8 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 			if overflow {
 				ranges = nil
 				useWindow = isFile
+			} else if isFile {
+				exact = editorHighlightBaseline{buffer: buffer, path: path, text: text, tokens: ranges}
 			}
 		}
 		if decorate && lexer != nil && useWindow && ctx.Err() == nil {
@@ -163,33 +186,12 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 				publishPreview(ranges, nil, nil, resultWindow)
 			}
 		}
-		if refreshDocument {
-			width = editorTextWidthForFont(ctx, text, family, 13, 90)
-			if review != nil {
-				leftText, rightText := diffPairText(pairs)
-				leftWidth = editorTextWidthForFont(ctx, leftText, family, 12, 76)
-				rightWidth = editorTextWidthForFont(ctx, rightText, family, 12, 76)
-			}
-		}
 	})
 }
 
-func editorTextWidth(ctx context.Context, text string, size, padding float32) float32 {
-	return editorTextWidthForFont(ctx, text, codeFont, size, padding)
-}
-
 func editorTextWidthForFont(ctx context.Context, text, family string, size, padding float32) float32 {
-	var width float32
-	for line := range strings.SplitSeq(text, "\n") {
-		if ctx.Err() != nil {
-			return 0
-		}
-		// Use the editor's shaping engine, including fallback fonts, tabs
-		// and trailing whitespace; rune counts do not describe glyph width.
-		w, _ := native.ShapeText(line, native.Font{Family: family, Size: size}, 0).Size()
-		width = max(width, w)
-	}
-	return width + padding
+	width, _ := measureEditorWidth(ctx, text, native.Font{Family: family, Size: size}, padding, editorWidthCache{})
+	return width
 }
 
 func highlightText(ctx context.Context, lexer chroma.Lexer, text string, offset int) []syntaxToken {

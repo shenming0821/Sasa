@@ -314,7 +314,9 @@ func (a *App) renameEditorPath(root, path, name string) error {
 		}
 		page.overwriteBase = nil
 		page.focusOwner = nil
-		page.highlightVersion, page.contentWidth = 0, 0
+		page.cancelEditorHighlight()
+		page.highlightBuffer = nil
+		page.highlightBaseline = editorHighlightBaseline{}
 		if dir := a.recoveryDir(); dir != "" && page.kind == "file" {
 			if err := editor.RemoveRecovery(dir, editor.RecoveryID(page.root, old)); err != nil {
 				cleanupErr = fmt.Errorf("已重命名，清理旧草稿失败：%w", err)

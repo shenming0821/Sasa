@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,9 @@ func TestP4CanceledHighlightLeavesQueueBeforeWorkerIsFree(t *testing.T) {
 	a.requestHighlight(d)
 	d.buffer.Set("package changed\n")
 	d.observe()
-	highlightUpdate(t, q)
+	for d.highlighting {
+		highlightUpdate(t, q)
+	}
 	if d.highlighting || d.highlightVersion == d.buffer.Version() || len(d.highlights) > 0 {
 		t.Fatal("canceled queued highlight retained work or published stale colors")
 	}
@@ -56,12 +59,16 @@ func TestP4HighlightPublishesViewportBeforeWholeDocument(t *testing.T) {
 	a, q, d := highlightFixture(t, strings.Repeat("var value = \"Sasa\"\n", 2000))
 	d.scroll.Y = 20000
 	a.requestHighlight(d)
-	highlightUpdate(t, q)
+	for d.highlightBuffer == nil && d.highlighting {
+		highlightUpdate(t, q)
+	}
 	first, _ := d.buffer.Snapshot().LineRange(950)
 	if !d.highlighting || d.highlightVersion != d.buffer.Version() || len(d.highlights) == 0 || d.highlights[0].Start < first {
 		t.Fatal("first update did not prioritize the viewport")
 	}
-	highlightUpdate(t, q)
+	for d.highlighting {
+		highlightUpdate(t, q)
+	}
 	if d.highlighting || len(d.highlights) == 0 || d.highlights[0].Start != 0 {
 		t.Fatal("whole-document context did not replace the preview")
 	}
@@ -72,11 +79,44 @@ func TestP4ReadonlyLargeFileHighlightsViewport(t *testing.T) {
 	d.file.Reason = editor.LargeFileReadOnly
 	d.scroll.Y = 1000 * 20
 	a.requestHighlight(d)
-	for d.highlighting {
+	for d.highlighting || d.contentWidth == 0 {
 		highlightUpdate(t, q)
 	}
 	if !d.highlightWindow.active || d.contentWidth == 0 || tokenAtHighlightLine(d, 1000) != chroma.KeywordDeclaration {
 		t.Fatal("read-only large file did not retain its viewport highlighting")
+	}
+}
+
+func TestP4IncrementalHighlightSettlesToExactLatestVersion(t *testing.T) {
+	text := "package main\n\n" + strings.Repeat("var greeting = \"你好\"\n", 200)
+	a, queue, d := highlightFixture(t, text)
+	a.requestHighlight(d)
+	for d.highlighting || d.contentWidth == 0 {
+		highlightUpdate(t, queue)
+	}
+	for _, replacement := range []string{"var greeting = \"临时内容🙂\"\n", "var greeting = \"最终\"" + strings.Repeat(" ", 40) + "\n"} {
+		snap := d.buffer.Snapshot()
+		start, end := snap.LineRange(100)
+		d.buffer.Replace(start, end, strings.TrimSuffix(replacement, "\n"))
+		d.observe()
+		a.requestHighlight(d)
+		for d.highlighting {
+			highlightUpdate(t, queue)
+		}
+		if d.highlightVersion != d.buffer.Version() || d.highlightVerification == nil {
+			t.Fatalf("edit did not publish provisional tokens for its version: %d", d.buffer.Version())
+		}
+	}
+	for d.highlightVerification != nil || d.highlighting || d.widthRequest.cancel != nil {
+		highlightUpdate(t, queue)
+	}
+	want := highlightText(t.Context(), editorLexer(d.path), d.buffer.String(), 0)
+	if !slices.Equal(d.highlights, want) || d.highlightBaseline.text != d.buffer.String() {
+		t.Fatal("quiet verification did not install exact colors for the latest edit")
+	}
+	wantWidth := editorTextWidthForFont(t.Context(), d.buffer.String(), a.codeFontFamily(), 13, 90)
+	if d.contentWidth != wantWidth {
+		t.Fatalf("incremental width=%v, fresh width=%v", d.contentWidth, wantWidth)
 	}
 }
 

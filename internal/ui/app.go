@@ -673,8 +673,32 @@ func (a *App) receiveBackend(backend Backend, key backendKey) {
 }
 
 func (a *App) applyBatch(batch []agent.Event) {
+	if len(batch) == 0 {
+		return
+	}
+	scope := batch[0].Session
+	var mixed map[agent.SessionKey]bool
+	for _, event := range batch[1:] {
+		if event.Session != scope {
+			if mixed == nil {
+				mixed = map[agent.SessionKey]bool{scope: true}
+			}
+			mixed[event.Session] = true
+		}
+	}
 	for _, s := range a.sessions {
-		a.forSession(s).applySessionBatch(batch)
+		if mixed == nil {
+			if s.acceptsScope(scope) {
+				a.forSession(s).applySessionBatch(batch)
+			}
+			continue
+		}
+		for key := range mixed {
+			if s.acceptsScope(key) {
+				a.forSession(s).applySessionBatch(batch)
+				break
+			}
+		}
 	}
 	a.updateNativeSubagentPanel(batch)
 	a.maintainSessionResources(time.Now())
@@ -689,6 +713,8 @@ func (a *App) applyBatch(batch []agent.Event) {
 
 func (a *App) applySessionBatch(batch []agent.Event) {
 	previousReplyID, previousReply := a.session.latestReply()
+	updates := a.State.EventBatch()
+	useIndexedUpdates := len(batch) >= 8
 	var previousAgents map[string]bool
 	follow := false
 	for _, e := range batch {
@@ -744,7 +770,11 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 				previousAgents[child.task.ID] = true
 			}
 		}
-		a.State.Apply(e)
+		if useIndexedUpdates {
+			updates.Apply(e)
+		} else {
+			a.State.Apply(e)
+		}
 		a.updateDelegatedTurn(e, wasBusy)
 		if e.Method == "turn/started" && a.State.Compacting() {
 			a.submitCancel = nil
@@ -893,13 +923,16 @@ func (a *App) reconcileIfNeeded() {
 }
 
 func (a *App) update(fn func()) {
-	wrapped := func() {
+	a.updateView(func() {
 		fn()
 		a.scheduleSave()
-	}
+	})
+}
+
+func (a *App) updateView(fn func()) {
 	if a.dispatch != nil {
-		a.dispatch(wrapped)
+		a.dispatch(fn)
 		return
 	}
-	a.win.Update(wrapped)
+	a.win.Update(fn)
 }

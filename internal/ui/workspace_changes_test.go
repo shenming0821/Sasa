@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/editor"
+	gitview "github.com/shenming0821/Sasa/internal/git"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
 
@@ -51,19 +53,51 @@ func TestWorkspaceBatchChecksOnlyAffectedFilesAndKeepsFollowup(t *testing.T) {
 	if !first.checkPending {
 		t.Fatal("event during in-flight check was discarded")
 	}
-	pumpUpdate(t, jobs)
-	pumpUpdate(t, jobs)
+	for first.checking {
+		pumpUpdate(t, jobs)
+	}
 	if first.buffer.String() != "changed" || first.checking || first.checkPending {
 		t.Fatalf("coalesced check: text=%q checking=%v pending=%v conflict=%v modified=%v err=%q jobs=%d", first.buffer.String(), first.checking, first.checkPending, first.conflict, first.modified, first.err, len(jobs))
 	}
 	application.savePending = false
 	application.checkFile(first)
-	pumpUpdate(t, jobs)
+	for first.checking {
+		pumpUpdate(t, jobs)
+	}
 	if application.savePending {
 		t.Fatal("unchanged disk check scheduled a save or repaint")
 	}
 	if !workspacePathChanged(map[string]bool{root: true}, first.path) || workspacePathChanged(map[string]bool{first.path: true}, second.path) {
 		t.Fatal("directory change matching is incorrect")
+	}
+}
+
+func TestGitLargeChangesListReusesRowsAndRendersVisibleFiles(t *testing.T) {
+	a, _, root := p4App(t)
+	w := a.workspace(root)
+	w.collapsed["COMMITS"] = true
+	for i := range 500 {
+		w.git.Entries = append(w.git.Entries, gitview.Entry{Path: fmt.Sprintf("tracked-%03d.go", i), XY: ".M"})
+	}
+	tester := native.NewTester(func(c *native.Context) { a.gitContent(c, w, false) }, 420, 500)
+	if !tester.HasText("tracked-000.go") || tester.HasText("tracked-499.go") {
+		t.Fatal("large changes list did not restrict rendering to its viewport")
+	}
+	first := &w.gitChangesRows[0]
+	tester.Frame()
+	if &w.gitChangesRows[0] != first {
+		t.Fatal("a stable Git list rebuilt its row model")
+	}
+	list, ok := tester.Find("Git 更改列表")
+	if !ok {
+		t.Fatal("Git changes list is missing")
+	}
+	tester.Scroll(list.X+20, list.Y+list.H/2, 0, 100000)
+	for range 4 {
+		tester.Frame()
+	}
+	if !tester.HasText("tracked-499.go") {
+		t.Fatal("last file was unreachable through the virtual list")
 	}
 }
 

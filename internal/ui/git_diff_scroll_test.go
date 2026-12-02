@@ -26,9 +26,11 @@ func TestSplitDiffGradientClipsToRowViewport(t *testing.T) {
 	}
 	top, bottom := int(header.Y+header.H), 180-24
 	baseline := tt.Image()
-	for i := range d.gitPairs {
-		d.gitPairs[i].left.kind, d.gitPairs[i].right.kind = '-', '+'
+	pairs := make([]diffCodePair, len(d.gitPairs))
+	for i := range pairs {
+		pairs[i].left.kind, pairs[i].right.kind = '-', '+'
 	}
+	d.setDiffPairs(pairs)
 	for _, scroll := range []float32{0, 400, 1400, 100} {
 		d.gitSplitY = scroll
 		tt.Frame()

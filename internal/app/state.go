@@ -121,10 +121,10 @@ func (s *State) BeginMessage(text, messageID string) {
 
 func (s *State) Apply(event agent.Event) {
 	defer s.limitDisplay()
-	s.apply(event)
+	s.apply(event, nil)
 }
 
-func (s *State) apply(event agent.Event) {
+func (s *State) apply(event agent.Event, batch *EventBatch) {
 	if event.Session.Agent != "" {
 		s.Agent = event.Session.Agent.Normalized()
 	}
@@ -265,18 +265,24 @@ func (s *State) apply(event agent.Event) {
 		}
 	case "item/agentMessage/delta", "item/plan/delta":
 		s.clearRetry()
-		m := s.item(p.ItemID, "assistant")
+		m := s.streamItem(p.ItemID, "assistant", batch)
 		if m.Plan && m.Done {
 			return
 		}
 		m.TurnID = id
 		m.Plan = event.Method == "item/plan/delta"
+		if batch != nil {
+			batch.displayBytes -= len(m.Text)
+		}
 		m.Text = bounded(m.Text + p.Delta)
+		if batch != nil {
+			batch.displayBytes += len(m.Text)
+		}
 	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
 		if !lateTool {
 			s.clearRetry()
 		}
-		m := s.item(p.ItemID, "tool")
+		m := s.streamItem(p.ItemID, "tool", batch)
 		if m.Done {
 			return
 		}
@@ -284,7 +290,13 @@ func (s *State) apply(event agent.Event) {
 		if m.Tool == nil {
 			m.Tool = &Tool{Kind: "commandExecution", Status: "inProgress"}
 		}
+		if batch != nil {
+			batch.displayBytes -= len(m.Tool.Output)
+		}
 		m.Tool.Output, m.Tool.Truncated = appendOutput(m.Tool.Output, p.Delta, m.Tool.Truncated)
+		if batch != nil {
+			batch.displayBytes += len(m.Tool.Output)
+		}
 	case "item/started", "item/completed":
 		switch p.Item.Type {
 		case "userMessage":

@@ -254,9 +254,8 @@ func (a *App) savePreferences(previous storage.Preferences) {
 	}
 	if previous.CodeFont != a.preferences.CodeFont || previous.ChineseFont != a.preferences.ChineseFont {
 		for _, d := range a.files {
-			if d.highlightCancel != nil {
-				d.highlightCancel()
-			}
+			d.cancelEditorWidth()
+			d.widthCache = editorWidthCache{}
 			d.contentWidth, d.gitLeftWidth, d.gitRightWidth = 0, 0, 0
 		}
 	}

@@ -91,6 +91,8 @@ func (a *App) gitPanel(c *native.Context, w *workspacePage) {
 		}
 		if gitIconButton(c.Key("refresh"), "刷新 Git", refreshProjectIcon, disabled).Clicked() && !busy {
 			a.invalidateBranchCatalog(w.root)
+			w.gitDirty = true
+			w.gitRefreshPending = w.gitLoading
 			a.refreshGit(w)
 		}
 	})
@@ -157,6 +159,10 @@ func (a *App) gitContent(c *native.Context, w *workspacePage, busy bool) {
 	native.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		changes := func() {
 			native.Column(c.Key("changes-pane")).Fill().Children(func() {
+				if len(w.git.Entries) >= 100 {
+					a.gitLargeChangesList(c, w, busy)
+					return
+				}
 				native.Scroll(c.Key("changes-list")).Label("Git 更改列表").TrackScroll(&w.gitChangesScroll).
 					FillWidth().Grow(1).MinHeight(0).Children(func() {
 					native.Column(c).FillWidth().Padding(4, 8).Gap(8).Children(func() {
@@ -183,6 +189,83 @@ func (a *App) gitContent(c *native.Context, w *workspacePage, busy bool) {
 		native.SplitVerticalPercent(c.Key("commits-split"), &w.gitChangesPercent, changes, commits).
 			FillWidth().Grow(1).MinHeight(0)
 	})
+}
+
+type gitChangeListRow struct {
+	key, group string
+	entries    []gitview.Entry
+	entry      gitview.Entry
+	kind       gitChangeRowKind
+}
+
+type gitChangeRowKind uint8
+
+const (
+	gitChangeHeading gitChangeRowKind = iota
+	gitChangeSelection
+	gitChangeFile
+)
+
+func (a *App) gitLargeChangesList(c *native.Context, w *workspacePage, busy bool) {
+	groups := [...]string{"冲突", "更改", "已暂存的更改"}
+	var layout [3]uint8
+	for i, group := range groups {
+		if w.collapsed[group] {
+			layout[i] = 1
+		} else if len(w.gitSelection) > 1 && group != "冲突" {
+			selected := 0
+			for key, active := range w.gitSelection {
+				if active && strings.HasPrefix(key, gitKey(group, "")) {
+					selected++
+				}
+			}
+			if selected > 1 {
+				layout[i] = 2
+			}
+		}
+	}
+	if w.gitChangesRows == nil || w.gitChangesLayout != layout {
+		w.gitChangesLayout = layout
+		w.gitChangesRows = make([]gitChangeListRow, 0, len(w.git.Entries)+len(groups))
+		for i, group := range groups {
+			entries := gitEntries(w, group)
+			if len(entries) == 0 {
+				continue
+			}
+			w.gitChangesRows = append(w.gitChangesRows, gitChangeListRow{key: group, group: group, entries: entries})
+			if layout[i] == 1 {
+				continue
+			}
+			if layout[i] == 2 {
+				w.gitChangesRows = append(w.gitChangesRows, gitChangeListRow{key: "selection:" + group, group: group, entries: entries, kind: gitChangeSelection})
+			}
+			for _, entry := range entries {
+				w.gitChangesRows = append(w.gitChangesRows, gitChangeListRow{key: gitKey(group, entry.Path), group: group, entry: entry, kind: gitChangeFile})
+			}
+		}
+	}
+	rows := w.gitChangesRows
+	w.gitChangesList.Key = func(i int) any { return rows[i].key }
+	native.List(c.Key("changes-list"), &w.gitChangesList, len(rows), func(i int) {
+		row := rows[i]
+		top := float32(0)
+		if row.kind == gitChangeHeading {
+			top = 8
+			if i == 0 {
+				top = 4
+			}
+		}
+		native.Column(c).FillWidth().Padding(top, 8, 0, 8).Children(func() {
+			switch row.kind {
+			case gitChangeHeading:
+				a.gitGroupHeading(c, w, row.group, row.entries, busy)
+			case gitChangeSelection:
+				a.gitGroupSelection(c, w, row.group, row.entries, busy)
+			case gitChangeFile:
+				a.gitFileRow(c, w, row.group, row.entry, busy)
+			}
+		})
+	}).Label("Git 更改列表").Grow(1).MinHeight(0).FillWidth()
 }
 
 func (a *App) gitCommitBox(c *native.Context, w *workspacePage, busy bool) {

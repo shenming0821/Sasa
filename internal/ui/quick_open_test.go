@@ -1,14 +1,68 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/workspace"
 )
+
+func TestQuickOpenBackgroundSearchUsesLatestQueryForEnter(t *testing.T) {
+	a, queue, root := p4App(t)
+	entries := []workspace.Entry{{Path: filepath.Join(root, "README.md")}}
+	for i := range quickOpenBackgroundThreshold {
+		entries = append(entries, workspace.Entry{Path: filepath.Join(root, fmt.Sprintf("widget-%04d.go", i))})
+	}
+	a.quickOpen.filesRoot, a.quickOpen.filesChecked = root, time.Now()
+	a.quickOpen.files = indexQuickOpenFiles(root, entries)
+	tt := native.NewTester(a.view, 1280, 800)
+	tt.Key(native.Cmd, native.KeyP)
+	a.quickOpen.query = "widget"
+	tt.Frame()
+	if a.quickOpen.filterCancel == nil {
+		t.Fatal("large index did not start background filtering")
+	}
+	a.quickOpen.query = ""
+	tt.Frame()
+	tt.Type("README")
+	tt.Key(0, native.KeyEnter)
+	p4Wait(t, tt, queue, func() bool {
+		d := a.currentFile()
+		return !a.quickOpen.open && d != nil && d.path == filepath.Join(root, "README.md")
+	})
+}
+
+func TestQuickOpenShowsMoreResultsOnScroll(t *testing.T) {
+	a, _, root := p4App(t)
+	entries := make([]workspace.Entry, 2*quickOpenPageSize)
+	for i := range entries {
+		entries[i].Path = filepath.Join(root, fmt.Sprintf("widget-%04d.go", i))
+	}
+	q := &a.quickOpen
+	q.filesRoot, q.filesChecked = root, time.Now()
+	q.files = indexQuickOpenFiles(root, entries)
+	tt := native.NewTester(a.view, 1280, 800)
+	tt.Key(native.Cmd, native.KeyP)
+	q.query = "widget"
+	tt.Frame()
+	first, ok := tt.Find("widget-0000.go")
+	if !ok || q.resultLimit != quickOpenPageSize || q.filtered.len() != len(entries) {
+		t.Fatal("quick open did not start with one page of ranked results")
+	}
+	tt.Scroll(first.X+10, first.Y+10, 0, 100000)
+	for range 4 {
+		tt.Frame()
+	}
+	if q.resultLimit <= quickOpenPageSize {
+		t.Fatal("scrolling to the bottom did not reveal the next results page")
+	}
+}
 
 func TestQuickOpenGoToLineInCurrentFile(t *testing.T) {
 	a, queue, root := p4App(t)
@@ -213,7 +267,7 @@ func TestQuickOpenRecentFilterKeyboardAndLineJump(t *testing.T) {
 		t.Fatalf("recent list missing: %v", tt.Texts())
 	}
 	items := a.quickOpenItems(parseQuickQuery(""))
-	if len(items) < 2 || items[0].path != main || items[1].path != readme {
+	if items.len() < 2 || items.item(0).path != main || items.item(1).path != readme {
 		t.Fatalf("MRU order wrong: %+v", items)
 	}
 
@@ -222,7 +276,7 @@ func TestQuickOpenRecentFilterKeyboardAndLineJump(t *testing.T) {
 	}
 	tt.Type("readme")
 	filtered := a.quickOpenItems(parseQuickQuery("readme"))
-	if len(filtered) != 1 || filtered[0].name != "README.md" {
+	if filtered.len() != 1 || filtered.item(0).name != "README.md" {
 		t.Fatalf("filter wrong: %+v", filtered)
 	}
 	tt.Key(0, native.KeyEnter)

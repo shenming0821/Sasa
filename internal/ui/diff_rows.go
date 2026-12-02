@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -107,7 +108,16 @@ func diffCodeRows(review *gitview.Review) ([]diffCodeRow, []diffCodePair) {
 
 func (d *filePage) rebuildDiffRows() {
 	d.gitRows = foldDiffContext(diffSourceRows(d.gitReview), d.gitOpenFolds)
-	d.gitPairs = diffRowPairs(d.gitRows)
+	d.gitAppliedFolds = maps.Clone(d.gitOpenFolds)
+	d.setDiffPairs(diffRowPairs(d.gitRows))
+}
+
+func (d *filePage) setDiffPairs(pairs []diffCodePair) {
+	d.gitPairs = pairs
+	d.gitRunsReady = false
+	d.gitRuns = nil
+	d.gitRunsGeneration++
+	clear(d.gitMidGlow)
 }
 
 // gitToggleFoldAt opens the fold at row, or folds again the open range its

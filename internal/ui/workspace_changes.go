@@ -12,16 +12,18 @@ func workspacePathChanged(paths map[string]bool, path string) bool {
 	if paths[""] || paths[path] {
 		return true
 	}
-	for changed := range paths {
-		if workspace.Contains(changed, path) {
+	for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(path) {
+		if paths[parent] {
 			return true
 		}
+		path = parent
 	}
 	return false
 }
 
 func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
-	if a.branchMetadataChanged(w.root, paths) {
+	metadataChanged := a.branchMetadataChanged(w.root, paths)
+	if metadataChanged {
 		a.invalidateBranchCatalog(w.root)
 		if a.worktreeCreate != nil && a.branchCatalogKey(a.worktreeCreate.root) == a.branchCatalogKey(w.root) {
 			a.refreshBranchCatalog(w.root)
@@ -52,6 +54,15 @@ func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
 		}
 	}
 	if a.gitWorkspaceVisible(w) {
+		w.gitDirty = w.gitDirty || metadataChanged
+		if !w.gitDirty {
+			for _, entry := range w.git.Entries {
+				if workspacePathChanged(paths, filepath.Join(w.root, entry.Path)) {
+					w.gitDirty = true
+					break
+				}
+			}
+		}
 		if w.gitLoading {
 			w.gitRefreshPending = true
 		} else {

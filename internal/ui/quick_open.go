@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +19,8 @@ import (
 
 const quickOpenRecentLimit = 10
 const quickOpenRowHeight = 30
+const quickOpenPageSize = 60
+const quickOpenBackgroundThreshold = 2048
 
 // quickOpenState drives the Cmd+P file picker. The modal shares the
 // @-completion indexing pattern: workspace.Index runs in the background and
@@ -28,15 +33,19 @@ type quickOpenState struct {
 	root           string
 	selected       int
 	reveal         bool
-	files          []completionFile
+	files          []quickOpenFile
 	filesRoot      string
 	filesChecked   time.Time
 	filesLoading   bool
 	filesError     string
 	filesTruncated bool
 	filesVersion   uint64
-	filtered       []quickOpenItem
+	filtered       quickOpenResults
 	filterKey      string
+	filterCancel   context.CancelFunc
+	filterRequest  uint64
+	filterSubmit   *quickOpenQuery
+	resultLimit    int
 	list           native.ListState
 	window         quickOpenWindow
 	windowWidth    int
@@ -53,6 +62,29 @@ type quickOpenWindow interface {
 
 type quickOpenItem struct {
 	rel, name, parent, path string
+}
+
+type quickOpenFile struct {
+	quickOpenItem
+	lowerPath, lowerName string
+	depth                int
+}
+
+type quickOpenResults struct {
+	recent  []quickOpenItem
+	files   []quickOpenFile
+	matches []int
+}
+
+func (r quickOpenResults) len() int {
+	return len(r.recent) + len(r.matches)
+}
+
+func (r quickOpenResults) item(i int) quickOpenItem {
+	if i < len(r.recent) {
+		return r.recent[i]
+	}
+	return r.files[r.matches[i-len(r.recent)]].quickOpenItem
 }
 
 type quickOpenQuery struct {
@@ -89,12 +121,13 @@ func (a *App) openQuickPicker(target *filePage) {
 	q.lineTarget = target
 	q.query = ""
 	q.selected = 0
+	q.cancelFilter()
 	if target != nil {
 		q.query = ":"
 		return
 	}
 	if q.filesRoot != q.root {
-		q.files, q.filtered, q.filterKey = nil, nil, ""
+		q.files = nil
 	}
 	root.loadQuickOpenFiles(false)
 }
@@ -120,6 +153,10 @@ func (a *App) loadQuickOpenFiles(force bool) {
 	a.runBackgroundFileTaskContext(ctx, func() {
 		defer cancel()
 		result, err := workspace.Index(ctx, dir)
+		var files []quickOpenFile
+		if err == nil {
+			files = indexQuickOpenFiles(dir, result.Entries)
+		}
 		a.update(func() {
 			qq := &root.quickOpen
 			qq.filesLoading = false
@@ -135,7 +172,7 @@ func (a *App) loadQuickOpenFiles(force bool) {
 			qq.filesRoot = dir
 			qq.filesVersion++
 			qq.filesTruncated = result.Truncated
-			qq.files = completionFiles(dir, result.Entries)
+			qq.files = files
 		})
 	})
 }
@@ -236,79 +273,144 @@ func quickOpenItemFor(root, abs, rel string) quickOpenItem {
 	return quickOpenItem{rel: rel, name: path.Base(rel), parent: parent, path: abs}
 }
 
-// quickOpenItems answers the row list: the MRU section while the name filter
-// is empty, else the index filtered per keystroke with MRU entries boosted.
-func (a *App) quickOpenItems(query quickOpenQuery) []quickOpenItem {
+func indexQuickOpenFiles(root string, entries []workspace.Entry) []quickOpenFile {
+	files := make([]quickOpenFile, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Dir {
+			continue
+		}
+		item := quickOpenItemFor(root, entry.Path, "")
+		files = append(files, quickOpenFile{
+			quickOpenItem: item,
+			lowerPath:     strings.ToLower(item.rel),
+			lowerName:     strings.ToLower(item.name),
+			depth:         strings.Count(item.rel, "/"),
+		})
+	}
+	slices.SortFunc(files, func(a, b quickOpenFile) int {
+		if order := cmp.Compare(a.depth, b.depth); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(len(a.rel), len(b.rel)); order != 0 {
+			return order
+		}
+		return strings.Compare(a.rel, b.rel)
+	})
+	return files
+}
+
+func filterQuickOpen(ctx context.Context, files []quickOpenFile, name string, recent []string) quickOpenResults {
+	rank := make(map[string]int, len(recent))
+	for i, path := range recent {
+		rank[path] = i
+	}
+	var mru [quickOpenRecentLimit]int
+	var base, parent []int
+	for i, file := range files {
+		if i%256 == 0 && ctx.Err() != nil {
+			return quickOpenResults{}
+		}
+		if !strings.Contains(file.lowerPath, name) {
+			continue
+		}
+		if position, ok := rank[file.path]; ok {
+			mru[position] = i + 1
+		} else if strings.Contains(file.lowerName, name) {
+			base = append(base, i)
+		} else {
+			parent = append(parent, i)
+		}
+	}
+	if len(recent) == 0 && len(parent) == 0 {
+		return quickOpenResults{files: files, matches: base}
+	}
+	matches := make([]int, 0, len(recent)+len(base)+len(parent))
+	for _, match := range mru {
+		if match > 0 {
+			matches = append(matches, match-1)
+		}
+	}
+	matches = append(matches, base...)
+	matches = append(matches, parent...)
+	return quickOpenResults{files: files, matches: matches}
+}
+
+func (q *quickOpenState) cancelFilter() {
+	if q.filterCancel != nil {
+		q.filterCancel()
+		q.filterCancel = nil
+	}
+	q.filterRequest++
+	q.filterKey = ""
+	q.filtered = quickOpenResults{}
+	q.filterSubmit = nil
+	q.resultLimit = quickOpenPageSize
+}
+
+func (a *App) quickOpenItems(query quickOpenQuery) quickOpenResults {
 	q := &a.quickOpen
 	recent := a.quickOpenRecent()
 	if strings.TrimSpace(query.name) == "" {
+		if q.filterKey != "" {
+			q.cancelFilter()
+		}
 		items := make([]quickOpenItem, 0, len(recent))
 		for _, d := range recent {
 			items = append(items, quickOpenItemFor(q.root, d.path, ""))
 		}
-		return items
+		return quickOpenResults{recent: items}
 	}
+	name := strings.ToLower(query.name)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d\x00%s\x00%s\x00", q.filesVersion, q.filesRoot, strings.ToLower(query.name))
+	fmt.Fprintf(&b, "%d\x00%s\x00%s\x00%s\x00", q.filesVersion, q.root, q.filesRoot, name)
+	paths := make([]string, 0, len(recent))
 	for _, d := range recent {
 		b.WriteString(d.path)
 		b.WriteByte(0)
+		paths = append(paths, d.path)
 	}
 	if q.filterKey == b.String() {
 		return q.filtered
 	}
-	rank := make(map[string]int, len(recent))
-	for i, d := range recent {
-		rank[d.path] = i
+	q.cancelFilter()
+	q.filterKey = b.String()
+	if q.filesRoot != q.root {
+		return q.filtered
 	}
-	var items []quickOpenItem
-	if q.filesRoot == q.root {
-		name := strings.ToLower(query.name)
-		for _, f := range q.files {
-			if f.dir || !strings.Contains(strings.ToLower(f.rel), name) {
-				continue
-			}
-			items = append(items, quickOpenItemFor(q.root, filepath.Join(q.root, filepath.FromSlash(f.rel)), f.rel))
+	files := q.files
+	if len(files) < quickOpenBackgroundThreshold || !a.canAsync() {
+		q.filtered = filterQuickOpen(context.Background(), files, name, paths)
+		return q.filtered
+	}
+	ctx, cancel := a.projectContext(30 * time.Second)
+	q.filterCancel = cancel
+	request, version := q.filterRequest, q.filesVersion
+	go func() {
+		defer cancel()
+		result := filterQuickOpen(ctx, files, name, paths)
+		select {
+		case <-a.shutdown:
+			return
+		default:
 		}
-		sort.SliceStable(items, func(i, j int) bool {
-			ri, iok := rank[items[i].path]
-			rj, jok := rank[items[j].path]
-			if iok != jok {
-				return iok
+		a.updateView(func() {
+			if q.filterRequest != request || q.filesVersion != version || !q.open {
+				return
 			}
-			if iok && ri != rj {
-				return ri < rj
+			q.filterCancel = nil
+			q.filtered = result
+			if q.window != nil {
+				q.window.Invalidate()
 			}
-			ig, jg := quickOpenGroup(items[i], name), quickOpenGroup(items[j], name)
-			if ig != jg {
-				return ig < jg
-			}
-			id, jd := strings.Count(items[i].rel, "/"), strings.Count(items[j].rel, "/")
-			if id != jd {
-				return id < jd
-			}
-			if len(items[i].rel) != len(items[j].rel) {
-				return len(items[i].rel) < len(items[j].rel)
-			}
-			return items[i].rel < items[j].rel
 		})
-	}
-	q.filterKey, q.filtered = b.String(), items
-	return items
-}
-
-// quickOpenGroup ranks base-name hits ahead of parent-directory hits, matching
-// the @-completion ordering.
-func quickOpenGroup(item quickOpenItem, name string) int {
-	if strings.Contains(strings.ToLower(item.name), name) {
-		return 0
-	}
-	return 1
+	}()
+	return q.filtered
 }
 
 func (a *App) acceptQuickOpen(item quickOpenItem, query quickOpenQuery) {
 	q := &a.quickOpen
 	q.open = false
+	q.cancelFilter()
 	a.openFile(q.root, item.path)
 	if query.line > 0 {
 		if d := a.currentFile(); d != nil && d.root == q.root && d.path == item.path {
@@ -334,6 +436,9 @@ func (a *App) quickOpenView(c *native.Context) {
 func (a *App) syncQuickOpenWindow(c *native.Context) {
 	q := &a.quickOpen
 	if !q.open {
+		if q.filterKey != "" {
+			q.cancelFilter()
+		}
 		if q.window != nil {
 			q.window.Destroy()
 		}
@@ -359,6 +464,7 @@ func (a *App) syncQuickOpenWindow(c *native.Context) {
 		}, func() {
 			q.window = nil
 			q.open = false
+			q.cancelFilter()
 			q.lineTarget = nil
 			if page := a.terminals[q.returnTerminal]; page != nil && a.activeTab == page.id {
 				page.focus = true
@@ -432,27 +538,34 @@ func (a *App) quickOpenPanel(c *native.Context) {
 				// current text instead of accepting the previous frame's result.
 				query := parseQuickQuery(k.Text())
 				items := a.quickOpenItems(query)
-				q.selected = min(max(q.selected, 0), max(len(items)-1, 0))
+				count := items.len()
+				q.selected = min(max(q.selected, 0), max(count-1, 0))
 				switch k.Key {
 				case native.KeyDown, native.KeyUp:
-					if len(items) > 0 {
+					if count > 0 {
 						delta := 1
 						if k.Key == native.KeyUp {
 							delta = -1
 						}
-						q.selected = (q.selected + delta + len(items)) % len(items)
+						q.selected = (q.selected + delta + count) % count
+						q.resultLimit = max(q.resultLimit, q.selected+1)
 						q.reveal = true
 					}
 					return true
 				case native.KeyEnter, native.KeyTab:
-					if len(items) > 0 {
-						a.acceptQuickOpen(items[q.selected], query)
+					if count > 0 {
+						a.acceptQuickOpen(items.item(q.selected), query)
+					} else if q.filterCancel != nil {
+						q.filterSubmit = &query
 					}
 					return true
 				}
 				return false
 			})
 			if lineMode(q.query) {
+				if q.filterKey != "" {
+					q.cancelFilter()
+				}
 				if input.Submitted() {
 					a.acceptGoToLine(q.query)
 				}
@@ -466,20 +579,36 @@ func (a *App) quickOpenPanel(c *native.Context) {
 			a.loadQuickOpenFiles(false)
 			query := parseQuickQuery(q.query)
 			items := a.quickOpenItems(query)
-			q.selected = min(max(q.selected, 0), max(len(items)-1, 0))
-			if input.Submitted() && len(items) > 0 {
-				a.acceptQuickOpen(items[q.selected], query)
+			count := items.len()
+			q.selected = min(max(q.selected, 0), max(count-1, 0))
+			submitted := input.Submitted()
+			if submitted && q.filterCancel != nil {
+				q.filterSubmit = &query
 			}
-			a.quickOpenStatus(c, query, len(items))
-			if len(items) > 0 {
+			if q.filterCancel == nil && q.filterSubmit != nil {
+				submitted = submitted || *q.filterSubmit == query
+				q.filterSubmit = nil
+			}
+			if submitted && count > 0 {
+				a.acceptQuickOpen(items.item(q.selected), query)
+				return
+			}
+			a.quickOpenStatus(c, query, count)
+			if count > 0 {
 				if strings.TrimSpace(query.name) == "" {
 					native.Text(c, "recently opened").FontSize(11).TextColor(t.TextMuted).Padding(0, 4)
 				}
-				q.list.Key = func(i int) any { return items[i].path }
-				list := native.List(c, &q.list, len(items), func(i int) {
-					a.quickOpenRow(c, items[i], i == q.selected, query)
+				q.resultLimit = max(q.resultLimit, quickOpenPageSize)
+				displayed := min(count, q.resultLimit)
+				q.list.Key = func(i int) any { return items.item(i).path }
+				list := native.List(c, &q.list, displayed, func(i int) {
+					a.quickOpenRow(c, items.item(i), i == q.selected, query)
 				}).FillWidth()
-				list.Height(min(height-top-140, float32(len(items))*quickOpenRowHeight+4))
+				list.Height(min(height-top-140, float32(displayed)*quickOpenRowHeight+4))
+				if _, last := q.list.Visible(); displayed < count && last >= displayed-5 {
+					q.resultLimit += quickOpenPageSize
+					c.Invalidate()
+				}
 				if q.reveal {
 					q.list.ScrollIntoView(q.selected)
 				}
@@ -505,6 +634,8 @@ func (a *App) quickOpenStatus(c *native.Context, query quickOpenQuery, count int
 				a.loadQuickOpenFiles(true)
 			}
 		})
+	case q.filterCancel != nil:
+		native.Text(c, "正在查找文件…").FontSize(12).TextColor(t.TextMuted)
 	case count == 0 && strings.TrimSpace(query.name) != "":
 		native.Text(c, "没有匹配的文件").FontSize(12).TextColor(t.TextMuted)
 	}

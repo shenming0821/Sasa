@@ -22,6 +22,7 @@ type editorState struct {
 	fileAction                                fileActionState
 	fileWorkers, gitWorkers, highlightWorkers chan struct{}
 	fileBackgroundWorkers                     chan struct{}
+	widthWorkers                              chan struct{}
 	tabs                                      []storage.Tab
 	folderSelectedTabs                        map[string]string
 	activeTab, activeWorkspace, rightTab      string
@@ -67,6 +68,8 @@ type workspacePage struct {
 	gitCancel                    context.CancelFunc
 	gitTime                      time.Time
 	gitFingerprint               string
+	gitRevision                  uint64
+	gitDirty                     bool
 	collapsed                    map[string]bool
 	rowHandles                   map[string]*native.Handle
 	focusPath                    string
@@ -130,11 +133,17 @@ type filePage struct {
 	pendingLocation                                                     *fileLocation
 	highlights                                                          []syntaxToken
 	highlightVersion                                                    uint64
+	highlightBuffer                                                     *native.TextBuffer
+	highlightBaseline                                                   editorHighlightBaseline
+	highlightVerification                                               context.CancelFunc
+	highlightRepair                                                     bool
 	highlightWindow                                                     editorHighlightWindow
 	highlighting                                                        bool
 	highlightCancel                                                     context.CancelFunc
 	modified                                                            bool
 	contentWidth                                                        float32
+	widthRequest                                                        *editorWidthRequest
+	widthCache                                                          editorWidthCache
 	checkedAt                                                           time.Time
 	focusOwner                                                          *native.Handle
 	saveAgain, saveForce, saveRecreate                                  bool
@@ -367,9 +376,8 @@ func (a *App) placeFilePreview(d *filePage, tab storage.Tab) {
 		}
 		a.cancelFileRead(old)
 		old.cancelFind()
-		if old.highlightCancel != nil {
-			old.highlightCancel()
-		}
+		old.cancelEditorHighlight()
+		old.cancelEditorWidth()
 		delete(a.files, id)
 		delete(a.tabHandles, id)
 		*a.tabByID(id) = tab
@@ -502,9 +510,9 @@ func (a *App) readFileThen(d *filePage, discard bool, place func() bool) {
 			}
 			d.file = f
 			d.cancelFind()
-			if d.highlightCancel != nil {
-				d.highlightCancel()
-			}
+			d.cancelEditorHighlight()
+			d.cancelEditorWidth()
+			d.highlightBaseline = editorHighlightBaseline{}
 			d.buffer = native.NewTextBuffer(f.Text)
 			d.savedText = f.Text
 			d.observed = d.buffer.Snapshot()
@@ -533,9 +541,7 @@ func (d *filePage) observe() {
 	if now.Version() == d.observed.Version() {
 		return
 	}
-	if d.highlightCancel != nil {
-		d.highlightCancel()
-	}
+	d.cancelEditorHighlight()
 	d.cancelFind()
 	if now.ByteLen() > editor.EditBytes && d.kind == "file" {
 		d.buffer.Restore(d.observed)
@@ -572,9 +578,7 @@ func (d *filePage) undoEdit(redo bool) {
 		return
 	}
 	d.cancelFind()
-	if d.highlightCancel != nil {
-		d.highlightCancel()
-	}
+	d.cancelEditorHighlight()
 	*to = append(*to, d.buffer.Snapshot())
 	n := len(*from) - 1
 	d.buffer.Restore((*from)[n])
@@ -737,9 +741,7 @@ func (a *App) checkFile(d *filePage) {
 			d.file = f
 			d.cancelFind()
 			d.savedText = f.Text
-			if d.highlightCancel != nil {
-				d.highlightCancel()
-			}
+			d.cancelEditorHighlight()
 			d.buffer.Set(f.Text)
 			d.observed = d.buffer.Snapshot()
 			d.modified = false
@@ -1010,9 +1012,8 @@ func (a *App) closeWorkspaceResources() {
 	for _, d := range a.files {
 		a.cancelFileRead(d)
 		d.cancelFind()
-		if d.highlightCancel != nil {
-			d.highlightCancel()
-		}
+		d.cancelEditorHighlight()
+		d.cancelEditorWidth()
 	}
 	for _, w := range a.workspaces {
 		if w.gitGenerateCancel != nil {
@@ -1045,6 +1046,7 @@ func (a *App) cancelPendingPreview(d *filePage) {
 func (a *App) cancelFileRead(d *filePage) {
 	a.cancelPendingPreview(d)
 	d.afterDiffRead = nil
+	d.gitReload = nil
 	d.checkPending = false
 	if d.readCancel != nil {
 		d.readCancel()
@@ -1079,6 +1081,8 @@ func (a *App) refreshGit(w *workspacePage) {
 	}
 	w.gitLoading = true
 	w.gitRefreshPending = false
+	dirty := w.gitDirty
+	w.gitDirty = false
 	a.refreshBranchCatalog(w.root)
 	ctx, cancel := a.projectContext(5 * time.Second)
 	w.gitContext, w.gitCancel = ctx, cancel
@@ -1088,18 +1092,19 @@ func (a *App) refreshGit(w *workspacePage) {
 		var remotes []string
 		var operation string
 		var historyRefs string
+		var revision string
 		err := ctx.Err()
 		if err == nil {
-			s, err = gitview.Read(ctx, w.root)
+			s, revision, err = gitview.ReadSnapshot(ctx, w.root)
 			if err == nil {
 				historyRefs, _ = gitview.HistoryRefsFingerprint(ctx, w.root)
 				remotes, _ = gitview.Remotes(ctx, w.root)
 				operation = gitview.InProgress(ctx, w.root)
 			}
 		}
-		a.update(func() {
+		a.updateIfChanged(func() bool {
 			if w.gitContext != ctx {
-				return
+				return false
 			}
 			w.gitContext, w.gitCancel = nil, nil
 			w.gitLoading = false
@@ -1109,27 +1114,32 @@ func (a *App) refreshGit(w *workspacePage) {
 				}
 			}()
 			if errors.Is(err, context.Canceled) {
-				return
+				return false
 			}
 			w.gitTime = time.Now()
 			if err != nil {
+				w.gitDirty = true
 				w.gitError = err.Error()
 				if d := a.currentFile(); d != nil && d.kind == "diff" && d.root == w.root && d.turnReview == nil {
 					d.err = err.Error()
 				}
-				return
+				return true
 			}
+			changed := dirty || w.gitFingerprint != revision || w.gitError != "" ||
+				w.gitOperation != operation || !slices.Equal(w.gitRemotes, remotes)
 			w.gitRemotes, w.gitOperation = remotes, operation
 			if historyRefs != "" && w.gitHistoryRefs != historyRefs {
 				w.gitHistoryRefs = historyRefs
 				w.invalidateGitHistory()
+				changed = true
 			}
-			a.applyGitStatus(w, s)
+			a.applyGitSnapshot(w, s, revision, dirty)
+			return changed || w.gitStatsFingerprint != revision && !time.Now().Before(w.gitStatsRetry)
 		})
 	})
 }
 
-func (a *App) applyGitStatus(w *workspacePage, status gitview.Status) {
+func (a *App) applyGitSnapshot(w *workspacePage, status gitview.Status, revision string, dirty bool) {
 	if w.git.Head != status.Head || w.git.Branch != status.Branch || w.git.Upstream != status.Upstream ||
 		w.git.Ahead != status.Ahead || w.git.Behind != status.Behind {
 		w.invalidateGitHistory()
@@ -1137,25 +1147,35 @@ func (a *App) applyGitStatus(w *workspacePage, status gitview.Status) {
 
 	w.gitError = ""
 	w.gitTime = time.Now()
-	w.gitFingerprint = fmt.Sprintf("%+v", status)
+	if !dirty && w.gitFingerprint == revision {
+		return
+	}
+	w.gitRevision++
+	w.gitFingerprint = revision
 	w.gitStatsFingerprint = ""
+	w.gitStatsRetry = time.Time{}
+	if !slices.Equal(w.git.Entries, status.Entries) {
+		w.gitChangesRows = nil
+	} else {
+		status.Entries = w.git.Entries
+	}
 	w.git = status
 	if d := a.currentFile(); d != nil && d.kind == "diff" && d.root == w.root && d.compare != "外部更改" && d.turnReview == nil && !strings.HasPrefix(d.compare, "提交 ") {
 		rel, _ := filepath.Rel(w.root, d.path)
-		found := false
 		for _, entry := range status.Entries {
 			if entry.Path == rel {
-				a.loadGitDiff(d, entry, d.compare == "已暂存")
-				found = true
-				break
+				staged := d.compare == "已暂存"
+				if d.loading {
+					d.gitReload = &gitDiffReload{entry, staged}
+				} else {
+					a.loadGitDiff(d, entry, staged)
+				}
+				return
 			}
 		}
-		if !found {
-			d.gitReview = nil
-			d.buffer = native.NewTextBuffer("没有差异")
-			d.file = editor.File{Path: d.path, Reason: "只读差异"}
-			d.loaded = true
-			d.err = ""
+		if d.gitReview != nil || d.loading || !d.loaded {
+			a.cancelFileRead(d)
+			a.gitSetDiffText(d, "没有差异", nil)
 		}
 	}
 }
@@ -1177,6 +1197,12 @@ func (a *App) openGitDiff(w *workspacePage, e gitview.Entry, staged bool) {
 	a.selectFile(d)
 	a.loadGitDiff(d, e, staged)
 }
+
+type gitDiffReload struct {
+	entry  gitview.Entry
+	staged bool
+}
+
 func (a *App) loadGitDiff(d *filePage, e gitview.Entry, staged bool) {
 	if d.loading || !a.canAsync() {
 		return
@@ -1197,6 +1223,10 @@ func (a *App) loadGitDiff(d *filePage, e gitview.Entry, staged bool) {
 			}
 			d.readContext, d.readCancel = nil, nil
 			d.loading = false
+			if pending := d.gitReload; pending != nil {
+				d.gitReload = nil
+				defer a.loadGitDiff(d, pending.entry, pending.staged)
+			}
 			if errors.Is(err, context.Canceled) {
 				return
 			}

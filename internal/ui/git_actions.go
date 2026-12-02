@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +47,9 @@ type gitWorkflow struct {
 	gitList            native.ListState
 	gitListRow         int
 	gitChangesScroll   native.ScrollState
+	gitChangesList     native.ListState
+	gitChangesRows     []gitChangeListRow
+	gitChangesLayout   [3]uint8
 	gitChangesPercent  float32
 	gitCommitSelection map[string]bool
 	gitCommitAnchor    string
@@ -75,6 +79,7 @@ type gitWorkflow struct {
 	gitStats                                       map[string]gitview.Review
 	gitStatsLoading                                bool
 	gitStatsFingerprint                            string
+	gitStatsRetry                                  time.Time
 	gitGenerating                                  bool
 	gitPreparing                                   bool
 	gitAfterSave                                   bool
@@ -85,6 +90,7 @@ type gitWorkflow struct {
 type gitDiffState struct {
 	gitConflict                           *gitConflictState
 	gitReview                             *gitview.Review
+	gitReload                             *gitDiffReload
 	gitHunk                               int
 	gitInitialCenter                      [2]bool
 	gitSplit                              bool
@@ -115,13 +121,16 @@ type gitDiffState struct {
 	gitCommitFile                         int
 	gitRows                               []diffCodeRow
 	gitPairs                              []diffCodePair
+	gitRuns                               []diffChangeRun
+	gitRunsReady                          bool
+	gitRunsGeneration                     uint64
 	gitOpenFolds                          map[int]bool
+	gitAppliedFolds                       map[int]bool
 	gitToggleFold                         *diffFold
 	gitFocusFold                          *diffFold
 	gitOpenLine                           bool
 	gitNote                               string
 	gitLeftHighlights, gitRightHighlights []syntaxToken
-	gitMidHover                           int // 1-based change index the pointer hovers, 0 none
 	gitMidGlow                            map[int]float32
 }
 
@@ -164,6 +173,8 @@ func (a *App) gitAction(w *workspacePage, label string, fn func(context.Context)
 		return
 	}
 	a.cancelGitRefresh(w)
+	w.gitRevision++
+	w.gitDirty = true
 	a.cancelGitHistory(w)
 	w.gitBusy, w.gitActionError, w.gitNotice = label, "", ""
 	indexOnly := isGitIndexAction(label)
@@ -171,13 +182,14 @@ func (a *App) gitAction(w *workspacePage, label string, fn func(context.Context)
 	a.runGitTaskContext(ctx, func() {
 		defer cancel()
 		var status gitview.Status
+		var revision string
 		var statusErr error
 		err := ctx.Err()
 		if err == nil {
 			err = fn(ctx)
 		}
 		if indexOnly {
-			status, statusErr = gitview.Read(ctx, w.root)
+			status, revision, statusErr = gitview.ReadSnapshot(ctx, w.root)
 		}
 		a.update(func() {
 			w.gitBusy = ""
@@ -197,7 +209,7 @@ func (a *App) gitAction(w *workspacePage, label string, fn func(context.Context)
 					w.gitError = statusErr.Error()
 					a.refreshGit(w)
 				} else {
-					a.applyGitStatus(w, status)
+					a.applyGitSnapshot(w, status, revision, true)
 				}
 				return
 			}
@@ -612,6 +624,9 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 	}
 	sameReview := previous != nil && review != nil && previous.Entry.Path == review.Entry.Path &&
 		previous.Patch == review.Patch && previous.BeforeText == review.BeforeText && previous.BeforeKnown == review.BeforeKnown
+	if sameReview && d.loaded && d.buffer != nil && maps.Equal(d.gitAppliedFolds, d.gitOpenFolds) {
+		return
+	}
 	if !sameReview {
 		d.gitSyntaxSources = nil
 		d.gitOpenFolds, d.gitToggleFold = nil, nil
@@ -628,9 +643,8 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 	if sameReview && d.loaded && d.buffer != nil && d.buffer.String() == text {
 		return
 	}
-	if d.highlightCancel != nil {
-		d.highlightCancel()
-	}
+	d.cancelEditorHighlight()
+	d.cancelEditorWidth()
 	d.contentWidth, d.highlightVersion = 0, 0
 	d.highlightWindow = editorHighlightWindow{}
 	d.gitLeftWidth, d.gitRightWidth = 0, 0
@@ -647,36 +661,38 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 }
 
 func (a *App) gitRefreshStats(w *workspacePage) {
-	if w.gitStatsLoading || w.gitStatsFingerprint == w.gitFingerprint || !a.canAsync() || w.gitBusy != "" {
+	if w.gitStatsLoading || w.gitLoading || w.gitStatsFingerprint == w.gitFingerprint ||
+		time.Now().Before(w.gitStatsRetry) || !a.canAsync() || w.gitBusy != "" {
 		return
 	}
 	w.gitStatsLoading = true
 	fingerprint := w.gitFingerprint
+	revision := w.gitRevision
 	entries := slices.Clone(w.git.Entries)
 	ctx, cancel := a.projectContext(10 * time.Second)
 	a.runGitTaskContext(ctx, func() {
 		defer cancel()
-		stats := map[string]gitview.Review{}
+		worktree, index, err := gitview.ChangeStats(ctx, w.root, entries)
+		stats := make(map[string]gitview.Review, len(worktree)+len(index))
 		for _, entry := range entries {
-			if ctx.Err() != nil || len(stats) >= 100 {
-				break
+			if entry.Submodule {
+				continue
 			}
-			for _, staged := range []bool{false, true} {
-				if staged && !entry.Staged() || !staged && !entry.Unstaged() {
-					continue
-				}
-				patch, err := gitview.Diff(ctx, w.root, entry, staged)
-				if err == nil {
-					// Keep counts only; storing every full patch would duplicate buffers.
-					review := gitview.ParsePatch(patch)
-					stats[gitKey(fmt.Sprint(staged), entry.Path)] = gitview.Review{Added: review.Added, Deleted: review.Deleted, Binary: review.Binary}
-				}
+			if stat, ok := worktree[entry.Path]; ok && entry.Unstaged() {
+				stats[gitKey("false", entry.Path)] = stat
+			}
+			if stat, ok := index[entry.Path]; ok && entry.Staged() {
+				stats[gitKey("true", entry.Path)] = stat
 			}
 		}
-		a.update(func() {
+		a.updateView(func() {
 			w.gitStatsLoading = false
-			if w.gitFingerprint == fingerprint {
-				w.gitStats, w.gitStatsFingerprint = stats, fingerprint
+			if w.gitRevision == revision && w.gitFingerprint == fingerprint {
+				if err == nil {
+					w.gitStats, w.gitStatsFingerprint = stats, fingerprint
+				} else {
+					w.gitStatsRetry = time.Now().Add(10 * time.Second)
+				}
 			}
 		})
 	})

@@ -73,7 +73,7 @@ func projectHistory(cwd, threadID string, turns []agent.HistoryTurn, limit bool)
 				continue
 			}
 			params, _ := json.Marshal(map[string]any{"threadId": threadID, "turnId": turn.ID, "item": raw})
-			s.apply((agent.Event{Method: "item/completed", Params: params}).ForDisplay())
+			s.apply((agent.Event{Method: "item/completed", Params: params}).ForDisplay(), nil)
 			if turn.Status == "inProgress" {
 				for _, m := range s.Messages {
 					if m.ID == item.ID && m.Tool != nil && m.Tool.Status == "inProgress" {
@@ -93,7 +93,7 @@ func projectHistory(cwd, threadID string, turns []agent.HistoryTurn, limit bool)
 			params, _ := json.Marshal(map[string]any{"threadId": threadID, "turn": map[string]any{
 				"id": turn.ID, "status": turn.Status, "error": turn.Error,
 			}})
-			s.apply(agent.Event{Method: "turn/completed", Params: params})
+			s.apply(agent.Event{Method: "turn/completed", Params: params}, nil)
 		}
 		if limit {
 			s.limitDisplay()

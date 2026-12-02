@@ -164,6 +164,10 @@ func (s *State) limitDisplay() {
 	for _, m := range s.Messages {
 		total += m.DisplayBytes()
 	}
+	s.limitDisplayBytes(total)
+}
+
+func (s *State) limitDisplayBytes(total int) {
 	if total <= MaxDisplayBytes && len(s.Messages) <= MaxMessages {
 		return
 	}

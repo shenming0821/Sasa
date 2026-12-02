@@ -58,20 +58,18 @@ func (a *App) sessionBackend() Backend {
 }
 
 func (s *session) accepts(e agent.Event) bool {
-	if e.Session.Agent == "" && (s.kind.Normalized() != agent.Codex || s.runtimeKey != "") {
+	return s.acceptsScope(e.Session) && (e.Generation == 0 || e.Generation == s.generation)
+}
+
+func (s *session) acceptsScope(key agent.SessionKey) bool {
+	if key.Agent == "" && (s.kind.Normalized() != agent.Codex || s.runtimeKey != "") {
 		return false
 	}
-	if e.Session.Agent != "" && (e.Session.Agent.Normalized() != s.kind.Normalized() || e.Session.Runtime != s.runtimeKey) {
+	if key.Agent != "" && (key.Agent.Normalized() != s.kind.Normalized() || key.Runtime != s.runtimeKey) {
 		return false
 	}
-	if e.Session.Runtime != "" && e.Session.Runtime != s.runtimeKey {
+	if key.Runtime != "" && key.Runtime != s.runtimeKey {
 		return false
 	}
-	if e.Session.SessionID != "" && e.Session.SessionID != s.State.ThreadID {
-		return false
-	}
-	if e.Generation != 0 && e.Generation != s.generation {
-		return false
-	}
-	return true
+	return key.SessionID == "" || key.SessionID == s.State.ThreadID
 }

@@ -1944,9 +1944,8 @@ func (a *App) finishCloseFile(d *filePage) {
 	if d.kind == "file" && !d.dirty() && !a.clearRecovery(d) {
 		return
 	}
-	if d.highlightCancel != nil {
-		d.highlightCancel()
-	}
+	d.cancelEditorHighlight()
+	d.cancelEditorWidth()
 	a.cancelFileRead(d)
 	d.cancelFind()
 	// When the file was opened by jumping from another tab, closing it

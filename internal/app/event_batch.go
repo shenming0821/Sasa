@@ -1,0 +1,65 @@
+package app
+
+import "github.com/shenming0821/Sasa/internal/agent"
+
+// EventBatch reuses the message lookup and display budget across consecutive
+// deltas on the UI thread. The caller owns the batch and does not edit the
+// messages between Apply calls.
+type EventBatch struct {
+	state        *State
+	items        map[string]*Message
+	displayBytes int
+}
+
+func (s *State) EventBatch() EventBatch {
+	return EventBatch{state: s}
+}
+
+func (b *EventBatch) Apply(event agent.Event) {
+	s := b.state
+	if len(event.ID) != 0 || !isStreamDelta(event.Method) {
+		b.items = nil
+		s.Apply(event)
+		return
+	}
+	if b.items == nil {
+		b.items = make(map[string]*Message, len(s.Messages))
+		b.displayBytes = 0
+		for _, message := range s.Messages {
+			if b.items[message.ID] == nil {
+				b.items[message.ID] = message
+			}
+			b.displayBytes += message.DisplayBytes()
+		}
+	}
+	s.apply(event, b)
+	if b.displayBytes > MaxDisplayBytes || len(s.Messages) > MaxMessages {
+		length := len(s.Messages)
+		s.limitDisplayBytes(b.displayBytes)
+		if len(s.Messages) != length {
+			b.items = nil
+		}
+	}
+}
+
+func isStreamDelta(method string) bool {
+	switch method {
+	case "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
+		return true
+	}
+	return false
+}
+
+func (s *State) streamItem(id, role string, batch *EventBatch) *Message {
+	if batch == nil {
+		return s.item(id, role)
+	}
+	if message := batch.items[id]; message != nil {
+		return message
+	}
+	message := &Message{ID: id, Role: role}
+	s.Messages = append(s.Messages, message)
+	batch.items[id] = message
+	batch.displayBytes += message.DisplayBytes()
+	return message
+}

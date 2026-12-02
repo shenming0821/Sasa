@@ -24,6 +24,9 @@ func (d *eventDelivery) immediate(event agent.Event) bool {
 	switch event.Method {
 	case "turn/started", "turn/completed", "sasa/disconnected", "sasa/eventGap", "serverRequest/resolved", "error":
 		return true
+	case "item/agentMessage/delta", "item/plan/delta", "item/started", "item/completed":
+	default:
+		return false
 	}
 	var p struct {
 		ThreadID string `json:"threadId"`
