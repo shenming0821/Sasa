@@ -179,6 +179,41 @@ func TestCompletedTurnSurvivesForcedProcessCleanup(t *testing.T) {
 	}
 }
 
+func TestUnrelatedResultsDoNotFinishCurrentTurn(t *testing.T) {
+	for _, prompt := range []string{"notification-before-result", "notification-before-legacy-result"} {
+		t.Run(prompt, func(t *testing.T) {
+			client, cwd := persistentFixture(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			thread, err := client.StartThread(ctx, cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := thread.Thread.ID
+			if _, err := client.Send(ctx, id, prompt); err != nil {
+				t.Fatal(err)
+			}
+			if turn := waitTerminal(t, client, id); turn.Status != "completed" {
+				t.Fatalf("unrelated result closed the turn: %+v", turn)
+			}
+			first := idleExecution(t, client, id)
+			page, err := client.ListTurns(ctx, id, nil)
+			if err != nil || len(page.Data) != 1 || len(page.Data[0].Items) != 2 {
+				t.Fatalf("owned reply missing from history: %+v, err=%v", page, err)
+			}
+			if _, err := client.Send(ctx, id, "follow-up"); err != nil {
+				t.Fatal(err)
+			}
+			if turn := waitTerminal(t, client, id); turn.Status != "completed" {
+				t.Fatalf("follow-up did not complete: %+v", turn)
+			}
+			if idleExecution(t, client, id).process != first.process {
+				t.Fatal("unrelated result closed the reusable process")
+			}
+		})
+	}
+}
+
 func idleExecution(t *testing.T, client *Client, id string) *execution {
 	t.Helper()
 	client.mu.Lock()

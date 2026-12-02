@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -112,6 +113,7 @@ type frame struct {
 	RequestID  string          `json:"request_id"`
 	Request    json.RawMessage `json:"request"`
 	Response   controlReply    `json:"response"`
+	Origin     messageOrigin   `json:"origin"`
 	Message    struct {
 		ID      string        `json:"id"`
 		Role    string        `json:"role"`
@@ -130,16 +132,45 @@ type frame struct {
 			PartialJSON string `json:"partial_json"`
 		} `json:"delta"`
 	} `json:"event"`
-	IsError        bool     `json:"is_error"`
-	TerminalReason string   `json:"terminal_reason"`
-	Result         string   `json:"result"`
-	Errors         []string `json:"errors"`
-	TaskID         string   `json:"task_id"`
-	ToolUseID      string   `json:"tool_use_id"`
-	Status         string   `json:"status"`
-	Summary        string   `json:"summary"`
-	Model          string   `json:"model"`
-	Version        string   `json:"claude_code_version"`
+	IsError          bool     `json:"is_error"`
+	TerminalReason   string   `json:"terminal_reason"`
+	StopReason       string   `json:"stop_reason"`
+	NumTurns         *int     `json:"num_turns"`
+	UserMessageUUID  string   `json:"user_message_uuid"`
+	UserMessageUUIDs []string `json:"user_message_uuids"`
+	Result           string   `json:"result"`
+	Errors           []string `json:"errors"`
+	TaskID           string   `json:"task_id"`
+	ToolUseID        string   `json:"tool_use_id"`
+	Status           string   `json:"status"`
+	Summary          string   `json:"summary"`
+	Model            string   `json:"model"`
+	Version          string   `json:"claude_code_version"`
+}
+
+type messageOrigin struct {
+	Kind string `json:"kind"`
+}
+
+func (message frame) completesTurn() bool {
+	return message.Subtype == "success" && !message.IsError &&
+		(message.TerminalReason == "completed" || message.TerminalReason == "" && message.StopReason == "end_turn")
+}
+
+func (message frame) belongsToInput(uuid string) bool {
+	if message.Origin.Kind == "task-notification" || message.ParentTool != "" {
+		return false
+	}
+	if len(message.UserMessageUUIDs) > 0 {
+		return slices.Contains(message.UserMessageUUIDs, uuid)
+	}
+	return message.UserMessageUUID == "" || message.UserMessageUUID == uuid
+}
+
+func (message frame) emptyUnboundSuccess() bool {
+	return message.Subtype == "success" && !message.IsError && message.NumTurns != nil && *message.NumTurns == 0 &&
+		message.TerminalReason == "" && message.StopReason == "" && message.Result == "" &&
+		message.UserMessageUUID == "" && len(message.UserMessageUUIDs) == 0
 }
 
 func (message *frame) UnmarshalJSON(raw []byte) error {
@@ -466,11 +497,14 @@ reading:
 			}
 			if message.Type == "result" {
 				r.mu.Lock()
-				if r.result == nil {
-					copy := message
-					r.result = &copy
+				if !r.userAttempted || r.result != nil || !message.belongsToInput(r.identity.UserUUID) ||
+					!r.localCommand && message.emptyUnboundSuccess() {
+					r.mu.Unlock()
+					continue
 				}
-				ordinary := !r.localCommand && !r.interrupted && len(r.background) == 0 && message.Subtype == "success" && !message.IsError && message.TerminalReason == "completed" && r.problem == nil
+				copy := message
+				r.result = &copy
+				ordinary := !r.localCommand && !r.interrupted && len(r.background) == 0 && message.completesTurn() && r.problem == nil
 				r.reusable = ordinary
 				r.mu.Unlock()
 				if ordinary {
@@ -752,7 +786,7 @@ func (r *execution) finishTurn(exitErr error) {
 		switch {
 		case result.TerminalReason == "interrupted" || result.Subtype == "error_interrupted" || acknowledged && (result.TerminalReason == "aborted_tools" || result.TerminalReason == "aborted_streaming"):
 			status = "interrupted"
-		case result.Subtype == "success" && !result.IsError && result.TerminalReason == "completed":
+		case result.completesTurn():
 			// The result closes the turn. Reaping the CLI and its remaining
 			// background tools can subsequently produce a signal exit.
 			status = "completed"

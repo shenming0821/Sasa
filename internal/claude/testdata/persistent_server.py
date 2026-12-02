@@ -39,13 +39,17 @@ def record(value):
         file.write(json.dumps(value) + "\n")
 
 
-def complete(status="completed"):
+def complete(status="completed", legacy=False):
     value = {"type": "assistant", "uuid": str(uuid.uuid4()), "session_id": session_id,
              "message": {"id": str(uuid.uuid4()), "role": "assistant", "content": [{"type": "text", "text": prompt}]}}
     record(value)
     emit(value)
-    emit({"type": "result", "subtype": "success" if status == "completed" else "error_during_execution",
-          "is_error": status != "completed", "terminal_reason": status, "session_id": session_id})
+    result = {"type": "result", "subtype": "success" if status == "completed" else "error_during_execution",
+              "is_error": status != "completed", "terminal_reason": status, "session_id": session_id}
+    if legacy:
+        del result["terminal_reason"]
+        result.update(stop_reason="end_turn", user_message_uuid=user_id)
+    emit(result)
 
 
 for line in sys.stdin:
@@ -85,6 +89,14 @@ for line in sys.stdin:
                 "type": "message_start", "message": {"id": user_id}}})
         elif prompt == "exit":
             break
+        elif prompt in ("notification-before-result", "notification-before-legacy-result"):
+            result = {"type": "result", "subtype": "success", "is_error": False, "session_id": session_id}
+            emit({**result, "num_turns": 0, "stop_reason": None, "result": "",
+                  "origin": {"kind": "task-notification", "producer": "session-task"}})
+            emit({**result, "num_turns": 0, "stop_reason": None, "result": ""})
+            emit({**result, "terminal_reason": "completed", "user_message_uuids": ["another-prompt"]})
+            complete(legacy=prompt == "notification-before-legacy-result")
+            emit({**result, "terminal_reason": "completed", "origin": {"kind": "task-notification"}})
         elif prompt == "background-result-before-exit":
             while not Path("finish-background-turn").exists():
                 time.sleep(0.01)

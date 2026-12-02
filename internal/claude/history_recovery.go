@@ -29,9 +29,10 @@ func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.Hi
 		return saved
 	}
 	tail := chain[len(chain)-1]
-	if saved.LastUUID == "" && tail.Type == "user" && tail.UUID == saved.UserUUID && len(turns[len(turns)-1].Items) == 1 {
-		// The saved process ended after Claude recorded the input, with no
-		// response or tool items in this turn. Keep the input in history.
+	lastTurn := turns[len(turns)-1]
+	if saved.LastUUID == "" && tail.Type == "user" && tail.UUID == saved.UserUUID && len(lastTurn.Items) == 1 ||
+		endedAfterToolResults(lastTurn, tail, saved.LastUUID) {
+		// The process is gone and the verified history ends before a final reply.
 		saved.Status = "interrupted"
 	}
 	if tail.UUID == saved.LastUUID && tail.Type == "assistant" && !tail.APIError &&
@@ -39,6 +40,52 @@ func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.Hi
 		saved.Status = "completed"
 	}
 	return saved
+}
+
+func endedAfterToolResults(turn agent.HistoryTurn, tail transcriptEntry, lastAssistant string) bool {
+	if lastAssistant == "" || tail.Type != "user" || tail.Parent != lastAssistant {
+		return false
+	}
+	var results []contentBlock
+	if json.Unmarshal(tail.Message.Content, &results) != nil || len(results) == 0 {
+		return false
+	}
+	for _, block := range results {
+		if block.Type != "tool_result" || block.ToolUseID == "" {
+			return false
+		}
+	}
+	// A background tool's initial acknowledgement is not its terminal result.
+	tools := map[string]string{}
+	for _, raw := range turn.Items {
+		var item struct {
+			ID, Type, Status string
+			Arguments        struct {
+				Background bool `json:"run_in_background"`
+			}
+		}
+		if json.Unmarshal(raw, &item) != nil {
+			return false
+		}
+		if item.Type != "commandExecution" && item.Type != "dynamicToolCall" {
+			continue
+		}
+		if item.Arguments.Background {
+			return false
+		}
+		tools[item.ID] = item.Status
+	}
+	for _, result := range results {
+		if _, ok := tools[result.ToolUseID]; !ok {
+			return false
+		}
+	}
+	for _, status := range tools {
+		if status != "completed" && status != "failed" {
+			return false
+		}
+	}
+	return true
 }
 
 // The conversation chain ends at the last message. Claude can record its Stop

@@ -139,3 +139,49 @@ func TestRecoverInterruptedPromptWithoutReplayingIt(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverInterruptedTurnWithSettledTools(t *testing.T) {
+	const transcript = `{"type":"user","uuid":"input","message":{"content":"question"}}
+{"type":"assistant","uuid":"tool-use","parentUuid":"input","message":{"id":"response","stop_reason":"tool_use","content":[{"type":"tool_use","id":"tool","name":"Bash","input":{"command":"fixture"}}]}}
+{"type":"user","uuid":"tool-result","parentUuid":"tool-use","message":{"content":[{"type":"tool_result","tool_use_id":"tool","content":"done"}]}}
+{"type":"api-request"}
+`
+	for _, tc := range []struct {
+		name, raw     string
+		lastAssistant string
+		wantIdle      bool
+	}{
+		{name: "settled foreground tool", raw: transcript, lastAssistant: "tool-use", wantIdle: true},
+		{name: "foreground tool missing a result", lastAssistant: "tool-use", raw: strings.Replace(transcript, `"command":"fixture"}}]`, `"command":"fixture"}},{"type":"tool_use","id":"unsettled","name":"Bash","input":{}}]`, 1)},
+		{name: "background acknowledgement", lastAssistant: "tool-use", raw: strings.Replace(transcript, `"command":"fixture"`, `"command":"fixture","run_in_background":true`, 1)},
+		{name: "tail belongs to a different reply", raw: transcript, lastAssistant: "different-tool-use"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, saved, path := localCommandTestSession(t)
+			saved.Turns[0] = checkpoint{ID: "turn", UserUUID: "input", Status: "unknown", LastUUID: tc.lastAssistant}
+			raw := []byte(tc.raw)
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			saved.Digest = digest(raw)
+			ctx := context.Background()
+			resumed, err := client.ResumeThread(ctx, saved.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantIdle {
+				if resumed.ThreadMeta.Status.Type != "notLoaded" || saved.Turns[0].Status != "unknown" {
+					t.Fatalf("unconfirmed tool state was unlocked: %+v, %+v", resumed.ThreadMeta, saved.Turns[0])
+				}
+				return
+			}
+			page, err := client.ListTurns(ctx, saved.ID, nil)
+			if err != nil || len(page.Data) != 1 || page.Data[0].Status != "interrupted" || len(page.Data[0].Items) != 3 {
+				t.Fatalf("interrupted turn or its tool result was lost: %+v, err=%v", page, err)
+			}
+			if resumed.ThreadMeta.Status.Type != "idle" {
+				t.Fatal("interrupted turn still blocks the session")
+			}
+		})
+	}
+}

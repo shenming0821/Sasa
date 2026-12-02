@@ -36,10 +36,8 @@ type transcriptEntry struct {
 	Level          string          `json:"level"`
 	ToolUseResult  json.RawMessage `json:"toolUseResult"`
 	APIError       bool            `json:"isApiErrorMessage"`
-	Origin         struct {
-		Kind string `json:"kind"`
-	} `json:"origin"`
-	CommandRun struct {
+	Origin         messageOrigin   `json:"origin"`
+	CommandRun     struct {
 		Command string `json:"command"`
 		Args    string `json:"args"`
 	} `json:"commandRun"`
