@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +29,9 @@ func TestEditorFileMenusAndRename(t *testing.T) {
 		for _, item := range []string{"复制路径", "复制相对路径"} {
 			if err := tester.RightClick(label); err != nil {
 				t.Fatal(err)
+			}
+			if slices.Contains(tester.Menu(), "复制路径和行号") {
+				t.Fatal("menu still offers line copying", label)
 			}
 			for _, action := range []string{"复制路径", "复制相对路径", "重命名", "删除"} {
 				if !slices.Contains(tester.Menu(), action) {
@@ -91,41 +93,7 @@ func TestEditorFileMenusAndRename(t *testing.T) {
 	p4Wait(t, tester, queue, func() bool { return a.currentFile().loaded })
 }
 
-func TestEditorCopyPathWithLineNumber(t *testing.T) {
-	a, queue, root := p4App(t)
-	a.historyOpen, a.rightTab = true, "files"
-	path := filepath.Join(root, "README.md")
-	a.openFile(root, path)
-	tester := native.NewTester(a.view, 1280, 800)
-	page := a.currentFile()
-	p4Wait(t, tester, queue, func() bool {
-		return page.loaded && !page.checking && len(a.workspace(root).children[root]) > 0
-	})
-	var copied string
-	a.fileAction.copy = func(text string) error { copied = text; return nil }
-	r, ok := tester.Find("文件内容 " + path)
-	if !ok {
-		t.Fatal("editor area not found")
-	}
-	for _, line := range []int{2, 1} {
-		tester.RightClickAt(r.X+24, r.Y+8+float32(line-1)*20+10)
-		if err := tester.ChooseMenuItem("复制路径和行号"); err != nil {
-			t.Fatal(err, tester.Menu())
-		}
-		if want := fmt.Sprintf("%s:%d", path, line); copied != want {
-			t.Fatalf("copied %q, want %q", copied, want)
-		}
-	}
-	if err := tester.RightClick("文件树 " + path); err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(tester.Menu(), "复制路径和行号") {
-		t.Fatal("file tree menu offered a line copy")
-	}
-	tester.CloseMenu()
-}
-
-func TestEditorDiffCopyPathWithLineNumber(t *testing.T) {
+func TestEditorDiffCopiesPathWithoutLineNumber(t *testing.T) {
 	a, queue, root := p4App(t)
 	path := filepath.Join(root, "file.go")
 	if err := os.WriteFile(path, []byte("ctx1\nadd1\nctx3\n"), 0600); err != nil {
@@ -147,29 +115,16 @@ func TestEditorDiffCopyPathWithLineNumber(t *testing.T) {
 	if !ok {
 		t.Fatal("diff area not found")
 	}
-	// 行序：hunk 头、ctx1(next=1)、del(old=2)、add1(next=2)、ctx3(next=3)、tail(next=4)
-	for _, tc := range []struct {
-		row, want int
-	}{
-		{3, 2}, // 新增行取新文件行号
-		{2, 2}, // 删除行取旧文件行号
-		{1, 1}, // 上下文行
-	} {
-		tester.RightClickAt(r.X+24, r.Y+8+float32(tc.row)*20+10)
-		if err := tester.ChooseMenuItem("复制路径和行号"); err != nil {
-			t.Fatalf("row %d: %v menu=%v", tc.row, err, tester.Menu())
-		}
-		if want := fmt.Sprintf("%s:%d", path, tc.want); copied != want {
-			t.Fatalf("row %d copied %q, want %q", tc.row, copied, want)
-		}
-	}
-	// 合成路径（提交视图）不提供行号项
-	d.path = filepath.Join(root, "提交 abc12345")
-	tester.RightClickAt(r.X+24, r.Y+8+10)
+	tester.RightClickAt(r.X+24, r.Y+8+3*20+10)
 	if slices.Contains(tester.Menu(), "复制路径和行号") {
-		t.Fatal("synthetic diff path offered a line copy")
+		t.Fatal("diff menu still offers line copying")
 	}
-	tester.CloseMenu()
+	if err := tester.ChooseMenuItem("复制路径"); err != nil {
+		t.Fatal(err, tester.Menu())
+	}
+	if copied != path {
+		t.Fatalf("copied %q, want %q", copied, path)
+	}
 }
 
 func TestEditorRenameDirectoryPreservesDraftAndRecovery(t *testing.T) {
