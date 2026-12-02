@@ -115,6 +115,12 @@ func TestDelegationTimelineRestoredCardDetailsAndActions(t *testing.T) {
 	if !cardFound || !nextFound || card.Y+card.H > next.Y {
 		t.Fatalf("card is not above the next turn: card=%+v next=%+v", card, next)
 	}
+	if err := tester.RightClick("委派任务 找出漏测场景"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.ChooseMenuItem("复制Agent ID"); err != nil || tester.Clipboard() != completed.ID {
+		t.Fatalf("copy Agent ID: %q (%v)", tester.Clipboard(), err)
+	}
 	if err := tester.Click("委派调用详情 找出漏测场景"); err != nil {
 		t.Fatal(err)
 	}

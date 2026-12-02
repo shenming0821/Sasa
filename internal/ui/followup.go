@@ -38,13 +38,9 @@ func (a *App) enqueueInput(text string, images []attachment.Image) {
 	if _, ok := a.sessionBackend().(agent.TurnSteerer); ok && a.State.Busy && a.usesActiveOptions(pending.Options) {
 		pending.TurnID = a.State.TurnID
 	}
-	a.pendingInputs = append(a.pendingInputs, pending)
-	a.restorePendingMessages()
 	draft, draftImages := a.State.Draft, a.State.DraftImages
 	a.State.Draft, a.State.DraftImages = "", nil
-	if err := a.persist(); err != nil {
-		a.pendingInputs = a.pendingInputs[:len(a.pendingInputs)-1]
-		a.removeInputMessage(pending.ID)
+	if err := a.savePendingInput(pending); err != nil {
 		a.State.Draft, a.State.DraftImages = draft, draftImages
 		a.State.Error = "消息未能保存，本次未发送：" + err.Error()
 		return
@@ -52,6 +48,17 @@ func (a *App) enqueueInput(text string, images []attachment.Image) {
 	a.list.FollowEnd = true
 	a.scrollToLatest()
 	a.drainInputs()
+}
+
+func (a *App) savePendingInput(pending storage.PendingInput) error {
+	a.pendingInputs = append(a.pendingInputs, pending)
+	a.restorePendingMessages()
+	if err := a.persist(); err != nil {
+		a.pendingInputs = a.pendingInputs[:len(a.pendingInputs)-1]
+		a.removeInputMessage(pending.ID)
+		return err
+	}
+	return nil
 }
 
 func (a *App) restorePendingMessages() {
@@ -167,6 +174,9 @@ func (a *App) settleInputsFromHistory(turns []agent.HistoryTurn) error {
 			continue
 		}
 		pending.Status, pending.Error, pending.TurnID = "paused", "", ""
+		if pending.Delegated || pending.AgentMail {
+			pending.Status = "queued"
+		}
 		for _, message := range a.State.Messages {
 			if message.ID == pending.ID && message.NativeID == "" {
 				message.TurnID = ""
@@ -191,17 +201,31 @@ func (a *App) usesActiveOptions(options agent.TurnOptions) bool {
 }
 
 func (a *App) drainInputs() {
-	if a.edit != nil || a.followupSending || !a.canComposeTask() {
+	if a.edit != nil || a.followupSending {
 		return
 	}
 	index := 0
-	for index < len(a.pendingInputs) && a.pendingInputs[index].Status == "accepted" {
+	for index < len(a.pendingInputs) && (a.pendingInputs[index].Status == "accepted" ||
+		a.State.Busy && a.pendingInputs[index].Status == "starting" ||
+		a.pendingInputs[index].AgentMail && a.pendingInputs[index].Status == "failed") {
 		index++
 	}
 	if index >= len(a.pendingInputs) || a.pendingInputs[index].Status != "queued" {
 		return
 	}
 	pending := a.pendingInputs[index]
+	if pending.Delegated || pending.AgentMail {
+		if task, active := a.activeDelegation(); pending.Delegated &&
+			(!active || task.CancelRequested || task.CleanupTurnStatus != "" || task.ChildThread != a.State.ThreadID) {
+			return
+		}
+		previous := a.delegationDispatch
+		a.delegationDispatch = true
+		defer func() { a.delegationDispatch = previous }()
+	}
+	if !a.canComposeTask() {
+		return
+	}
 	if !a.State.Busy {
 		if a.snapshotPending || a.State.NeedsSnapshot || a.State.Incomplete {
 			return
@@ -214,12 +238,27 @@ func (a *App) drainInputs() {
 			}
 			a.completion.chosen[skill.Name] = skill
 		}
-		a.pendingInputs = slices.Delete(a.pendingInputs, index, index+1)
+		if pending.Delegated || pending.AgentMail {
+			a.pendingInputs[index].Status = "starting"
+			a.pendingInputs[index].TurnID = a.State.TurnID
+		} else {
+			a.pendingInputs = slices.Delete(a.pendingInputs, index, index+1)
+		}
 		a.sendInputForMessage(pending.Text, pending.Images, false, pending.ID, pending.Options)
 		a.State.Draft, a.State.DraftImages = draft, images
 		if a.State.Sequence == sequence || !a.State.Busy {
-			pending.Status, pending.Error = "failed", a.State.Error
-			a.pendingInputs = append([]storage.PendingInput{pending}, a.pendingInputs...)
+			if pending.Delegated || pending.AgentMail {
+				if a.State.Sequence == sequence {
+					if pending.Delegated {
+						a.delegatedSubmissionFailed(true)
+					} else {
+						a.failQueuedDelegatedInputs()
+					}
+				}
+			} else {
+				pending.Status, pending.Error = "failed", a.State.Error
+				a.pendingInputs = append([]storage.PendingInput{pending}, a.pendingInputs...)
+			}
 		}
 		return
 	}
@@ -228,7 +267,8 @@ func (a *App) drainInputs() {
 	}
 	sender, ok := a.sessionBackend().(agent.TurnSteerer)
 	if !ok || !a.usesActiveOptions(pending.Options) ||
-		a.State.TurnID == "" || a.submitCancel != nil || a.State.PendingSubmission() != nil {
+		a.State.TurnID == "" || a.submitCancel != nil || a.State.PendingSubmission() != nil ||
+		(pending.Delegated || pending.AgentMail) && (pending.TurnID != a.State.TurnID || len(a.State.PendingInteractions()) != 0) {
 		return
 	}
 	threadID, turnID := a.State.ThreadID, a.State.TurnID
@@ -243,6 +283,9 @@ func (a *App) drainInputs() {
 	}
 	if err := a.persist(); err != nil {
 		a.pendingInputs[index].Status, a.pendingInputs[index].Error = "failed", "消息未能保存，本次未发送："+err.Error()
+		if pending.Delegated || pending.AgentMail {
+			a.pendingInputs[index].Status, a.pendingInputs[index].TurnID = "queued", ""
+		}
 		return
 	}
 	a.followupSending = true
@@ -265,6 +308,11 @@ func (a *App) drainInputs() {
 				var rejected *agent.RPCError
 				if errors.As(err, &rejected) {
 					status = "failed"
+					if pending.Delegated || pending.AgentMail {
+						// A rejected steer did not submit input. Deliver it in a new turn.
+						status = "queued"
+						a.pendingInputs[index].TurnID = ""
+					}
 				}
 				a.pendingInputs[index].Status, a.pendingInputs[index].Error = status, err.Error()
 			}
@@ -272,6 +320,9 @@ func (a *App) drainInputs() {
 			a.reconcileInputDelivery()
 			a.reconcileIfNeeded()
 			a.drainInputs()
+			if pending.Delegated || pending.AgentMail {
+				a.application().progressDelegations()
+			}
 		})
 	}()
 }

@@ -99,9 +99,6 @@ func (a *App) threadLaunch() agent.ThreadLaunch {
 		if task.Child == a.id {
 			launch := state.server.Launch(a.id)
 			launch.Delegated, launch.ReadOnly = true, task.ReadOnly
-			if task.Role != "" && task.Role != "general" {
-				launch.Instructions += "\nYour role for this delegated task is " + task.Role + "."
-			}
 			return launch
 		}
 		hasTasks = hasTasks || task.Parent == a.id
@@ -322,6 +319,18 @@ func (a *App) callDelegation(ctx context.Context, owner int, tool string, args j
 		})
 	case "task_question":
 		return a.callDelegationQuestion(ctx, owner, args)
+	case "task_send":
+		return a.callDelegationSend(ctx, owner, args)
+	case "task_messages":
+		return a.callDelegationInbox(ctx, owner, args)
+	case "task_agents":
+		return delegationOnUI(ctx, a, func() ([]delegationPeer, error) {
+			caller, err := a.delegationCaller(owner)
+			if err != nil {
+				return nil, err
+			}
+			return a.delegationPeers(caller), nil
+		})
 	}
 	return nil, fmt.Errorf("未知委派工具")
 }
@@ -610,6 +619,9 @@ func (a *App) startDelegatedSession(task delegation.Task, prompt string, options
 	}
 	a.sessions = append(a.sessions, child)
 	bound := a.forSession(child)
+	if task.Role != "" && task.Role != "general" {
+		prompt = "Your role for this delegated task is " + task.Role + ".\n\n" + prompt
+	}
 	child.delegationDispatch = true
 	bound.sendInputForMessage(prompt, nil, false, "", options)
 	child.delegationDispatch = false
@@ -712,7 +724,9 @@ func (a *App) cancelDelegation(task delegation.Task) (delegation.Task, error) {
 		return task, a.saveDelegation(task)
 	}
 	if child != nil && !child.State.Busy && task.BranchStatus != "" {
-		a.forSession(child).cancelOwnedDelegations()
+		bound := a.forSession(child)
+		bound.cancelOwnedDelegations()
+		bound.failQueuedDelegatedInputs()
 		a.finishDelegation(task, delegation.Interrupted, task.Summary)
 		current, _ := a.findDelegation(task.ID)
 		return current, nil
@@ -766,6 +780,14 @@ func (a *App) delegationDepth(task delegation.Task) int {
 }
 
 func (a *App) settleDelegationBranch(task delegation.Task) {
+	if child := a.findDelegationSession(task.Child); task.BranchStatus == delegation.Completed &&
+		!task.CancelRequested && child != nil && child.hasDelegatedInputs() {
+		task.Status = delegation.Running
+		if current, ok := a.findDelegation(task.ID); !ok || current != task {
+			_ = a.saveDelegation(task)
+		}
+		return
+	}
 	for _, child := range a.delegation.tasks {
 		if task.Child == 0 || child.Parent != task.Child || child.ParentThread != task.ChildThread {
 			continue
@@ -879,6 +901,14 @@ func (a *App) settleDelegatedTurn(task delegation.Task, status string) {
 	default:
 		return
 	}
+	a.confirmDelegatedInput(task.ChildTurn)
+	a.settleInputs()
+	if status == delegation.Interrupted && !task.CancelRequested && a.agentInterruptPending(task.ChildTurn) {
+		task.BranchStatus = delegation.Completed
+		task.Status, task.Summary = delegation.Running, ""
+		_ = a.application().saveDelegation(task)
+		return
+	}
 	if task.Runtime == agent.Codex && (status == "interrupted" || task.Status == delegation.Cancelling) {
 		if _, err := a.stopDelegatedTerminals(task, status); err != nil {
 			a.State.Error = "停止后台命令失败：" + err.Error()
@@ -932,6 +962,9 @@ func (a *App) stopDelegatedTerminals(task delegation.Task, status string) (deleg
 }
 
 func (a *App) finishDelegatedTurn(task delegation.Task, status string) {
+	if status != delegation.Completed || task.CancelRequested {
+		a.failQueuedDelegatedInputs()
+	}
 	if status == delegation.Interrupted && !a.open && !a.sideVisible {
 		a.stopOnClose = true
 	}
@@ -952,6 +985,7 @@ func (a *App) delegatedSubmissionFailed(confirmedUnsent bool) {
 		return
 	}
 	if confirmedUnsent && !a.State.Disconnected {
+		a.failQueuedDelegatedInputs()
 		status := delegation.Failed
 		if task.Status == delegation.Cancelling {
 			status = delegation.Interrupted
@@ -964,11 +998,25 @@ func (a *App) delegatedSubmissionFailed(confirmedUnsent bool) {
 }
 
 func (a *App) recoverDelegatedTurns(turns []agent.HistoryTurn) {
-	if task, ok := a.activeDelegation(); ok && task.Status == delegation.Unknown && task.CleanupTurnStatus == "" {
+	task, active := a.activeDelegation()
+	if !active {
+		if followup, _ := a.recoverDelegatedInput(turns, ""); followup != "" {
+			a.confirmDelegatedInput(followup)
+		}
+	}
+	if active && (task.Status == delegation.Unknown || task.BranchStatus != "") && task.CleanupTurnStatus == "" {
 		if task.ChildThread == "" {
 			task.ChildThread = a.State.ThreadID
 		}
 		if task.ChildThread == a.State.ThreadID {
+			if followup, pending := a.recoverDelegatedInput(turns, task.ChildTurn); pending {
+				if followup == "" {
+					task.Status, task.Summary = delegation.Unknown, "补充消息的原生轮次待核验。"
+					_ = a.application().saveDelegation(task)
+					return
+				}
+				task.ChildTurn = followup
+			}
 			for _, turn := range turns {
 				if turn.ID == task.ChildTurn || (task.ChildTurn == "" && !turnIsUnknown(turn) && len(turns) == 1) {
 					task.ChildTurn = turn.ID
@@ -1004,6 +1052,15 @@ func (a *App) progressDelegations() {
 	if a.delegation == nil || a.quitting || a.quitStopping || a.win == nil && a.dispatch == nil {
 		return
 	}
+	for _, target := range a.sessions {
+		if target.hasAgentMail() {
+			if !target.loaded {
+				a.recoverDelegationSession(target)
+			} else {
+				a.forSession(target).drainInputs()
+			}
+		}
+	}
 	for _, task := range a.delegation.tasks {
 		if task.Status == delegation.Unknown {
 			a.recoverDelegationSession(a.findDelegationSession(task.Child))
@@ -1026,7 +1083,7 @@ func (a *App) progressDelegations() {
 			continue
 		}
 		parent.delegationDispatch = true
-		if task.Delivery == "pending" && bound.canSubmitTask() && len(parent.pendingInputs) == 0 {
+		if task.Delivery == "pending" && bound.canSubmitTask() && !parent.hasBlockingInputs() {
 			a.sendDelegationNotice(bound, task)
 		}
 		parent.delegationDispatch = false
@@ -1038,6 +1095,10 @@ func (a *App) progressDelegations() {
 			if child != nil && !child.loaded {
 				a.recoverDelegationSession(child)
 			} else if child == nil || !child.State.Busy {
+				if child != nil && task.BranchStatus == delegation.Completed && !task.CancelRequested && child.hasDelegatedInputs() {
+					a.forSession(child).drainInputs()
+					continue
+				}
 				a.settleDelegationBranch(task)
 			}
 		}

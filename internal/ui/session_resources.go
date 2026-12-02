@@ -78,7 +78,7 @@ func (a *App) releaseClosedSessions(now time.Time) {
 }
 
 func (a *App) releaseClosedSession(s *session, now time.Time) {
-	if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) {
+	if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) && !s.hasAgentMail() {
 		a.releaseSessionRuntime(s, now)
 	}
 }

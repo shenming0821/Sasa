@@ -357,8 +357,12 @@ func (a *App) delegationTimelineCard(c *native.Context, item delegationTimelineI
 	if pending != "" {
 		status, statusColor = pending, theme.Warning
 	}
-	native.Column(c).Label("委派任务 "+task.Title).FillWidth().MinWidth(0).Gap(5).Padding(9, 12).Radius(10).
-		Border(1, theme.Border.Alpha(.6)).Background(theme.Surface).Children(func() {
+	card := native.Column(c).Label("委派任务 "+task.Title).FillWidth().MinWidth(0).Gap(5).Padding(9, 12).Radius(10).
+		Border(1, theme.Border.Alpha(.6)).Background(theme.Surface)
+	if item.native == nil {
+		card.ContextMenu(copyAgentIDMenu(c, task.ID))
+	}
+	card.Children(func() {
 		native.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(native.Center).Children(func() {
 			agentIcon(c, task.Runtime, 15).Shrink(0)
 			native.Text(c, task.Title).FontWeight(600).FontSize(13).SingleLine().Grow(1).MinWidth(0)
@@ -417,4 +421,12 @@ func (a *App) delegationTimelineCard(c *native.Context, item delegationTimelineI
 				nil, false, nil, a.toolDetailsContent(c, item.call))
 		}
 	})
+}
+
+func copyAgentIDMenu(c *native.Context, id string) func(*native.Menu) {
+	return func(menu *native.Menu) {
+		if menu.Item("复制Agent ID").Chosen() {
+			c.WriteClipboard(id)
+		}
+	}
 }

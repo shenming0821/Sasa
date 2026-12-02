@@ -568,6 +568,7 @@ func (a *App) abortBeforeTurn(text string, err error) {
 	}
 	a.restoreSubmittedImages(text)
 	a.delegatedSubmissionFailed(true)
+	a.failStartingAgentMail()
 	a.delegationNoticeFailed(text, true)
 }
 
@@ -610,6 +611,9 @@ func (a *App) applySubmissionFailure(sequence int, text string, err error, turnS
 	}
 	a.restoreSubmittedImages(text)
 	a.delegatedSubmissionFailed(notSubmitted != nil || !turnSubmitted)
+	if notSubmitted != nil || !turnSubmitted {
+		a.failStartingAgentMail()
+	}
 	a.delegationNoticeFailed(text, notSubmitted != nil || !turnSubmitted)
 }
 
@@ -807,7 +811,10 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		}
 		a.finishMessageEdit()
 		if e.Method == "turn/completed" && wasBusy && !a.State.Busy && !a.State.Disconnected {
-			if a.State.Phase != "本轮已完成" {
+			if _, child := a.activeDelegation(); !child {
+				a.confirmDelegatedInput(a.State.TurnID)
+			}
+			if a.State.Phase != "本轮已完成" && !a.agentInterruptPending(a.State.TurnID) {
 				a.pauseInputs()
 			}
 			delete(a.application().quitTargets, a.session.id)
@@ -927,8 +934,10 @@ func (a *App) reconcileIfNeeded() {
 				}
 				err := json.Unmarshal(raw, &snapshot)
 				if err == nil {
-					a.recoverDelegatedTurns(snapshot.Thread.Turns)
 					err = a.settleInputsFromHistory(snapshot.Thread.Turns)
+					if err == nil {
+						a.recoverDelegatedTurns(snapshot.Thread.Turns)
+					}
 				}
 				if err != nil {
 					a.State.Incomplete = true

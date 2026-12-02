@@ -177,7 +177,7 @@ func TestLiveCodexDelegationRegistration(t *testing.T) {
 		"threadId": root.Thread.ID, "serverName": "sasa", "detail": "toolsAndAuthOnly",
 	}, &result)
 	if err != nil || len(result.Data) != 1 || result.Data[0].Name != "sasa" ||
-		len(result.Data[0].Tools) != 5 || result.Data[0].Tools["task_question"] == nil {
+		result.Data[0].Tools["load_delegation_skill"] == nil || result.Data[0].Tools["task_question"] == nil {
 		t.Fatalf("Sasa tool discovery: %+v %v", result, err)
 	}
 	if err := client.Call(ctx, "mcpServerStatus/list", map[string]any{

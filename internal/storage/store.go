@@ -23,6 +23,8 @@ import (
 // with Codex; pending protocol requests and secret form answers are never saved.
 type Session struct {
 	PendingInputs       []PendingInput            `json:",omitempty"`
+	DelegationInputs    map[string]string         `json:",omitempty"`
+	AgentMessages       []AgentMessage            `json:",omitempty"`
 	EditDraft           *MessageEdit              `json:",omitempty"`
 	ReplacedThreads     []string                  `json:",omitempty"`
 	HistorySources      []string                  `json:",omitempty"`
@@ -66,10 +68,21 @@ type CodeComment struct {
 type PendingInput struct {
 	CreatedAt                       time.Time
 	ID, Text, Status, Error, TurnID string
+	Delegated                       bool   `json:",omitempty"`
+	AgentMail                       bool   `json:",omitempty"`
+	InterruptTurn                   string `json:",omitempty"`
 	KnownIDs                        []string
 	Images                          []attachment.Image
 	Skills                          []agent.Skill
 	Options                         agent.TurnOptions
+}
+
+type AgentMessage struct {
+	ID        string    `json:"messageId"`
+	From      string    `json:"from"`
+	Text      string    `json:"message"`
+	CreatedAt time.Time `json:"createdAt"`
+	Read      bool      `json:"read"`
 }
 
 type MessageEdit struct {

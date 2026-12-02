@@ -14,32 +14,16 @@
 
 Codex 和 Claude 原生子代理在发起轮次下显示任务卡，右分屏显示只读时间线。Codex 通过原生线程读取历史，Claude 优先显示当前会话接收到的子代理消息与调用，可根据原生记录关联读取子代理历史。
 
-## T3 Code 对照
-
-设计参照 `pingdotgg/t3code` 公开源码提交 `d7a8b574be2a528d209e3a8668f7e7a383672c53`。
-
-| T3 Code 实现 | Sasa 接入 |
-| --- | --- |
-| `packages/provider-core/src/server/orchestrationInstructions.ts` 引导模型选择原生子代理或 `delegate_task` | 给主会话注入相同的选择规则和工具说明 |
-| `apps/server/src/mcp/OrchestratorMcpService.ts:2961` 验证调用者、解析目标、计算目录和权限 | 将 MCP 凭据绑定到 Sasa 会话，核对当前原生会话与运行轮次后创建任务 |
-| `apps/server/src/textGeneration/CodexTextGeneration.ts` 在独立 Codex 调用中关闭插件、应用连接和已配置的 MCP 服务 | 只读 Codex 子会话在启动或恢复时应用这些限制，并核验线程实际可用的 MCP 工具 |
-| `apps/server/src/orchestration-v2/Orchestrator.ts:10223` 写入父子关系，向新会话发送任务 | 在 SQLite 记录任务，复用 Sasa 会话和后端提交入口 |
-| `apps/server/src/orchestration-v2/Orchestrator.ts:15549` 从原生事件确认结算，持久化结果 | 使用子会话的原生终态和对应轮次回复 |
-| `apps/server/src/orchestration-v2/ProviderContinuationService.ts:163` 排队通知父会话，由 `task_status` 读取结果 | 复用父会话的提交序列，记录通知投递状态 |
-| `apps/web/src/components/chat/MessagesTimeline.logic.ts:932` 按父轮次关联子任务，父轮次折叠时保留在跑的任务卡 | 按原生父轮次 ID 将任务卡放入时间线，折叠执行过程后仍可查看状态和结果 |
-| `apps/web/src/components/chat/V2LifecycleRow.tsx:483` 显示子任务状态、进度或结果及耗时 | 使用 Sasa 原生卡片展示目标模型、耗时和摘要，按返回的任务 ID 关联可展开的调用详情 |
-| `apps/web/src/components/chat/SideThreadPane.tsx` 在侧栏复用会话视图（提交 `1bda434b6e42587dd0ba9d07e084016fd5b59a8a`） | 任务卡和待回答入口定位同一子会话分屏，复用会话视图和待办表单 |
-| `CodexAdapterV2.ts` 和 `ClaudeAdapterV2.ts` 投影原生子代理事件 | 通过原生线程 ID 或工具调用 ID 关联状态、内容和父轮次 |
-| `packages/contracts/src/orchestratorMcp.ts` 定义单次目标、角色与权限参数 | 通过各 Runtime 的模型目录核验选项，沿用父会话权限限制 |
-| `DelegatedTaskQuestionReactor.ts` 唤醒父会话处理下级问题 | 通过 `task_question` 读取和响应匹配当前原生请求的非秘密问题 |
-
 ## 工具与执行
 
+- 指定子 Agent、后台执行或独立工作树时，模型可通过 `load_delegation_skill` 按需读取随 Sasa 打包的 [`sasa` Skill](../../internal/delegation/skills/sasa/SKILL.md)。Codex 和 Claude 使用同一份规则。
 - `orchestrator_capabilities` 返回本机可用 Runtime 及各自的模型。
 - 单次 `delegate_task` 可选择 Provider 实例、模型、推理强度、Codex 服务档位、任务角色和交互模式。权限模式支持继承、只读及审批约束，并核验父会话允许的上限。
 - 委派优先使用单次任务指定的模型，其次使用目标 Runtime 的默认委派模型。自动选择时，同 Runtime 继承父会话模型，跨 Runtime 使用目标 Runtime 在 Sasa 中的最近模型或原生目录默认值。辅助模型服务于自动生成标题，委派使用独立的偏好字段。Claude 的显式 `provider/model` 也可以由原生 CLI 直接解析，调用失败时保留原生错误。
 - `delegate_task` 接收目标、任务、隔离模式和可选请求 ID。同一父线程重试已受理的相同请求时，直接返回已有任务的当前状态。复用请求 ID 但改变内容时返回冲突。`async` 返回任务 ID 和已分配的子会话 ID，`wait` 监听状态变化，遇到用户提问、审批或超时后返回当前状态，让结果走异步投递。
 - `task_status` 读取当前父会话拥有的任务及最终结果。`task_cancel` 停止该任务拥有的子会话，保留已提交的代码和已完成的结果。
+- 同一委派树内可以给主 Agent、子 Agent 或同级 Agent 发消息。`task_agents` 列出可寻址的 Agent，`task_send` 的 `to` 接受 Agent ID、`parent`、`coordinator`、`@all`、`@idle`、`@codex` 或 `@claude`。`taskId` 也接受子 Agent ID。在任务卡或子会话标题右键选择「复制Agent ID」可取得地址。
+- 可用 `@worktree:<cwd>` 向 `task_agents` 所列指定工作目录的 Agent 发消息。消息保存后返回接收回执，收件人可用 `task_messages` 查看或确认收件箱消息。Codex 优先在当前轮接收，Claude 在空闲时处理。`interrupt: true` 先保存消息，再请求中断指定收件人的当前轮。已接受的补充消息处理完后，子任务才结算。用相同的 `clientRequestId` 重试会返回原回执。
 - Sasa 委派最多支持四层。上级任务等下级终止后汇总结果，停止上级会递归取消活动的下级。子会话只获得按会话绑定的 Sasa 工具权限。
 - 普通子任务提问会在父会话空闲时通知父智能体。`task_question` 可读取本轮所属的原生问题并校验答案，通过已有响应流程投递。用户仍可在子会话回答。秘密问题和权限审批在原有界面处理。
 - MCP 服务只监听回环地址。调用凭据按会话签发。启动或恢复 Codex 时写入会话配置，Claude 按进程传入 MCP 配置。任务、认证头和原生登录信息分开处理。

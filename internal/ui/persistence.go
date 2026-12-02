@@ -148,7 +148,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 			pending := &s.pendingInputs[index]
 			if pending.Status == "sending" || pending.Status == "accepted" {
 				pending.Status, pending.Error = "uncertain", "发送结果待核验，请先检查会话记录"
-			} else if pending.Status == "queued" {
+			} else if pending.Status == "queued" && !pending.Delegated && !pending.AgentMail {
 				pending.Status = "paused"
 			}
 		}

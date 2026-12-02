@@ -3,6 +3,7 @@ package delegation
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,9 @@ const (
 	defaultWait = 30 * time.Second
 	maximumWait = 45 * time.Second
 )
+
+//go:embed skills/sasa/SKILL.md
+var delegationSkill string
 
 type Call func(context.Context, int, string, json.RawMessage) (any, error)
 
@@ -59,7 +63,7 @@ func (server *Server) Launch(session int) agent.ThreadLaunch {
 		server.tokens[token], server.sessions[session] = session, token
 	}
 	return agent.ThreadLaunch{
-		MCPURL: "http://" + server.address + "/mcp", MCPAuthorization: "Bearer " + token, Instructions: Instructions + "\n" + QuestionInstructions,
+		MCPURL: "http://" + server.address + "/mcp", MCPAuthorization: "Bearer " + token,
 	}
 }
 
@@ -132,6 +136,12 @@ func (server *Server) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		}
 		if json.Unmarshal(input.Params, &params) != nil || !toolExists(params.Name) {
 			writeRPC(writer, input.ID, nil, -32602, "Unknown tool or invalid arguments")
+			return
+		}
+		if params.Name == "load_delegation_skill" {
+			writeRPC(writer, input.ID, map[string]any{
+				"content": []map[string]string{{"type": "text", "text": delegationSkill}},
+			}, 0, "")
 			return
 		}
 		ctx, cancel := context.WithTimeout(request.Context(), 55*time.Second)

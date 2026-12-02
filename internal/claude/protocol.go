@@ -232,7 +232,7 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 			return nil, nil, fmt.Errorf("准备 Claude 会话工具：%w", err)
 		}
 		defer os.Remove(config)
-		args = append(args, "--mcp-config", config, "--append-system-prompt", launch.Instructions)
+		args = append(args, "--mcp-config", config)
 	}
 	if launch.Delegated {
 		args = append(args, "--permission-mode", "default", "--strict-mcp-config",

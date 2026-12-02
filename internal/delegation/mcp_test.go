@@ -50,6 +50,20 @@ func TestMCPUsesSessionCredentialAndRejectsUntrustedOrigin(t *testing.T) {
 	if status, result := post(launch.MCPAuthorization, "", body); status != 200 || !strings.Contains(result, `\"session\":42`) {
 		t.Fatalf("authorized call: %d %s", status, result)
 	}
+	list := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	if status, result := post(launch.MCPAuthorization, "", list); status != 200 ||
+		!strings.Contains(result, `"load_delegation_skill"`) ||
+		strings.Contains(result, "Continue independent work") {
+		t.Fatalf("skill discovery should expose only its tool metadata: %d %s", status, result)
+	}
+	load := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"load_delegation_skill","arguments":{}}}`
+	if status, _ := post("", "", load); status != 401 {
+		t.Fatalf("loading the skill without a credential: %d", status)
+	}
+	if status, result := post(launch.MCPAuthorization, "", load); status != 200 ||
+		!strings.Contains(result, `\nname: sasa\n`) || !strings.Contains(result, "Continue independent work") {
+		t.Fatalf("loading the bundled skill: %d %s", status, result)
+	}
 	server.Revoke(42)
 	if status, _ := post(launch.MCPAuthorization, "", body); status != 401 {
 		t.Fatalf("revoked credential: %d", status)

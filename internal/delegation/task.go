@@ -9,10 +9,6 @@ import (
 	"github.com/shenming0821/Sasa/internal/agent"
 )
 
-const Instructions = `Use native subagents for ordinary same-runtime parallel work. Use the Sasa orchestration tools to delegate to another runtime, run a background task, or use a separate checkout. Call orchestrator_capabilities before the first delegate_task. Give each child a self-contained task without credentials. The default is async. When a running task will wake this conversation, continue other work or end your turn. On the completion message, call task_status with the supplied taskId. Use task_cancel to stop an unwanted task.`
-
-const QuestionInstructions = `On a question notice, use task_question to read the child's question. Answer only when the task or the user's instructions provide the answer. Otherwise ask the user, then relay their answer.`
-
 type Target struct {
 	Runtime          agent.AgentKind   `json:"runtime"`
 	Model            string            `json:"model"`

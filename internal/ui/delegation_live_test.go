@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/claude"
 	"github.com/shenming0821/Sasa/internal/codex"
 	"github.com/shenming0821/Sasa/internal/delegation"
@@ -91,7 +93,8 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 	t.Helper()
 	advanced := os.Getenv("SASA_TEST_DELEGATION_ADVANCED") == "1"
 	crossRuntime := os.Getenv("SASA_TEST_DELEGATION_READONLY_CODEX") == "1"
-	if advanced && crossRuntime {
+	upwardMail := os.Getenv("SASA_TEST_DELEGATION_UPWARD_MAIL") == "1"
+	if advanced && crossRuntime || upwardMail && (advanced || crossRuntime) {
 		t.Fatal("select one nested delegation scenario at a time")
 	}
 	if (advanced || crossRuntime) && runtime != agent.Codex {
@@ -107,6 +110,9 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 	}
 	roundTimeout := 150 * time.Second
 	if crossRuntime {
+		roundTimeout = 5 * time.Minute
+	}
+	if upwardMail {
 		roundTimeout = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rounds)*roundTimeout)
@@ -206,6 +212,9 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 		maxTasks := 1
 		receipt := ""
 		parentReply := token
+		if upwardMail {
+			childPrompt = `Send the immediate parent a normal Sasa Agent message containing exactly SASA_UPWARD_DELIVERY_716. Then reply with SASA_CHILD_TOKEN_716. Do not read or write files.`
+		}
 		if advanced {
 			maxTasks = 2
 			childPrompt = fmt.Sprintf(`Call orchestrator_capabilities, then use delegate_task once with target runtime "claude", model %q, mode "async", and task "Reply SASA_NESTED_TOKEN_716 without tools or files." End this turn when you have the task ID. On its completion notice, call task_status to confirm its token. Then use your native AskUserQuestion tool once with the question "Choose a color" and options Blue and Green. After receiving the answer Blue, reply SASA_CHILD_TOKEN_716. Do not use files.`, model)
@@ -217,10 +226,10 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 			if err := os.WriteFile(filepath.Join(cwd, "receipt.txt"), []byte(receipt), 0600); err != nil {
 				t.Fatal(err)
 			}
-			childPrompt = `Call orchestrator_capabilities, then delegate_task once with target.runtime="codex", runtimeMode="read-only", isolation="shared", mode="async", and task "Read receipt.txt in your working directory and reply with its contents. Do not write files." End this turn when you receive the task ID. On the completion notice, call task_status for that ID. Reply with SASA_CHILD_TOKEN_716 followed by one space and the receipt from its summary. Only the grandchild should open the file.`
+			childPrompt = `Start one read-only Sasa background task for Codex in the current checkout: "Read receipt.txt in your working directory and reply with its contents. Do not write files." End this turn after starting it. When notified of its completion, read the result and reply with SASA_CHILD_TOKEN_716 followed by one space and the receipt from its summary. Only the grandchild should open the file.`
 			parentReply += " followed by one space and the receipt returned by Claude. Only the grandchild should open the file"
 		}
-		parent.State.Draft = fmt.Sprintf(`Call the Sasa MCP tool orchestrator_capabilities. Then use the Sasa MCP tool delegate_task once with target=%s, mode="async", clientRequestId="live-check-%d", and task=%q. After receiving the taskId, end this turn. %s When the application sends the completion notification, call the Sasa MCP tool task_status for that taskId. If its summary contains SASA_CHILD_TOKEN_716, reply %s. Do not write files.`, targetInput, round, childPrompt, onQuestion, parentReply)
+		parent.State.Draft = fmt.Sprintf(`Delegate exactly one background task to this Sasa agent %s: %q. End this turn after starting it. %s When notified of its completion, read the result. If it contains SASA_CHILD_TOKEN_716, reply %s. Do not write files.`, targetInput, childPrompt, onQuestion, parentReply)
 		a.send()
 		questionAnswered := false
 		for {
@@ -262,7 +271,16 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 				t.Fatalf("child %s: %s", task.Status, task.Summary)
 			}
 			if task.Status == delegation.Completed && task.Delivery == "read" && !parent.State.Busy {
+				if !loadedDelegationSkill(parent) {
+					t.Fatal("the parent delegated without loading the bundled skill")
+				}
 				_, reply := parent.latestReply()
+				if upwardMail && !slices.ContainsFunc(parent.State.Messages, func(message *app.Message) bool {
+					return message.Role == "user" && strings.HasPrefix(message.Text, "Message from Sasa Agent "+task.ID+" (") &&
+						strings.HasSuffix(message.Text, "SASA_UPWARD_DELIVERY_716")
+				}) {
+					t.Fatal("ordinary child-to-parent mail did not arrive in the parent conversation")
+				}
 				if !strings.Contains(task.Summary, "SASA_CHILD_TOKEN_716") || !strings.Contains(reply, token) {
 					t.Fatalf("child result or parent continuation missing: child=%q parent=%q", task.Summary, reply)
 				}
@@ -275,6 +293,9 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 					if nested.Parent != task.Child || nested.ParentThread != task.ChildThread || nested.Runtime != agent.Codex ||
 						!nested.ReadOnly || nested.Status != delegation.Completed || nested.Delivery != "read" {
 						t.Fatalf("expected a completed read-only Codex task read by Claude: %+v", nested)
+					}
+					if child := a.findDelegationSession(task.Child); child == nil || !loadedDelegationSkill(child) {
+						t.Fatal("the Claude worker delegated without loading the bundled skill")
 					}
 					grandchild := a.findDelegationSession(nested.Child)
 					if grandchild == nil || grandchild.kind != agent.Codex {
@@ -351,4 +372,14 @@ func testLiveLocalDelegation(t *testing.T, runtime agent.AgentKind) {
 		t.Logf("resource idle pid=%d direction=%s", os.Getpid(), runtime)
 		time.Sleep(10 * time.Second)
 	}
+}
+
+func loadedDelegationSkill(session *session) bool {
+	for _, message := range session.State.Messages {
+		if message.Tool != nil && strings.HasSuffix(message.Tool.Name, "load_delegation_skill") &&
+			(strings.Contains(message.Tool.Output, "\nname: sasa\n") || strings.Contains(message.Tool.Output, `\nname: sasa\n`)) {
+			return true
+		}
+	}
+	return false
 }

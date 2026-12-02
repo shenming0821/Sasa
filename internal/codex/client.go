@@ -407,10 +407,14 @@ func (c *Client) applyThreadLaunch(ctx context.Context, params map[string]any, l
 		config["features.multi_agent"] = false
 	}
 	if launch.MCPURL != "" {
-		params["developerInstructions"] = launch.Instructions
 		servers["sasa"] = map[string]any{
 			"url": launch.MCPURL, "http_headers": map[string]string{"Authorization": launch.MCPAuthorization},
 			"tool_timeout_sec": 55,
+			// These tools only reach the session-bound local Sasa mailbox.
+			"tools": map[string]any{
+				"task_send":     map[string]string{"approval_mode": "approve"},
+				"task_messages": map[string]string{"approval_mode": "approve"},
+			},
 		}
 	}
 	if len(servers) != 0 {

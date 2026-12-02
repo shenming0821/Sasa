@@ -68,9 +68,6 @@ func (c *Client) SendWithOptions(ctx context.Context, threadID, text string, ski
 			effort = options.Effort
 		}
 		settings := map[string]any{"model": model, "reasoning_effort": effort, "developer_instructions": nil}
-		if instructions := agent.ThreadLaunchFrom(ctx).Instructions; instructions != "" {
-			settings["developer_instructions"] = instructions
-		}
 		params["collaborationMode"] = map[string]any{
 			"mode":     options.Mode,
 			"settings": settings,

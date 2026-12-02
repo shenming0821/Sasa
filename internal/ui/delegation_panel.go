@@ -147,8 +147,17 @@ func (a *App) delegationPaneView(c *native.Context, pane *delegationPane) {
 	}
 	box.Children(func() {
 		child.sessionContent(c, true, func() {
-			native.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 10).Gap(6).AlignItems(native.Center).
-				Background(theme.Surface).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
+			header := native.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 10).Gap(6).AlignItems(native.Center).
+				Background(theme.Surface).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
+			if a.delegation != nil {
+				for _, task := range a.delegation.tasks {
+					if task.Child == child.id && (task.ChildThread == "" || task.ChildThread == child.State.ThreadID) {
+						header.ContextMenu(copyAgentIDMenu(c, task.ID))
+						break
+					}
+				}
+			}
+			header.Children(func() {
 				agentIcon(c, child.kind, 16).Shrink(0)
 				native.Text(c, child.title()).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
 				close := quietIconButton(c, "关闭子会话分屏").Size(26, 26).Shrink(0)

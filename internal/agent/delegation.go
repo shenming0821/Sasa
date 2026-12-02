@@ -5,7 +5,6 @@ import "context"
 type ThreadLaunch struct {
 	MCPURL           string
 	MCPAuthorization string
-	Instructions     string
 	Delegated        bool
 	ReadOnly         bool
 }
