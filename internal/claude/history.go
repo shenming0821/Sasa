@@ -26,6 +26,7 @@ type transcriptEntry struct {
 	Parent         string          `json:"parentUuid"`
 	Sidechain      bool            `json:"isSidechain"`
 	Meta           bool            `json:"isMeta"`
+	Synthetic      bool            `json:"isSynthetic"`
 	Summary        bool            `json:"isCompactSummary"`
 	Team           string          `json:"teamName"`
 	SessionID      string          `json:"sessionId"`
@@ -58,6 +59,13 @@ type transcriptEntry struct {
 		Content    json.RawMessage `json:"content"`
 		StopReason string          `json:"stop_reason"`
 	} `json:"message"`
+}
+
+const taskNotificationTurnPrefix = "task-notification-"
+
+func (entry transcriptEntry) startsTaskNotificationTurn() bool {
+	return entry.Type == "user" && entry.Origin.Kind == "task-notification" &&
+		!entry.Meta && !entry.Synthetic && !entry.Summary
 }
 
 func (c *Client) transcriptPath(id string) (string, error) {
@@ -400,7 +408,17 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 		current.Items = append(current.Items, encoded)
 	}
 	for _, entry := range chain {
-		if entry.Meta || entry.Type == "user" && entry.Origin.Kind == "task-notification" {
+		if entry.Meta {
+			continue
+		}
+		if entry.Type == "user" && entry.Origin.Kind == "task-notification" {
+			if entry.startsTaskNotificationTurn() {
+				turns = append(turns, agent.HistoryTurn{
+					ID: taskNotificationTurnPrefix + entry.UUID, Status: "interrupted", ItemsView: "full",
+				})
+				current = &turns[len(turns)-1]
+				currentPrompt = ""
+			}
 			continue
 		}
 		var blocks []contentBlock
@@ -465,6 +483,13 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 		if current == nil {
 			continue
 		}
+		if entry.Type == "assistant" && strings.HasPrefix(current.ID, taskNotificationTurnPrefix) {
+			// A recovered background reply must never make the user turn unverified.
+			current.Status = "interrupted"
+			if entry.Message.StopReason == "end_turn" && !entry.APIError {
+				current.Status = "completed"
+			}
+		}
 		for index, block := range blocks {
 			switch {
 			case entry.Type == "assistant" && block.Type == "text":
@@ -506,6 +531,9 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 			offsets[entry.Message.ID] += len(blocks)
 		}
 	}
+	turns = slices.DeleteFunc(turns, func(turn agent.HistoryTurn) bool {
+		return len(turn.Items) == 0 && strings.HasPrefix(turn.ID, taskNotificationTurnPrefix)
+	})
 	return turns, hash, nil
 }
 

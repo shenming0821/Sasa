@@ -1,13 +1,70 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 )
+
+func TestTaskNotificationKeepsHistoryAndRecoveryInSeparateTurns(t *testing.T) {
+	const input = `{"type":"user","uuid":"input","message":{"content":"question"}}` + "\n"
+	const answer = `{"type":"assistant","uuid":"reply","parentUuid":"input","message":{"id":"response","content":[{"type":"text","text":"user answer"}],"stop_reason":"end_turn"}}
+{"type":"system","subtype":"stop_hook_summary","uuid":"stop","parentUuid":"reply","preventedContinuation":false,"hookErrors":[],"stopReason":""}
+`
+	const partial = `{"type":"assistant","uuid":"reply","parentUuid":"input","message":{"id":"response","content":[{"type":"text","text":"user answer"}]}}` + "\n"
+	for _, tc := range []struct {
+		name, history, parent, lastUUID, savedStatus, userStatus, wakeStop, wakeStatus string
+		idle                                                                           bool
+	}{
+		{name: "interrupted before reply", parent: "input", savedStatus: "unknown", userStatus: "interrupted", wakeStop: `"end_turn"`, wakeStatus: "completed", idle: true},
+		{name: "partial answer stays unverified", history: partial, parent: "reply", lastUUID: "reply", savedStatus: "unknown", userStatus: "inProgress", wakeStop: `"end_turn"`, wakeStatus: "completed"},
+		{name: "confirmed interruption stays interrupted", history: partial, parent: "reply", lastUUID: "reply", savedStatus: "interrupted", userStatus: "interrupted", wakeStop: `"end_turn"`, wakeStatus: "completed", idle: true},
+		{name: "recovers completed answer", history: answer, parent: "stop", lastUUID: "reply", savedStatus: "unknown", userStatus: "completed", wakeStop: `null`, wakeStatus: "interrupted", idle: true},
+		{name: "completed answer stays completed", history: answer, parent: "stop", lastUUID: "reply", savedStatus: "completed", userStatus: "completed", wakeStop: `null`, wakeStatus: "interrupted", idle: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, saved, path := localCommandTestSession(t)
+			saved.Turns[0] = checkpoint{ID: "turn", UserUUID: "input", LastUUID: tc.lastUUID, Status: tc.savedStatus}
+			raw := []byte(input + tc.history +
+				`{"type":"user","uuid":"wake","parentUuid":"` + tc.parent + `","origin":{"kind":"task-notification"},"message":{"content":"internal notice"}}` + "\n" +
+				`{"type":"assistant","uuid":"wake-reply","parentUuid":"wake","message":{"id":"wake-response","content":[{"type":"text","text":"background answer"}],"stop_reason":` + tc.wakeStop + `}}` + "\n")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			saved.Digest = digest(raw)
+			ctx := context.Background()
+			resumed, err := client.ResumeThread(ctx, saved.ID)
+			if err != nil || (resumed.ThreadMeta.Status.Type == "idle") != tc.idle {
+				t.Fatalf("unexpected resume status: %+v, err=%v", resumed.ThreadMeta.Status, err)
+			}
+			page, err := client.ListTurns(ctx, saved.ID, nil)
+			if err != nil || len(page.Data) != 2 {
+				t.Fatalf("expected two turns: %+v, err=%v", page, err)
+			}
+			wake, user := page.Data[0], page.Data[1]
+			if user.ID != "turn" || user.Status != tc.userStatus || wake.ID != "task-notification-wake" || wake.Status != tc.wakeStatus {
+				t.Fatalf("wrong turn ownership or status: user=%+v, wake=%+v", user, wake)
+			}
+			if len(wake.Items) != 1 || !bytes.Contains(wake.Items[0], []byte("background answer")) {
+				t.Fatalf("expected just the background answer: %s", wake.Items)
+			}
+			wantItems := 1
+			if tc.history != "" {
+				wantItems++
+			}
+			state, unfinished, err := app.History(saved.Cwd, saved.ID, []agent.HistoryTurn{user, wake})
+			if err != nil || unfinished == tc.idle || len(user.Items) != wantItems || len(state.Messages) != wantItems+1 ||
+				state.Messages[len(state.Messages)-1].TurnID != wake.ID {
+				t.Fatalf("unexpected history projection: user=%+v, messages=%+v, unfinished=%t, err=%v", user, state.Messages, unfinished, err)
+			}
+		})
+	}
+}
 
 func TestAssistantCompletionRecoveryRequiresNativeEndOfTurn(t *testing.T) {
 	const transcript = `{"type":"user","uuid":"input","message":{"content":[{"type":"text","text":"question"}]}}

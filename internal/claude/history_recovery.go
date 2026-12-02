@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 )
@@ -17,6 +18,9 @@ func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.Hi
 		}
 		return saved
 	}
+	for len(turns) > 0 && strings.HasPrefix(turns[len(turns)-1].ID, taskNotificationTurnPrefix) {
+		turns = turns[:len(turns)-1]
+	}
 	if len(turns) == 0 || turns[len(turns)-1].ID != saved.ID {
 		return saved
 	}
@@ -28,7 +32,7 @@ func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.Hi
 	if err != nil || len(chain) == 0 {
 		return saved
 	}
-	tail := chain[len(chain)-1]
+	tail := checkpointTurnTail(chain, saved.UserUUID)
 	lastTurn := turns[len(turns)-1]
 	if saved.LastUUID == "" && tail.Type == "user" && tail.UUID == saved.UserUUID && len(lastTurn.Items) == 1 ||
 		endedAfterToolResults(lastTurn, tail, saved.LastUUID) {
@@ -40,6 +44,23 @@ func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.Hi
 		saved.Status = "completed"
 	}
 	return saved
+}
+
+func checkpointTurnTail(chain []transcriptEntry, userUUID string) transcriptEntry {
+	owned := false
+	var lastMessage transcriptEntry
+	for _, entry := range chain {
+		if owned && entry.startsTaskNotificationTurn() {
+			return lastMessage
+		}
+		if entry.Type == "user" && (entry.UUID == userUUID || entry.PromptID == userUUID) {
+			owned = true
+		}
+		if owned && !entry.Meta && (entry.Type == "user" || entry.Type == "assistant") {
+			lastMessage = entry
+		}
+	}
+	return chain[len(chain)-1]
 }
 
 func endedAfterToolResults(turn agent.HistoryTurn, tail transcriptEntry, lastAssistant string) bool {
