@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import uuid
 
 
@@ -84,6 +85,18 @@ for line in sys.stdin:
                 "type": "message_start", "message": {"id": user_id}}})
         elif prompt == "exit":
             break
+        elif prompt == "background-result-before-exit":
+            while not Path("finish-background-turn").exists():
+                time.sleep(0.01)
+            tool = {"type": "assistant", "uuid": str(uuid.uuid4()), "session_id": session_id,
+                    "message": {"id": str(uuid.uuid4()), "content": [
+                        {"type": "tool_use", "id": "background-tool", "name": "Bash",
+                         "input": {"command": "fixture", "run_in_background": True}}]}}
+            record(tool)
+            emit(tool)
+            complete()
+            os.close(sys.stdout.fileno())
+            time.sleep(30)
         elif prompt == "fail":
             complete("failed")
         else:

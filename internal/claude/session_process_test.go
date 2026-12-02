@@ -134,6 +134,51 @@ func TestReusedProcessFailureKeepsUnknownGuard(t *testing.T) {
 	}
 }
 
+func TestCompletedTurnSurvivesForcedProcessCleanup(t *testing.T) {
+	client, cwd := persistentFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	thread, err := client.StartThread(ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := thread.Thread.ID
+	if _, err := client.Send(ctx, id, "background-result-before-exit"); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	run := client.sessions[id].run
+	client.mu.Unlock()
+	if run == nil {
+		t.Fatal("process ended before fixture released the result")
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "finish-background-turn"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	turn := waitTerminal(t, client, id)
+	select {
+	case <-run.done:
+	case <-ctx.Done():
+		t.Fatal("process was not reaped")
+	}
+	if exit := run.process.Cmd.ProcessState; exit == nil || exit.ExitCode() != -1 {
+		t.Fatalf("fixture did not exit by signal: %v", exit)
+	}
+	if turn.Status != "completed" {
+		t.Fatalf("process cleanup changed the native turn result: %+v", turn)
+	}
+	saved, err := client.sessionCopy(id)
+	if err != nil || saved.Turns[0].Status != "completed" || saved.idle != nil {
+		t.Fatalf("unexpected checkpoint or idle process: %+v, err=%v", saved.Turns, err)
+	}
+	if _, err := client.Send(ctx, id, "follow-up"); err != nil || waitTerminal(t, client, id).Status != "completed" {
+		t.Fatal("could not send on the original session", err)
+	}
+	if idleExecution(t, client, id).process == run.process {
+		t.Fatal("the cleaned-up process was reused")
+	}
+}
+
 func idleExecution(t *testing.T, client *Client, id string) *execution {
 	t.Helper()
 	client.mu.Lock()

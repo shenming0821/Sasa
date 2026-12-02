@@ -752,7 +752,9 @@ func (r *execution) finishTurn(exitErr error) {
 		switch {
 		case result.TerminalReason == "interrupted" || result.Subtype == "error_interrupted" || acknowledged && (result.TerminalReason == "aborted_tools" || result.TerminalReason == "aborted_streaming"):
 			status = "interrupted"
-		case result.Subtype == "success" && !result.IsError && result.TerminalReason == "completed" && exitErr == nil:
+		case result.Subtype == "success" && !result.IsError && result.TerminalReason == "completed":
+			// The result closes the turn. Reaping the CLI and its remaining
+			// background tools can subsequently produce a signal exit.
 			status = "completed"
 		case result.Subtype == "success" && !result.IsError && result.TerminalReason == "" && compactRequested && r.compactBoundary && exitErr == nil:
 			status = "completed"
