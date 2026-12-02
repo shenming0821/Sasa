@@ -167,6 +167,22 @@ func (k TextKey) InsertTab() bool {
             '\t\t\tsendSuper(self, "MyGoAccessibilityElement", cmd, uintptr(cached))',
         ),
     ]
+    # An accessibility request can read the last frame after the app resets a
+    # ListState. The frame's reference survives, but its list state is gone.
+    edits["ui/access.go"] = [
+        (
+            "if f := focused.rowsOfElement(); f != nil && f.s.cursor() != nil {",
+            "if f := focused.rowsOfElement(); f != nil && f.s != nil && f.s.cursor() != nil {",
+        ),
+        (
+            "if f := e.parent.listOf(); e.listRow && f != nil {",
+            "if f := e.parent.listOf(); e.listRow && f != nil && f.s != nil {",
+        ),
+        (
+            "if f := e.rowsOf; f != nil {",
+            "if f := e.rowsOf; f != nil && f.s != nil {",
+        ),
+    ]
     edits["ui/list.go"] = [
         ("s.following = s.FollowEnd && atEnd", "s.following = atEnd"),
         ("s.following = s.FollowEnd && top > 0", "s.following = top > 0"),
