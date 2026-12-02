@@ -36,7 +36,10 @@ type transcriptEntry struct {
 	Level          string          `json:"level"`
 	ToolUseResult  json.RawMessage `json:"toolUseResult"`
 	APIError       bool            `json:"isApiErrorMessage"`
-	CommandRun     struct {
+	Origin         struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	CommandRun struct {
 		Command string `json:"command"`
 		Args    string `json:"args"`
 	} `json:"commandRun"`
@@ -369,7 +372,7 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 		current.Items = append(current.Items, encoded)
 	}
 	for _, entry := range chain {
-		if entry.Meta {
+		if entry.Meta || entry.Type == "user" && entry.Origin.Kind == "task-notification" {
 			continue
 		}
 		var blocks []contentBlock
@@ -502,12 +505,12 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 	if s.run == nil && s.idle == nil && s.retiring == nil && len(s.Turns) > 0 && s.Digest != "" && s.Digest == currentDigest {
 		last := len(s.Turns) - 1
 		saved := s.Turns[last]
-		if uuid := c.recoveredCompletion(s, saved, turns); uuid != "" {
+		if recovered := c.recoverCheckpoint(s, saved, turns); recovered != saved {
 			c.mu.Lock()
 			live := c.sessions[id]
 			if live != nil && live.run == nil && live.idle == nil && live.retiring == nil &&
 				live.Generation == s.Generation && live.Digest == s.Digest && len(live.Turns) == len(s.Turns) && live.Turns[last] == saved {
-				s.Turns[last].Status, s.Turns[last].LastUUID = "completed", uuid
+				s.Turns[last] = recovered
 				err = ctx.Err()
 				if err == nil {
 					err = c.save(&s)

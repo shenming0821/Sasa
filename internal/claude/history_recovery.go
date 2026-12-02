@@ -7,33 +7,38 @@ import (
 	"github.com/shenming0821/Sasa/internal/agent"
 )
 
-func (c *Client) recoveredCompletion(s session, saved checkpoint, turns []agent.HistoryTurn) string {
+func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.HistoryTurn) checkpoint {
 	if saved.Status != "unknown" {
-		return ""
+		return saved
 	}
 	if saved.Command != "" {
-		uuid, _ := c.localCommandCompletion(s, s.Digest)
-		return uuid
+		if uuid, ok := c.localCommandCompletion(s, s.Digest); ok {
+			saved.Status, saved.LastUUID = "completed", uuid
+		}
+		return saved
 	}
-	if saved.LastUUID == "" || len(turns) == 0 || turns[len(turns)-1].ID != saved.ID {
-		return ""
+	if len(turns) == 0 || turns[len(turns)-1].ID != saved.ID {
+		return saved
 	}
 	raw, err := c.transcript(s.ID)
 	if err != nil || digest(raw) != s.Digest {
-		return ""
+		return saved
 	}
 	chain, err := conversation(raw, s.ID)
 	if err != nil || len(chain) == 0 {
-		return ""
+		return saved
 	}
 	tail := chain[len(chain)-1]
-	if tail.UUID != saved.LastUUID || tail.Type != "assistant" || tail.APIError || tail.Message.StopReason != "end_turn" {
-		return ""
+	if saved.LastUUID == "" && tail.Type == "user" && tail.UUID == saved.UserUUID && len(turns[len(turns)-1].Items) == 1 {
+		// The saved process ended after Claude recorded the input, with no
+		// response or tool items in this turn. Keep the input in history.
+		saved.Status = "interrupted"
 	}
-	if completedStopHooks(raw, tail.UUID) {
-		return tail.UUID
+	if tail.UUID == saved.LastUUID && tail.Type == "assistant" && !tail.APIError &&
+		tail.Message.StopReason == "end_turn" && completedStopHooks(raw, tail.UUID) {
+		saved.Status = "completed"
 	}
-	return ""
+	return saved
 }
 
 // The conversation chain ends at the last message. Claude can record its Stop
