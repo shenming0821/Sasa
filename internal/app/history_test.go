@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/codex"
 )
 
@@ -32,5 +33,24 @@ func TestNativeHistoryProjectsTurnsAndDoesNotInventCompletion(t *testing.T) {
 	turns[0].ItemsView = "summary"
 	if _, _, err := History("/first", "native", turns); err == nil {
 		t.Fatal("partial summary treated as full history")
+	}
+}
+
+func TestNativeHistoryDoesNotRestoreErrorFromEarlierTurn(t *testing.T) {
+	const timeout = "stream disconnected before completion: idle timeout waiting for SSE"
+	failed := agent.HistoryTurn{
+		ID: "failed", Status: "failed", Error: json.RawMessage(`{"message":"` + timeout + `"}`),
+	}
+	completed := agent.HistoryTurn{
+		ID: "next", Status: "completed", Items: []json.RawMessage{
+			json.RawMessage(`{"id":"reply","type":"agentMessage","text":"done"}`),
+		},
+	}
+	s, unfinished, err := History("/first", "native", []agent.HistoryTurn{failed, completed})
+	if err != nil || unfinished || s.Error != "" || s.Phase != "本轮已完成" {
+		t.Fatalf("state=%+v unfinished=%v err=%v", s, unfinished, err)
+	}
+	if len(s.Messages) != 1 || s.Messages[0].Text != "done" {
+		t.Fatalf("incorrect history projection: %+v", s.Messages)
 	}
 }

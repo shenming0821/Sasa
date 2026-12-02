@@ -32,6 +32,7 @@ func projectHistory(cwd, threadID string, turns []agent.HistoryTurn, limit bool)
 			return s, false, fmt.Errorf("历史任务标识或完整度无法确认")
 		}
 		s.TurnID = turn.ID
+		s.Error = ""
 		hasUser := false
 		for _, raw := range turn.Items {
 			var item struct {
