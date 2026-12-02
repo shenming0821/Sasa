@@ -222,6 +222,10 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 		}
 		if len(a.conversationMessages()) > 0 {
 			a.conversation(c)
+			if a.State.ThreadID != "" && !a.loaded && a.State.Error == "" {
+				native.Text(c, "正在恢复会话").FontSize(11).TextColor(t.TextMuted).
+					AlignSelf(native.Center).Padding(0, 0, 8, 0)
+			}
 		} else if sidePanel {
 			native.Column(c).Grow(1).FillWidth().Center().Padding(12).Children(func() {
 				text := a.State.Phase
@@ -232,6 +236,14 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 			})
 		} else {
 			native.Column(c).Grow(1).FillWidth().Center().Gap(12).Padding(24).Children(func() {
+				if a.State.ThreadID != "" && !a.loaded {
+					label := "正在恢复会话"
+					if a.State.Error != "" && !a.recovering {
+						label = "会话尚未恢复"
+					}
+					native.Text(c, label).FontSize(14).TextColor(t.TextMuted)
+					return
+				}
 				native.Text(c, "从一个清晰的任务开始").FontSize(25)
 				native.Text(c, "与 "+a.kind.String()+" 一起，把想法变成现实。").FontSize(14).TextColor(t.TextMuted)
 			})

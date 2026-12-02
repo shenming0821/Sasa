@@ -138,6 +138,9 @@ func (a *App) deleteSession(target *session) {
 		}
 	}
 	a.invalidateSessionTitle(target)
+	if a.historyPreview != nil && a.historyPreview.Session == target.id {
+		a.historyPreview = nil
+	}
 	a.deletedThreads = snapshot.DeletedThreads
 	a.sessionDeleteError = ""
 	a.closeSessionTab(target)

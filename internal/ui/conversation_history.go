@@ -41,6 +41,12 @@ func (s *session) conversationMessages() []*app.Message {
 	if s.history.messages != nil {
 		return s.history.messages
 	}
+	if len(s.startupMessages) > 0 {
+		if len(s.State.Messages) == 0 {
+			return s.startupMessages
+		}
+		return slices.Concat(s.startupMessages, s.State.Messages)
+	}
 	return s.State.Messages
 }
 

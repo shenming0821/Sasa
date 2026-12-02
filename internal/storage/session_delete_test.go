@@ -12,7 +12,11 @@ func TestDeleteSessionCommitsIndexAndHistoryFilterTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	original := Snapshot{Sessions: []Session{{ID: 1, Cwd: "/one"}, {ID: 2, Cwd: "/two"}}}
+	original := Snapshot{
+		Sessions: []Session{{ID: 1, Cwd: "/one"}, {ID: 2, Cwd: "/two"}},
+		HistoryPreview: &HistoryPreview{Session: 1, Cwd: "/one",
+			Messages: []PreviewMessage{{ID: "message", Role: "assistant", Text: "saved answer"}}},
+	}
 	if err := store.Save(original); err != nil {
 		t.Fatal(err)
 	}
@@ -22,15 +26,15 @@ func TestDeleteSessionCommitsIndexAndHistoryFilterTogether(t *testing.T) {
 		t.Fatal("invalid snapshot committed")
 	}
 	loaded, err := store.Load()
-	if err != nil || len(loaded.Sessions) != 2 || len(loaded.DeletedThreads) != 0 {
+	if err != nil || len(loaded.Sessions) != 2 || len(loaded.DeletedThreads) != 0 || loaded.HistoryPreview == nil {
 		t.Fatalf("failed deletion was not atomic: %+v %v", loaded, err)
 	}
-	valid := Snapshot{DeletedThreads: []DeletedThread{deleted}, Sessions: original.Sessions[1:]}
+	valid := Snapshot{DeletedThreads: []DeletedThread{deleted}, Sessions: original.Sessions[1:], HistoryPreview: original.HistoryPreview}
 	if err := store.DeleteSession(valid, 1); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err = store.Load()
-	if err != nil || len(loaded.Sessions) != 1 || loaded.Sessions[0].ID != 2 || len(loaded.DeletedThreads) != 1 || loaded.DeletedThreads[0] != deleted {
+	if err != nil || len(loaded.Sessions) != 1 || loaded.Sessions[0].ID != 2 || len(loaded.DeletedThreads) != 1 || loaded.DeletedThreads[0] != deleted || loaded.HistoryPreview != nil {
 		t.Fatalf("deletion did not persist: %+v %v", loaded, err)
 	}
 }

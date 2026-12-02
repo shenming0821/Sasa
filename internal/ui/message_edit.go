@@ -345,7 +345,7 @@ func (a *App) finishMessageEdit() {
 }
 
 func (a *App) userMessage(c *native.Context, message *app.Message) {
-	editing := a.edit != nil && a.edit.ID == message.ID
+	editing := a.edit != nil && a.edit.ID == message.ID && !slices.Contains(a.startupMessages, message)
 	if editing && !a.editPreparing && !a.editSending {
 		a.messageEditBox(c, message)
 		return

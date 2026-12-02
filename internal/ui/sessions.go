@@ -78,6 +78,7 @@ type session struct {
 	snapshotPending   bool
 	followResponses   map[string]bool
 	saved             storage.Session
+	startupMessages   []*app.Message
 	loaded            bool
 	recovering        bool
 	recoveryBlocked   bool

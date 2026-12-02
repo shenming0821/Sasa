@@ -85,6 +85,7 @@ type App struct {
 	threadList         threadList
 	root               *App
 	store              *storage.Store
+	historyPreview     *storage.HistoryPreview
 	delegation         *delegationState
 	lastSaved          []byte
 	storageError       string

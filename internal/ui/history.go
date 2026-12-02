@@ -150,6 +150,11 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				s.selectedMode = resumed.CollaborationMode.Mode
 			}
 			s.clearConversationHistory()
+			if len(s.startupMessages) > 0 {
+				s.startupMessages = nil
+				s.rows, s.readingContext = nil, nil
+				s.list, s.scroll = native.ListState{}, native.ScrollState{}
+			}
 			s.State, s.loaded, s.historyCursor = state, true, page.NextCursor
 			if activeID != threadID {
 				bound.recordThreadHistory()
@@ -260,7 +265,7 @@ func (s *session) restoreReading() {
 		if message.Role == "user" {
 			question = message
 		}
-		if message.ID == s.saved.Anchor {
+		if message.ID == s.saved.Anchor || historyIdentity(message) == s.saved.Anchor {
 			if question != nil && question.Timing != nil && !question.Timing.Finished.IsZero() && !s.expandedProcesses[question.ID] {
 				visible := false
 				for _, row := range s.conversationRows() {
@@ -274,13 +279,10 @@ func (s *session) restoreReading() {
 		}
 	}
 	for i, row := range s.conversationRows() {
-		matches := row.message.ID == s.saved.Anchor
-		for _, command := range append(append([]*app.Message(nil), row.commands...), row.changes...) {
-			matches = matches || command.ID == s.saved.Anchor
-		}
-		if matches {
-			if row.message.ID != s.saved.Anchor {
-				s.saved.Anchor, s.saved.AnchorOffset = row.message.ID, 0
+		anchorIsRow := row.message.ID == s.saved.Anchor || historyIdentity(row.message) == s.saved.Anchor
+		if anchorIsRow || historyIndex(row.commands, s.saved.Anchor) >= 0 || historyIndex(row.changes, s.saved.Anchor) >= 0 {
+			if !anchorIsRow {
+				s.saved.Anchor, s.saved.AnchorOffset = historyIdentity(row.message), 0
 			}
 			s.list.ScrollTo(i, native.Start)
 			s.restoreOffset = true
@@ -294,12 +296,7 @@ func (s *session) restoreReading() {
 }
 
 func (s *session) hasSavedAnchor() bool {
-	for _, m := range s.conversationMessages() {
-		if m.ID == s.saved.Anchor {
-			return true
-		}
-	}
-	return false
+	return s.saved.Anchor != "" && historyIndex(s.conversationMessages(), s.saved.Anchor) >= 0
 }
 
 func (s *session) restoreRowOffset(c *native.Context) {
@@ -308,10 +305,20 @@ func (s *session) restoreRowOffset(c *native.Context) {
 		return
 	}
 	handle := s.rows[s.saved.Anchor]
+	if handle == nil {
+		messages := s.displayMessages()
+		if index := historyIndex(messages, s.saved.Anchor); index >= 0 {
+			handle = s.rows[messages[index].ID]
+		}
+	}
 	if handle != nil {
 		list, row := s.list.Handle.Bounds(c), handle.Bounds(c)
 		if list.H > 0 && row.H > 0 {
-			s.scroll.Y += s.saved.AnchorOffset - (list.Y - row.Y)
+			offset := s.saved.AnchorOffset
+			if len(s.startupMessages) > 0 {
+				offset = min(offset, max(0, row.H-1))
+			}
+			s.scroll.Y += offset - (list.Y - row.Y)
 			s.restoreOffset = false
 		}
 	}

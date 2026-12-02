@@ -101,6 +101,7 @@ type Snapshot struct {
 	SidebarWidth       float32
 	RightPanelWidth    float32
 	HistoryOpen        bool
+	HistoryPreview     *HistoryPreview `json:",omitempty"`
 	CollapsedProjects  map[string]bool
 	Sessions           []Session
 }
@@ -440,6 +441,9 @@ func (s *Store) DeleteSession(snapshot Snapshot, id int) error {
 		if item.ID == id {
 			return fmt.Errorf("删除后的快照仍包含会话 %d", id)
 		}
+	}
+	if snapshot.HistoryPreview != nil && snapshot.HistoryPreview.Session == id {
+		snapshot.HistoryPreview = nil
 	}
 	return s.save(snapshot, id)
 }

@@ -38,6 +38,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 		return err
 	}
 	a.store = store
+	a.historyPreview = snapshot.HistoryPreview
 	a.deletedThreads = slices.Clone(snapshot.DeletedThreads)
 	a.defaultAgent = snapshot.DefaultAgent.Normalized()
 	// Preserve legacy sessions under their original identity while new sessions
@@ -103,6 +104,9 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 	defer func() {
 		if resultErr == nil {
 			resultErr = a.restoreWorkspaceTabs(snapshot, cwd)
+			if resultErr == nil && a.activeTab == sessionTabID(a.session.id) {
+				a.restoreHistoryPreview()
+			}
 		}
 	}()
 	a.repositories = snapshot.Repositories
@@ -306,8 +310,9 @@ func (a *App) snapshot() storage.Snapshot {
 				item.AtEnd, item.ScrollY = s.list.AtEnd() && s.history.messages == nil, s.scroll.Y
 				messages := s.displayMessages()
 				if first < len(messages) {
-					item.Anchor = messages[first].ID
-					if handle := s.rows[item.Anchor]; handle != nil && s.readingContext != nil {
+					message := messages[first]
+					item.Anchor = historyIdentity(message)
+					if handle := s.rows[message.ID]; handle != nil && s.readingContext != nil {
 						list, row := s.list.Handle.Bounds(s.readingContext), handle.Bounds(s.readingContext)
 						if row.H > 0 {
 							item.AnchorOffset = list.Y - row.Y
@@ -318,6 +323,7 @@ func (a *App) snapshot() storage.Snapshot {
 		}
 		result.Sessions = append(result.Sessions, item)
 	}
+	result.HistoryPreview = a.snapshotHistoryPreview(result.ActiveTabID)
 	return result
 }
 
@@ -351,6 +357,7 @@ func (a *App) persist() error {
 	a.savePending = false
 	a.saveDue = time.Time{}
 	a.storageError, a.lastSaved = "", raw
+	a.historyPreview = snapshot.HistoryPreview
 	for i, s := range a.sessions {
 		s.saved = snapshot.Sessions[i]
 	}
