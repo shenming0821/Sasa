@@ -123,33 +123,63 @@ func (c *Client) transcript(id string) ([]byte, error) {
 	return raw, nil
 }
 
-// transcriptModTime locates the native record and returns its modification
-// time, which tracks the last interaction Claude wrote to the transcript.
-func (c *Client) transcriptModTime(id string) (time.Time, error) {
-	if !validID(id) {
-		return time.Time{}, fmt.Errorf("Claude 会话标识无效")
+// Read each project directory once and stat only transcripts in this catalog.
+func (c *Client) addTranscriptModTimes(ctx context.Context, threads []agent.ThreadMeta) {
+	byName := make(map[string]int, len(threads))
+	for i, thread := range threads {
+		if validID(thread.ID) {
+			byName[thread.ID+".jsonl"] = i
+		}
 	}
-	projects, err := os.ReadDir(filepath.Join(c.home, "projects"))
+	if len(byName) == 0 || ctx.Err() != nil {
+		return
+	}
+	root := filepath.Join(c.home, "projects")
+	projects, err := os.ReadDir(root)
 	if err != nil {
-		return time.Time{}, err
+		return
 	}
-	var info os.FileInfo
+	seen := make([]bool, len(threads))
+	record := func(name string, i int, info os.FileInfo, err error) {
+		if err != nil || !info.Mode().IsRegular() {
+			return
+		}
+		if seen[i] {
+			// An ambiguous transcript cannot provide a reliable timestamp.
+			threads[i].UpdatedAt = nil
+			delete(byName, name)
+			return
+		}
+		seen[i] = true
+		ms := info.ModTime().UnixMilli()
+		threads[i].UpdatedAt = &ms
+	}
 	for _, project := range projects {
+		if len(byName) == 0 || ctx.Err() != nil {
+			return
+		}
 		if !project.IsDir() {
 			continue
 		}
-		path := filepath.Join(c.home, "projects", project.Name(), id+".jsonl")
-		if stat, err := os.Lstat(path); err == nil && stat.Mode().IsRegular() {
-			if info != nil {
-				return time.Time{}, fmt.Errorf("Claude 同一会话存在多个原生记录，请核验来源")
+		dir := filepath.Join(root, project.Name())
+		if len(byName) > 1 {
+			entries, err := os.ReadDir(dir)
+			if !os.IsPermission(err) {
+				for _, entry := range entries {
+					if i, known := byName[entry.Name()]; known {
+						info, err := entry.Info()
+						record(entry.Name(), i, info, err)
+					}
+				}
+				continue
 			}
-			info = stat
+		}
+		// Direct lookups also work in searchable directories without read permission.
+		for name, i := range byName {
+			info, err := os.Lstat(filepath.Join(dir, name))
+			record(name, i, info, err)
 		}
 	}
-	if info == nil {
-		return time.Time{}, fmt.Errorf("Claude 原生记录不存在：%s", id)
-	}
-	return info.ModTime(), nil
 }
 
 func digest(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
@@ -583,19 +613,15 @@ func (c *Client) ListTurns(ctx context.Context, id string, cursor *string) (agen
 
 func (c *Client) ListThreads(ctx context.Context, cursor *string) (agent.ThreadsPage, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	page := agent.ThreadsPage{}
 	for _, s := range c.sessions {
 		if len(s.Turns) == 0 {
 			continue
 		}
-		meta := agent.ThreadMeta{ID: s.ID, Cwd: s.Cwd, Preview: s.Title, Status: agent.ThreadStatus{Type: "notLoaded"}}
-		if mod, err := c.transcriptModTime(s.ID); err == nil {
-			ms := mod.UnixMilli()
-			meta.UpdatedAt = &ms
-		}
-		page.Data = append(page.Data, meta)
+		page.Data = append(page.Data, agent.ThreadMeta{ID: s.ID, Cwd: s.Cwd, Preview: s.Title, Status: agent.ThreadStatus{Type: "notLoaded"}})
 	}
+	c.mu.Unlock()
+	c.addTranscriptModTimes(ctx, page.Data)
 	sort.Slice(page.Data, func(first, second int) bool { return page.Data[first].ID > page.Data[second].ID })
 	return page, ctx.Err()
 }

@@ -16,6 +16,20 @@ type failingHistoryBackend struct {
 	failure error
 }
 
+type delayedHistoryBackend struct {
+	threadPagesBackend
+	release chan struct{}
+}
+
+func (b *delayedHistoryBackend) ListThreads(ctx context.Context, cursor *string) (agent.ThreadsPage, error) {
+	select {
+	case <-b.release:
+		return b.threadPagesBackend.ListThreads(ctx, cursor)
+	case <-ctx.Done():
+		return agent.ThreadsPage{}, ctx.Err()
+	}
+}
+
 type missingHistoryBackend struct {
 	occupiedBackend
 }
@@ -127,6 +141,40 @@ func (backend *failingHistoryBackend) ListThreads(ctx context.Context, cursor *s
 	return backend.threadPagesBackend.ListThreads(ctx, cursor)
 }
 
+func TestHistoryDisplaysFastSourceWhileOtherSourceIsPending(t *testing.T) {
+	codex := &threadPagesBackend{threadPages: []agent.ThreadsPage{{Data: []agent.ThreadMeta{{ID: "codex", Cwd: "/project", Preview: "Codex history"}}}}}
+	claude := &delayedHistoryBackend{
+		threadPagesBackend: threadPagesBackend{threadPages: []agent.ThreadsPage{{Data: []agent.ThreadMeta{{ID: "claude", Cwd: "/project", Preview: "Claude history"}}}}},
+		release:            make(chan struct{}),
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(claude.release)
+		}
+	})
+	a := New(codex, "test", "/project", nil)
+	if err := a.RegisterBackend(agent.Claude, "/claude", claude); err != nil {
+		t.Fatal(err)
+	}
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.historyOpen = true
+	a.openThreadList()
+	pumpUpdate(t, queue)
+	tester := native.NewTester(a.view, 1400, 800)
+	if !a.threadList.loading || !tester.HasText("Codex history") || tester.HasText("Claude history") {
+		t.Fatal("fast source was not visible while the other source was pending")
+	}
+	close(claude.release)
+	released = true
+	pumpUpdate(t, queue)
+	tester.Frame()
+	if a.threadList.loading || !tester.HasText("Codex history") || !tester.HasText("Claude history") {
+		t.Fatal("slow source did not join the visible catalog")
+	}
+}
+
 func TestHistoryCombinesAgentsWithIndependentPagination(t *testing.T) {
 	cursor := "codex-next"
 	codex := &threadPagesBackend{threadPages: []agent.ThreadsPage{
@@ -144,6 +192,7 @@ func TestHistoryCombinesAgentsWithIndependentPagination(t *testing.T) {
 	application.dispatch = func(update func()) { queue <- update }
 	application.loadThreadList()
 	application.loadThreadList()
+	pumpUpdate(t, queue)
 	pumpUpdate(t, queue)
 	if len(application.threadList.threads) != 2 || len(codex.cursors) != 1 || len(claude.cursors) != 1 {
 		t.Fatal("both Agents were not loaded once or shared IDs were merged")
@@ -202,6 +251,7 @@ func TestHistoryKeepsSuccessfulSourceAndRetriesFailure(t *testing.T) {
 	queue := make(chan func(), 4)
 	application.dispatch = func(update func()) { queue <- update }
 	application.loadThreadList()
+	pumpUpdate(t, queue)
 	pumpUpdate(t, queue)
 	if len(application.threadList.threads) != 1 || application.threadList.threads[0].Agent != agent.Codex || application.threadList.err == "" {
 		t.Fatal("failed source hid available history or lost its error")
@@ -270,6 +320,7 @@ func TestHistoryEmptySourcesAreNotReloaded(t *testing.T) {
 	queue := make(chan func(), 4)
 	application.dispatch = func(update func()) { queue <- update }
 	application.loadThreadList()
+	pumpUpdate(t, queue)
 	pumpUpdate(t, queue)
 	application.loadThreadList()
 	if application.threadList.loading || len(codex.cursors) != 1 || len(claude.cursors) != 1 {

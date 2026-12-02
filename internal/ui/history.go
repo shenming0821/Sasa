@@ -442,79 +442,89 @@ func (a *App) loadThreadList() {
 	}
 	sortThreadSources(sources)
 	tl.loading, tl.err = true, ""
-	states := make(map[backendKey]threadSource, len(sources))
+	legacyCursor := len(tl.sources) == 0
+	if tl.sources == nil {
+		tl.sources = make(map[backendKey]threadSource)
+	}
+	remaining := len(sources)
+	failures := make(map[backendKey]error)
 	indexed := a.indexedCodexThreads()
 	for _, source := range sources {
-		states[source] = tl.sources[source]
-		if len(tl.sources) == 0 && source == (backendKey{kind: agent.Codex}) {
-			states[source] = threadSource{cursor: tl.cursor}
-		}
-	}
-	go func() {
-		ctx, cancel := agent.RequestContext()
-		defer cancel()
-		var incoming []agent.ThreadMeta
-		var failures []string
-		for _, source := range sources {
-			var candidates []string
-			if source == (backendKey{kind: agent.Codex}) {
-				candidates = indexed
-			}
-			page, err := listHistoryPage(ctx, backends[source], states[source].cursor, candidates)
-			if err != nil {
-				failures = append(failures, source.kind.String()+"："+err.Error())
-				continue
-			}
-			states[source] = threadSource{cursor: page.NextCursor, loaded: true}
-			for _, thread := range page.Data {
-				thread.Agent, thread.Runtime = source.kind, source.runtime
-				incoming = append(incoming, thread)
+		state := tl.sources[source]
+		var candidates []string
+		if source == (backendKey{kind: agent.Codex}) {
+			candidates = indexed
+			if legacyCursor {
+				state.cursor = tl.cursor
 			}
 		}
-		a.update(func() {
-			tl.loading = false
-			if len(failures) > 0 {
-				tl.err = "读取历史失败：" + strings.Join(failures, "；")
-			}
-			threads := make([]agent.ThreadMeta, 0, len(tl.threads)+len(incoming))
-			positions := make(map[string]int)
-			for _, batch := range [][]agent.ThreadMeta{tl.threads, incoming} {
-				for _, thread := range batch {
-					source := a.threadSourceKey(thread)
-					identity := string(source.kind) + "\x00" + source.runtime + "\x00" + thread.ID
-					if i, exists := positions[identity]; exists {
-						threads[i] = thread
-					} else {
-						positions[identity] = len(threads)
-						threads = append(threads, thread)
-					}
+		go func() {
+			ctx, cancel := agent.RequestContext()
+			page, err := listHistoryPage(ctx, backends[source], state.cursor, candidates)
+			cancel()
+			a.update(func() {
+				if err != nil {
+					failures[source] = err
+				} else {
+					state = threadSource{cursor: page.NextCursor, loaded: true}
+					a.mergeThreadPage(source, page.Data)
+					tl.layoutPending = true
 				}
-			}
-			sortThreadsByActivity(threads)
-			tl.threads = threads
-			if tl.sources == nil {
-				tl.sources = make(map[backendKey]threadSource)
-			}
-			tl.cursor = nil
-			for source, state := range states {
 				tl.sources[source] = state
-				if state.cursor != nil || !state.loaded {
-					cursor := "pending"
-					tl.cursor = &cursor
+				remaining--
+				if remaining != 0 {
+					return
+				}
+				tl.loading = false
+				tl.cursor = nil
+				var messages []string
+				for _, source := range sources {
+					if err := failures[source]; err != nil {
+						messages = append(messages, source.kind.String()+"："+err.Error())
+					}
+					state := tl.sources[source]
 					if state.cursor != nil {
 						tl.cursor = state.cursor
+					} else if !state.loaded && tl.cursor == nil {
+						pending := "pending"
+						tl.cursor = &pending
 					}
 				}
-			}
-			tl.layoutPending = true
-			if tl.reload {
-				tl.reload = false
-				a.loadThreadList()
-			} else if tl.headPending {
-				a.refreshThreadHead()
-			}
-		})
-	}()
+				if len(messages) > 0 {
+					tl.err = "读取历史失败：" + strings.Join(messages, "；")
+				}
+				if tl.reload {
+					tl.reload = false
+					a.loadThreadList()
+				} else if tl.headPending {
+					a.refreshThreadHead()
+				}
+			})
+		}()
+	}
+}
+
+func (a *App) mergeThreadPage(source backendKey, incoming []agent.ThreadMeta) {
+	tl := &a.threadList
+	type threadKey struct {
+		backendKey
+		id string
+	}
+	positions := make(map[threadKey]int, len(tl.threads)+len(incoming))
+	for i, thread := range tl.threads {
+		positions[threadKey{a.threadSourceKey(thread), thread.ID}] = i
+	}
+	for _, thread := range incoming {
+		thread.Agent, thread.Runtime = source.kind, source.runtime
+		key := threadKey{source, thread.ID}
+		if i, exists := positions[key]; exists {
+			tl.threads[i] = thread
+		} else {
+			positions[key] = len(tl.threads)
+			tl.threads = append(tl.threads, thread)
+		}
+	}
+	sortThreadsByActivity(tl.threads)
 }
 
 // refreshThreadHead re-reads the first page of each loaded source. New threads
@@ -601,7 +611,7 @@ func (a *App) recordThreadHistory() {
 	}
 	root := a.application()
 	source := backendKey{kind: a.kind.Normalized(), runtime: a.runtimeKey}
-	if _, exists := root.threadList.sources[source]; !exists {
+	if !root.threadList.sources[source].loaded {
 		return
 	}
 	now := time.Now().UnixMilli()

@@ -8,9 +8,61 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shenming0821/Sasa/internal/app"
 )
+
+func TestHistoryCatalogUsesOnlyUniqueRegularTranscriptsForTimestamps(t *testing.T) {
+	client := fixtureClient(t)
+	const (
+		unique    = "11111111-1111-4111-8111-111111111111"
+		duplicate = "22222222-2222-4222-8222-222222222222"
+		symlink   = "33333333-3333-4333-8333-333333333333"
+		missing   = "44444444-4444-4444-8444-444444444444"
+		empty     = "55555555-5555-4555-8555-555555555555"
+	)
+	for _, id := range []string{unique, duplicate, symlink, missing} {
+		client.sessions[id] = &session{ID: id, Cwd: "/project", Turns: []checkpoint{{}}}
+	}
+	client.sessions[empty] = &session{ID: empty, Cwd: "/project"}
+	first, second := filepath.Join(client.home, "projects", "first"), filepath.Join(client.home, "projects", "second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp := time.Unix(1_790_000_000, 123_000_000)
+	for _, path := range []string{
+		filepath.Join(first, unique+".jsonl"), filepath.Join(first, duplicate+".jsonl"), filepath.Join(second, duplicate+".jsonl"),
+	} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(first, unique+".jsonl"), filepath.Join(second, symlink+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	page, err := client.ListThreads(context.Background(), nil)
+	if err != nil || len(page.Data) != 4 {
+		t.Fatalf("catalog returned %d rows, err=%v", len(page.Data), err)
+	}
+	stamps := make(map[string]*int64)
+	for _, thread := range page.Data {
+		stamps[thread.ID] = thread.UpdatedAt
+	}
+	if stamps[unique] == nil || *stamps[unique] != stamp.UnixMilli() {
+		t.Fatal("unique transcript lost its modification time")
+	}
+	for _, id := range []string{duplicate, symlink, missing} {
+		if value, ok := stamps[id]; !ok || value != nil {
+			t.Fatalf("expected row %s without a timestamp", id)
+		}
+	}
+}
 
 func TestInterruptedTranscriptMarkerKeepsConfirmedTurn(t *testing.T) {
 	for _, scenario := range []struct {
