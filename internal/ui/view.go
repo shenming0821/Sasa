@@ -541,6 +541,13 @@ func (a *App) composer(c *native.Context) {
 			if k.Key == native.KeyEscape && k.Mods == 0 {
 				return a.composerEscape()
 			}
+			if k.Key == native.KeyUp && k.Mods == 0 && k.Text() == "" && len(a.State.DraftImages) == 0 {
+				if text := a.lastSentPrompt(); text != "" {
+					k.SetText(text)
+					a.focusComposer()
+					return true
+				}
+			}
 			if k.Key == native.KeyEnter && k.Mods == 0 {
 				a.State.Draft = k.Text()
 				if a.canSend() {
@@ -576,6 +583,24 @@ func (a *App) composer(c *native.Context) {
 		})
 	})
 	a.receiveImageDrop(box)
+}
+
+func (a *App) lastSentPrompt() string {
+	// Read the live conversation head even while the user is viewing an older page.
+	for i := len(a.State.Messages) - 1; i >= 0; i-- {
+		message := a.State.Messages[i]
+		if message.Role != "user" || strings.TrimSpace(message.Text) == "" {
+			continue
+		}
+		switch message.Delivery {
+		case "pending", "queued", "unsent", "command":
+			continue
+		}
+		if a.delegationNoticeText(message) == "" {
+			return message.Text
+		}
+	}
+	return ""
 }
 
 func (a *App) runtimeDetails(c *native.Context) {
