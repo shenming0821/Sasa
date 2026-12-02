@@ -35,6 +35,7 @@ type transcriptEntry struct {
 	Content        json.RawMessage `json:"content"`
 	Level          string          `json:"level"`
 	ToolUseResult  json.RawMessage `json:"toolUseResult"`
+	APIError       bool            `json:"isApiErrorMessage"`
 	CommandRun     struct {
 		Command string `json:"command"`
 		Args    string `json:"args"`
@@ -52,8 +53,9 @@ type transcriptEntry struct {
 		} `json:"preservedMessages"`
 	} `json:"compactMetadata"`
 	Message struct {
-		ID      string          `json:"id"`
-		Content json.RawMessage `json:"content"`
+		ID         string          `json:"id"`
+		Content    json.RawMessage `json:"content"`
+		StopReason string          `json:"stop_reason"`
 	} `json:"message"`
 }
 
@@ -493,16 +495,18 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 	if err != nil {
 		return agent.ResumedThread{}, err
 	}
-	_, currentDigest, err := c.history(s)
+	turns, currentDigest, err := c.history(s)
 	if err != nil {
 		return agent.ResumedThread{}, err
 	}
-	if s.run == nil && len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].Status == "unknown" && s.Digest != "" && s.Digest == currentDigest {
-		if uuid, ok := c.localCommandCompletion(s, currentDigest); ok {
+	if s.run == nil && s.idle == nil && s.retiring == nil && len(s.Turns) > 0 && s.Digest != "" && s.Digest == currentDigest {
+		last := len(s.Turns) - 1
+		saved := s.Turns[last]
+		if uuid := c.recoveredCompletion(s, saved, turns); uuid != "" {
 			c.mu.Lock()
 			live := c.sessions[id]
-			last := len(s.Turns) - 1
-			if live != nil && live.run == nil && live.Generation == s.Generation && live.Digest == s.Digest && len(live.Turns) == len(s.Turns) && live.Turns[last].ID == s.Turns[last].ID && live.Turns[last].Status == "unknown" {
+			if live != nil && live.run == nil && live.idle == nil && live.retiring == nil &&
+				live.Generation == s.Generation && live.Digest == s.Digest && len(live.Turns) == len(s.Turns) && live.Turns[last] == saved {
 				s.Turns[last].Status, s.Turns[last].LastUUID = "completed", uuid
 				err = ctx.Err()
 				if err == nil {
@@ -514,7 +518,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 			}
 			c.mu.Unlock()
 			if err != nil {
-				return agent.ResumedThread{}, fmt.Errorf("保存 Claude 本地命令核验结果：%w", err)
+				return agent.ResumedThread{}, fmt.Errorf("保存 Claude 原生任务核验结果：%w", err)
 			}
 		}
 	}
