@@ -1,3 +1,5 @@
+// Portions adapted from Mayoi, Copyright (c) 2026 chencheng.
+// Licensed under MIT; see THIRD_PARTY_NOTICES/Mayoi-LICENSE.
 package ui
 
 import (
@@ -9,6 +11,7 @@ import (
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/editor"
 	gitview "github.com/shenming0821/Sasa/internal/git"
+	"github.com/shenming0821/Sasa/internal/workspace"
 )
 
 type diffCodeRow struct {
@@ -221,41 +224,118 @@ func (a *App) gitPlaceFoldFocus(d *filePage, split bool, height float32) bool {
 	return true
 }
 
-// gitOpenFoldFileAt opens the diff's file at the line of row, as Mayoi's
-// Enter on a line does. Fold markers themselves open their range instead.
-// Split views index into gitPairs, inline views into gitRows.
-func (a *App) gitOpenFoldFileAt(d *filePage, row int, split bool) {
-	path, openable := d.diffOpenTarget()
-	if !openable || row < 0 {
-		return
-	}
-	line := 0
+func (d *filePage) diffHunkStart(split bool) int {
 	if split {
-		if row >= len(d.gitPairs) {
-			return
+		for index, pair := range d.gitPairs {
+			if pair.left.hunk == d.gitHunk && (pair.left.kind == '-' || pair.right.kind == '+') {
+				return index
+			}
 		}
-		side := d.gitPairs[row].right
-		line = side.next
-		if line <= 0 {
-			line = d.gitPairs[row].left.old
-		}
-		if side.foldMarker() {
-			return
-		}
-	} else if row < len(d.gitRows) {
-		line = d.gitRows[row].next
-		if line <= 0 {
-			line = d.gitRows[row].old
-		}
-		if d.gitRows[row].foldMarker() {
-			return
+		return 0
+	}
+	return diffHunkRow(d.gitRows, d.gitHunk)
+}
+
+// Like Mayoi's openDiffFile, use the chosen row, a change navigation target,
+// or the viewport. Scrolling away from a chosen row or change follows the view.
+func (d *filePage) diffOpenRow(c *native.Context) int {
+	buffer, caret, chosen := d.buffer, d.caret, d.gitCursorChosen[0]
+	scroll, count, padding := &d.scroll, len(d.gitRows), float32(8)
+	if d.gitSplitShown {
+		buffer, caret, chosen = d.gitLeft, d.gitSplitCaret[d.gitCursorSide], d.gitCursorChosen[1]
+		scroll, count, padding = &d.gitLeftScroll, len(d.gitPairs), 6
+		if d.gitCursorSide == 1 {
+			buffer = d.gitRight
 		}
 	}
-	if line <= 0 {
+	if count == 0 || buffer == nil {
+		return -1
+	}
+	if chosen {
+		row := buffer.Snapshot().LineAt(caret)
+		top := padding + float32(row)*20
+		if top+20 > scroll.Y-padding && top < scroll.Y+scroll.Bounds(c).H-padding {
+			return row
+		}
+	}
+	if d.gitHunkJump {
+		row := d.diffHunkStart(d.gitSplitShown)
+		top := padding + float32(row)*20
+		visible := top+20 > scroll.Y-padding && top < scroll.Y+scroll.Bounds(c).H-padding
+		if !chosen && visible {
+			return row
+		}
+		d.gitHunkJump = false
+	}
+	return min(count-1, max(0, int((scroll.Y-padding)/20)))
+}
+
+// diffFileLine maps a display row to the new side of the diff. Like Mayoi's
+// lineAt, a deleted row lands just after the nearest preceding new-side line.
+func (d *filePage) diffFileLine(row int, split bool) int {
+	count := len(d.gitRows)
+	at := func(i int) diffCodeRow { return d.gitRows[i] }
+	if split {
+		count = len(d.gitPairs)
+		at = func(i int) diffCodeRow { return d.gitPairs[i].right }
+	}
+	if row < 0 || row >= count {
+		return 0
+	}
+	selected := at(row)
+	if selected.next > 0 {
+		return selected.next
+	}
+	if selected.hunkHeader() {
+		// Like Mayoi's lineAt on a rowHunk, the header opens at the first
+		// changed line of the new side below it, stopping at the next
+		// header, fold or ellipsis row.
+		for i := row + 1; i < count; i++ {
+			next := at(i)
+			if next.hunkHeader() || next.foldMarker() || next.kind == '.' {
+				break
+			}
+			if next.kind == '+' && next.next > 0 {
+				return next.next
+			}
+		}
+	} else if selected.foldMarker() || selected.kind == '.' {
+		for i := row + 1; i < count; i++ {
+			if line := at(i).next; line > 0 && !at(i).foldMarker() {
+				return line
+			}
+		}
+	}
+	// Mayoi scans the whole file for the nearest new-side line above; fold
+	// and ellipsis rows carry no line number and never match.
+	for i := row - 1; i >= 0; i-- {
+		previous := at(i)
+		if previous.next > 0 {
+			return previous.next + 1
+		}
+	}
+	// A hunk made only of deletions has no new-side line; land after the
+	// position the hunk header names in the new file.
+	if selected.hunk >= 0 && d.gitReview != nil && selected.hunk < len(d.gitReview.Hunks) {
+		hunk := d.gitReview.Hunks[selected.hunk]
+		if hunk.NewCount == 0 {
+			return hunk.NewStart + 1
+		}
+		return max(1, hunk.NewStart)
+	}
+	return 1
+}
+
+// The toolbar and Enter share the line mapping. Enter handles fold markers
+// before calling this, while the toolbar can open near a folded range.
+func (a *App) gitOpenDiffFileAt(d *filePage, row int, split bool) {
+	path, openable := d.diffOpenTarget()
+	if !openable || !workspace.Contains(d.root, path) {
 		return
 	}
+	line := d.diffFileLine(row, split)
 	a.openFile(d.root, path)
-	if target := a.files["file-"+editor.RecoveryID(d.root, filepath.Clean(path))]; target != nil {
+	if target := a.files["file-"+editor.RecoveryID(d.root, filepath.Clean(path))]; line > 0 && target != nil {
 		target.pendingLocation = &fileLocation{line: line, column: 1}
 	}
 }

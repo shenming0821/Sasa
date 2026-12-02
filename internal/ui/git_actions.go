@@ -92,6 +92,8 @@ type gitDiffState struct {
 	gitReview                             *gitview.Review
 	gitReload                             *gitDiffReload
 	gitHunk                               int
+	gitHunkJump                           bool
+	gitCursorChosen                       [2]bool
 	gitInitialCenter                      [2]bool
 	gitSplit                              bool
 	gitSplitShown                         bool
@@ -628,6 +630,7 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 		return
 	}
 	if !sameReview {
+		d.gitHunkJump, d.gitCursorChosen = false, [2]bool{}
 		d.gitSyntaxSources = nil
 		d.gitOpenFolds, d.gitToggleFold = nil, nil
 		d.gitFocusFold, d.gitOpenLine = nil, false

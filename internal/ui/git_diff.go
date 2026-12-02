@@ -377,9 +377,9 @@ func (a *App) gitDiffControls(c *native.Context, d *filePage) {
 		a.gitStepHunk(d, 1)
 	}
 	a.diffLayoutToggle(c, d)
-	path, openable := d.diffOpenTarget()
+	_, openable := d.diffOpenTarget()
 	if gitIconButton(c.Key("open-file"), "打开文件", gitOpenFileIcon, !openable).Clicked() {
-		a.openFile(d.root, path)
+		a.gitOpenDiffFileAt(d, d.diffOpenRow(c), d.gitSplitShown)
 	}
 	more := gitIconButton(c.Key("more"), "更多差异操作", gitMoreIcon, false)
 	more.Menu(func(m *native.Menu) {
@@ -412,16 +412,12 @@ func (a *App) gitStepHunk(d *filePage, step int) {
 	}
 	total := len(d.gitReview.Hunks)
 	d.gitHunk = (d.gitHunk + step + total) % total
-	d.scroll.Y = float32(diffHunkRow(d.gitRows, d.gitHunk)) * 20
+	d.gitHunkJump, d.gitCursorChosen = true, [2]bool{}
+	d.scroll.Y = float32(d.diffHunkStart(false)) * 20
 	d.pinFrame, d.pinY = 2, d.scroll.Y
 	if d.gitSplit {
-		for index, pair := range d.gitPairs {
-			if pair.left.hunk == d.gitHunk && (pair.left.kind == '-' || pair.right.kind == '+') {
-				d.gitSplitY = float32(index) * 20
-				d.gitLeftScroll.Y, d.gitRightScroll.Y = d.gitSplitY, d.gitSplitY
-				break
-			}
-		}
+		d.gitSplitY = float32(d.diffHunkStart(true)) * 20
+		d.gitLeftScroll.Y, d.gitRightScroll.Y = d.gitSplitY, d.gitSplitY
 	}
 }
 
@@ -583,6 +579,9 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 					}
 					anchor, caret := area.TextAnchorCaret()
 					focused := area.Focused()
+					if area.Pressed() || (focused && caret != d.gitSplitCaret[sideIndex]) {
+						d.gitCursorChosen[1], d.gitHunkJump = true, false
+					}
 					if focused {
 						d.gitCursorSide = sideIndex
 						focusedSide = sideIndex
@@ -638,7 +637,7 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 								a.gitToggleRange(d, d.gitPairs[row].left.fold)
 								return true
 							}
-							a.gitOpenFoldFileAt(d, row, true)
+							a.gitOpenDiffFileAt(d, row, true)
 							return true
 						}
 						return false

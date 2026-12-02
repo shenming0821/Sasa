@@ -641,6 +641,125 @@ func TestGitHistoryPerFileNavigationAndPagination(t *testing.T) {
 	}
 }
 
+func TestDiffToolbarOpensFileAtReadingPosition(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			a, q, root, git := gitWorkflowApp(t)
+			path := filepath.Join(root, "README.md")
+			var before, after strings.Builder
+			for line := 1; line <= 180; line++ {
+				fmt.Fprintf(&before, "original line %d\n", line)
+				if line >= 5 && line <= 75 || line >= 105 && line <= 175 {
+					fmt.Fprintf(&after, "changed line %d\n", line)
+				} else {
+					fmt.Fprintf(&after, "original line %d\n", line)
+				}
+			}
+			if err := os.WriteFile(path, []byte(before.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
+			git("commit", "-am", "diff baseline")
+			if err := os.WriteFile(path, []byte(after.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
+			a.openGitDiff(a.workspace(root), gitview.Entry{Path: "README.md", XY: ".M"}, false)
+			tt := native.NewTester(a.view, 1600, 650)
+			p4Wait(t, tt, q, func() bool { return a.currentFile() != nil && a.currentFile().loaded })
+			d := a.currentFile()
+			a.setDiffViewMode(d, split)
+			tt.Frame()
+			if d.gitSplitShown != split {
+				t.Fatalf("split shown = %v, want %v", d.gitSplitShown, split)
+			}
+			label, scroll, padding := "文件内容 "+path, &d.scroll, float32(8)
+			rowForLine := func(line int) int {
+				t.Helper()
+				if split {
+					for i, pair := range d.gitPairs {
+						if pair.right.next == line {
+							return i
+						}
+					}
+				} else {
+					for i, row := range d.gitRows {
+						if row.next == line {
+							return i
+						}
+					}
+				}
+				t.Fatalf("line %d missing in diff", line)
+				return -1
+			}
+			if split {
+				label, scroll, padding = "差异 新版本", &d.gitLeftScroll, 6
+			}
+			checkOpen := func(want int) {
+				t.Helper()
+				if err := tt.Click("打开文件"); err != nil {
+					t.Fatal(err)
+				}
+				p4Wait(t, tt, q, func() bool {
+					file := a.currentFile()
+					return file != nil && file.kind == "file" && file.loaded && file.pendingLocation == nil
+				})
+				file := a.currentFile()
+				line := file.buffer.Snapshot().LineAt(file.caret) + 1
+				if file.path != path || line != want {
+					t.Fatalf("opened %s at line %d, want %s at line %d", file.path, line, path, want)
+				}
+				a.selectFile(d)
+				tt.Frame()
+			}
+			area, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("missing diff area %q", label)
+			}
+			// Inline replacements follow their deleted rows, so bring the
+			// chosen new-side line into view before pointing at it.
+			scroll.Y = padding + float32(rowForLine(12)-4)*20
+			tt.Frame()
+			tt.ClickAt(area.X+155, area.Y+padding+float32(rowForLine(12))*20+10-scroll.Y)
+			checkOpen(12)
+			scroll.Y = padding + float32(rowForLine(116))*20
+			tt.Frame()
+			checkOpen(116)
+			if err := tt.Click("下一个修改"); err != nil {
+				t.Fatal(err)
+			}
+			checkOpen(105)
+		})
+	}
+}
+
+func TestDiffOpenMapsDeletedRowToNewFile(t *testing.T) {
+	review := gitview.ParsePatch("@@ -100,3 +130,2 @@\n before\n-deleted\n after\n")
+	d := &filePage{gitDiffState: gitDiffState{gitReview: &review}}
+	d.rebuildDiffRows()
+	for _, split := range []bool{false, true} {
+		rows := d.gitRows
+		if split {
+			rows = make([]diffCodeRow, len(d.gitPairs))
+			for i, pair := range d.gitPairs {
+				rows[i] = pair.left
+			}
+		}
+		for i, row := range rows {
+			if row.kind == '-' {
+				if got := d.diffFileLine(i, split); got != 131 {
+					t.Errorf("split=%v: deleted old line %d mapped to %d, want 131", split, row.old, got)
+				}
+				break
+			}
+			if i == len(rows)-1 {
+				t.Fatalf("split=%v: deletion missing from diff", split)
+			}
+		}
+		if len(rows) == 0 {
+			t.Fatalf("split=%v: rows missing from diff", split)
+		}
+	}
+}
+
 func TestGitPanelLightDarkNarrowWorkflowLayout(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{260, 360} {

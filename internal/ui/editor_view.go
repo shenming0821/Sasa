@@ -910,6 +910,9 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 			}
 			previousCaret := d.caret
 			d.anchor, d.caret = area.TextAnchorCaret()
+			if d.kind == "diff" && (area.Pressed() || (area.Focused() && d.caret != previousCaret)) {
+				d.gitCursorChosen[0], d.gitHunkJump = true, false
+			}
 			d.matchBrackets(snap)
 			if d.kind == "diff" && d.gitReview != nil && d.caret != previousCaret {
 				line := snap.LineAt(d.caret)
@@ -996,7 +999,7 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 						a.gitToggleRange(d, d.gitRows[row].fold)
 						return true
 					}
-					a.gitOpenFoldFileAt(d, row, false)
+					a.gitOpenDiffFileAt(d, row, false)
 					return true
 				}
 				return false
