@@ -896,7 +896,14 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 					}
 				}
 			}
-			area.ContextMenu(a.fileMenuAt(d.root, d.path, true, false, lineAtClick))
+			fileMenu := a.fileMenuAt(d.root, d.path, true, false, lineAtClick)
+			area.ContextMenu(func(menu *native.Menu) {
+				if d.kind == "file" && d.comment == nil && d.anchor != d.caret && menu.Item("对选中代码提问").Chosen() {
+					start, end := min(d.anchor, d.caret), max(d.anchor, d.caret)
+					d.beginLineComment(snap, snap.LineAt(start), snap.LineAt(end-1))
+				}
+				fileMenu(menu)
+			})
 			a.focusPressedPane(area)
 			if d.pendingSelection != nil {
 				area.SetTextSelection(d.pendingSelection[0], d.pendingSelection[1])
@@ -962,6 +969,9 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 				return false
 			})
 			area.HandleInput(func(ev native.InputEvent) bool {
+				if d.kind == "file" && d.file.Reason == "" && d.handleCommentPointer(ev, snap) {
+					return true
+				}
 				if ev.Kind == native.InputCommand && (ev.Text == "undo" || ev.Text == "redo") && d.kind == "file" {
 					d.undoEdit(ev.Text == "redo")
 					return true
@@ -1012,6 +1022,11 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 			}
 			area.Draw(func(p *native.Painter, r native.Rect) {
 				if d.kind == "file" {
+					if note := d.comment; note != nil {
+						first, last := min(note.anchor, note.line), max(note.anchor, note.line)
+						y := r.Y + 8 + d.lines.Top(first) - d.scroll.Y
+						p.Fill(native.Rect{X: r.X, Y: y, W: r.W, H: d.lines.Top(last+1) - d.lines.Top(first)}, palette.accent.Alpha(.13), 0)
+					}
 					a.paintIndentGuides(p, r, d, snap, palette)
 				}
 				if d.kind == "diff" {
@@ -1143,6 +1158,7 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 					}
 				}
 			}
+			a.editorCommentForm(c, d, available)
 			a.editorFindBar(c, d, stale, "")
 		})
 		native.Row(c).FillWidth().Height(27).Padding(0, 14).Gap(12).AlignItems(native.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(.5)).Children(func() {

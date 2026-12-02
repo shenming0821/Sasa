@@ -36,6 +36,7 @@ type Session struct {
 	SelectedMode        agent.InteractionMode `json:",omitempty"`
 	ExecutedPlanID      string                `json:",omitempty"`
 	DraftImages         []attachment.Image
+	DraftComments       []CodeComment `json:",omitempty"`
 	ID                  int
 	ThreadID            string
 	Cwd                 string
@@ -55,6 +56,11 @@ type Session struct {
 	ScrollY             float32
 	AnchorOffset        float32
 	Expanded            map[string]bool
+}
+
+type CodeComment struct {
+	Path, Code, Question string
+	First, Last          int // One-based, inclusive.
 }
 
 type PendingInput struct {

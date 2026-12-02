@@ -453,6 +453,11 @@ func (a *App) composer(c *native.Context) {
 	}
 	box.Children(func() {
 		a.draftImageStrip(c)
+		if len(a.saved.DraftComments) > 0 {
+			native.Scroll(c.Key("draft-code-comments")).FillWidth().MaxHeight(170).Children(func() {
+				native.Column(c).FillWidth().Gap(4).Children(func() { a.draftCodeComments(c) })
+			})
+		}
 		composer := native.TextAreaBase(c, &a.State.Draft).Label("任务输入").
 			Placeholder("与 "+a.kind.String()+" 协作…").FontSize(14).FillWidth().Lines(2, 6).Padding(2, 4)
 		if composer.Changed() || composer.Composing() {
@@ -534,7 +539,7 @@ func (a *App) composer(c *native.Context) {
 			if k.Key == native.KeyEscape && k.Mods == 0 {
 				return a.composerEscape()
 			}
-			if k.Key == native.KeyUp && k.Mods == 0 && k.Text() == "" && len(a.State.DraftImages) == 0 {
+			if k.Key == native.KeyUp && k.Mods == 0 && k.Text() == "" && len(a.State.DraftImages) == 0 && len(a.saved.DraftComments) == 0 {
 				if text := a.lastSentPrompt(); text != "" {
 					k.SetText(text)
 					a.focusComposer()
@@ -560,7 +565,7 @@ func (a *App) composer(c *native.Context) {
 			if len(a.pendingInputs) >= 16 {
 				hint = "最多保留 16 条待发送消息，请先处理已有消息"
 			}
-			stopping := a.State.Busy && strings.TrimSpace(a.State.Draft) == ""
+			stopping := a.State.Busy && strings.TrimSpace(a.State.Draft) == "" && len(a.saved.DraftComments) == 0
 			disabled := !a.canSend()
 			if stopping {
 				hint = "Esc 停止当前任务"

@@ -226,9 +226,12 @@ func (a *App) Run() (runErr error) {
 }
 
 func (a *App) canSend() bool {
-	return a.edit == nil && a.canComposeTask() && len(a.pendingInputs) < 16 && (strings.TrimSpace(a.State.Draft) != "" || len(a.State.DraftImages) > 0)
+	return a.edit == nil && a.canComposeTask() && len(a.pendingInputs) < 16 && a.hasComposerDraft()
 }
 
+func (a *App) hasComposerDraft() bool {
+	return strings.TrimSpace(a.State.Draft) != "" || len(a.State.DraftImages) > 0 || len(a.saved.DraftComments) > 0
+}
 func (a *App) canSubmitTask() bool {
 	return !a.State.Busy && a.canComposeTask()
 }
@@ -272,6 +275,22 @@ func (a *App) send() {
 		return
 	}
 	a.composerFocus = true
+	if comments := a.saved.DraftComments; len(comments) > 0 {
+		draft := a.State.Draft
+		text := codeCommentPrompt(comments, draft)
+		a.State.Draft, a.saved.DraftComments = text, nil
+		if a.State.Busy || len(a.pendingInputs) > 0 {
+			a.enqueueInput(text, slices.Clone(a.State.DraftImages))
+		} else {
+			a.sendInput(text, slices.Clone(a.State.DraftImages), false)
+		}
+		if a.State.Draft == text {
+			a.State.Draft, a.saved.DraftComments = draft, comments
+		} else {
+			a.expandedCodeComment = 0
+		}
+		return
+	}
 	text := strings.TrimSpace(a.State.Draft)
 	if isCompactCommand(text) && !a.validateCompact(text, a.State.DraftImages) {
 		return

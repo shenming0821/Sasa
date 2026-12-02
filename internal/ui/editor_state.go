@@ -86,6 +86,7 @@ type treeRow struct {
 	Scale float32
 }
 type filePage struct {
+	comment *editorLineComment
 	gitDiffState
 	wordMatchCache
 	id, root, path, kind, compare                                       string

@@ -41,7 +41,7 @@ func (a *App) failedTaskMessage() *app.Message {
 
 func (a *App) canRetryTask() bool {
 	return a.edit == nil && a.State.Phase == "执行失败" && !a.State.Incomplete && !a.State.Busy &&
-		strings.TrimSpace(a.State.Draft) == "" && len(a.State.DraftImages) == 0 &&
+		!a.hasComposerDraft() &&
 		a.failedTaskMessage() != nil && a.canSubmitTask()
 }
 

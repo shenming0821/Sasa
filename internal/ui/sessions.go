@@ -15,10 +15,11 @@ import (
 // A session owns both its protocol projection and its reading/interaction state.
 // Switching the selected session never changes the owner of a pending callback.
 type session struct {
-	titleActivity     time.Time
-	titlePending      bool
-	titleRevision     uint64
-	badgePendingSince time.Time
+	expandedCodeComment int
+	titleActivity       time.Time
+	titlePending        bool
+	titleRevision       uint64
+	badgePendingSince   time.Time
 	messageEditing
 	conversationCache
 	conversationNavigation

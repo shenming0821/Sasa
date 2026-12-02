@@ -106,7 +106,7 @@ func (a *App) executePlan(m *app.Message) {
 	if !a.canExecutePlan(m) {
 		return
 	}
-	if strings.TrimSpace(a.State.Draft) != "" || len(a.State.DraftImages) > 0 {
+	if a.hasComposerDraft() {
 		a.State.Error = "输入框中有未发送内容，请先发送或清空，再开始执行"
 		a.composerFocus = true
 		return
