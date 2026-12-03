@@ -45,13 +45,77 @@ type paneTabReorder struct {
 }
 
 func paneLeaves(node *storage.PaneNode) []*storage.PaneNode {
+	return collectPaneLeaves(node, false)
+}
+
+func visiblePaneLeaves(node *storage.PaneNode) []*storage.PaneNode {
+	return collectPaneLeaves(node, true)
+}
+
+func collectPaneLeaves(node *storage.PaneNode, visible bool) []*storage.PaneNode {
 	if node == nil {
 		return nil
 	}
-	if node.Axis == "" {
-		return []*storage.PaneNode{node}
+	if node.Axis != "" {
+		return append(collectPaneLeaves(node.First, visible), collectPaneLeaves(node.Second, visible)...)
 	}
-	return append(paneLeaves(node.First), paneLeaves(node.Second)...)
+	leaves := []*storage.PaneNode{node}
+	for _, id := range node.Tabs {
+		if split := node.TabSplits[id]; split != nil && (!visible || id == node.Active) {
+			leaves = append(leaves, collectPaneLeaves(split.Right, visible)...)
+		}
+	}
+	return leaves
+}
+
+// Revealing a nested pane selects the tab that owns each enclosing split.
+func revealPane(node, target *storage.PaneNode) bool {
+	if node == nil || node == target {
+		return node == target
+	}
+	if node.Axis != "" {
+		return revealPane(node.First, target) || revealPane(node.Second, target)
+	}
+	for id, split := range node.TabSplits {
+		if revealPane(split.Right, target) {
+			node.Active = id
+			return true
+		}
+	}
+	return false
+}
+
+func transferTabSplit(origin, target *storage.PaneNode, from, to string) {
+	if split := origin.TabSplits[from]; split != nil {
+		delete(origin.TabSplits, from)
+		if target.TabSplits == nil {
+			target.TabSplits = map[string]*storage.TabSplit{}
+		}
+		target.TabSplits[to] = split
+	}
+}
+
+// When an owner tab closes, keep the other side's resources open in the
+// surviving tab strip, including any splits owned by those tabs.
+func releaseTabSplit(pane *storage.PaneNode, id string) {
+	split := pane.TabSplits[id]
+	if split == nil {
+		return
+	}
+	delete(pane.TabSplits, id)
+	var merge func(*storage.PaneNode)
+	merge = func(node *storage.PaneNode) {
+		if node.Axis != "" {
+			merge(node.First)
+			merge(node.Second)
+			return
+		}
+		pane.Tabs = append(pane.Tabs, node.Tabs...)
+		for _, tab := range node.Tabs {
+			transferTabSplit(node, pane, tab, tab)
+		}
+	}
+	merge(split.Right)
 }
 
 func (a *App) newPane() *storage.PaneNode {
@@ -75,6 +139,13 @@ func (a *App) layoutFor(root string) storage.WorkspaceLayout {
 		valid[tab.ID] = true
 	}
 	seen := map[string]bool{}
+	for _, pane := range paneLeaves(layout.Root) {
+		for id := range pane.TabSplits {
+			if !valid[id] {
+				releaseTabSplit(pane, id)
+			}
+		}
+	}
 	leaves := paneLeaves(layout.Root)
 	focused := leaves[0]
 	for _, pane := range leaves {
@@ -103,13 +174,17 @@ func (a *App) layoutFor(root string) storage.WorkspaceLayout {
 	if focused.Active == "" && len(focused.Tabs) > 0 {
 		focused.Active = focused.Tabs[0]
 	}
+	visible := visiblePaneLeaves(layout.Root)
+	if !slices.Contains(visible, focused) {
+		focused = visible[0]
+	}
 	layout.Focused = focused.ID
 	a.layouts[root] = layout
 	return layout
 }
 
 func focusedPane(layout storage.WorkspaceLayout) *storage.PaneNode {
-	for _, pane := range paneLeaves(layout.Root) {
+	for _, pane := range visiblePaneLeaves(layout.Root) {
 		if pane.ID == layout.Focused {
 			return pane
 		}
@@ -134,6 +209,7 @@ func (a *App) focusPane(root string, pane *storage.PaneNode) {
 	if !slices.Contains(paneLeaves(layout.Root), pane) {
 		return
 	}
+	revealPane(layout.Root, pane)
 	layout.Focused = pane.ID
 	a.layouts[root] = layout
 	a.setPaneSelection(pane)
@@ -157,9 +233,11 @@ func (a *App) activatePaneTab(id, root string, move bool) {
 		if !slices.Contains(pane.Tabs, id) {
 			continue
 		}
-		if !move && alreadyPlaced {
+		if (!move && alreadyPlaced) || !canMoveSplitTab(pane, target, id) {
 			target = pane
+			break
 		} else if pane != target {
+			transferTabSplit(pane, target, id, id)
 			pane.Tabs = slices.DeleteFunc(pane.Tabs, func(other string) bool { return other == id })
 			if pane.Active == id {
 				pane.Active = ""
@@ -171,6 +249,11 @@ func (a *App) activatePaneTab(id, root string, move bool) {
 	}
 	if (!alreadyPlaced || move) && !a.isEmptyTab(id) && a.isEmptyTab(target.Active) {
 		emptyID := target.Active
+		if target.TabSplits[id] == nil {
+			transferTabSplit(target, target, emptyID, id)
+		} else {
+			releaseTabSplit(target, emptyID)
+		}
 		target.Tabs = slices.DeleteFunc(target.Tabs, func(other string) bool { return other == id })
 		if index := slices.Index(target.Tabs, emptyID); index >= 0 {
 			target.Tabs[index] = id
@@ -190,6 +273,7 @@ func (a *App) activatePaneTab(id, root string, move bool) {
 		a.cancelPendingPreview(previous)
 	}
 	target.Active = id
+	revealPane(layout.Root, target)
 	layout.Focused = target.ID
 	a.layouts[root] = layout
 }
@@ -270,6 +354,35 @@ func (a *App) splitPane(root string, pane *storage.PaneNode, axis string) *stora
 	return second
 }
 
+func (a *App) splitCurrentTab(root string, pane *storage.PaneNode) {
+	if !slices.Contains(paneLeaves(a.layoutFor(root).Root), pane) {
+		return
+	}
+	a.focusPane(root, pane)
+	if pane.Active == "" {
+		a.newEmptyTab(root, pane)
+	}
+	if pane.TabSplits[pane.Active] != nil {
+		return
+	}
+	if d := a.files[pane.Active]; d != nil {
+		d.preview = false
+		a.cancelPendingPreview(d)
+	}
+	right := a.newPane()
+	if pane.TabSplits == nil {
+		pane.TabSplits = map[string]*storage.TabSplit{}
+	}
+	pane.TabSplits[pane.Active] = &storage.TabSplit{Ratio: 50, Right: right}
+	a.newEmptyTab(root, right)
+	a.paneFocusPending = right.ID
+}
+
+func canMoveSplitTab(origin, target *storage.PaneNode, id string) bool {
+	split := origin.TabSplits[id]
+	return split == nil || !slices.Contains(paneLeaves(split.Right), target)
+}
+
 func (a *App) movePaneTab(root string, target *storage.PaneNode, source paneTabDrag) bool {
 	if source.Workspace != root {
 		return false
@@ -286,7 +399,7 @@ func (a *App) movePaneTab(root string, target *storage.PaneNode, source paneTabD
 			break
 		}
 	}
-	if origin == nil || origin == target {
+	if origin == nil || origin == target || !canMoveSplitTab(origin, target, source.Tab) {
 		return false
 	}
 	if d := a.files[source.Tab]; d != nil {
@@ -320,7 +433,7 @@ func (a *App) movePaneTabAt(root string, target *storage.PaneNode, source paneTa
 			break
 		}
 	}
-	if origin == nil {
+	if origin == nil || !canMoveSplitTab(origin, target, source.Tab) {
 		return false
 	}
 	index = max(0, min(index, len(target.Tabs)))
@@ -345,6 +458,7 @@ func (a *App) movePaneTabAt(root string, target *storage.PaneNode, source paneTa
 	if d := a.files[source.Tab]; d != nil {
 		d.preview = false
 	}
+	transferTabSplit(origin, target, source.Tab, source.Tab)
 	origin.Tabs = slices.DeleteFunc(origin.Tabs, func(id string) bool { return id == source.Tab })
 	if origin.Active == source.Tab {
 		origin.Active = ""
@@ -354,6 +468,11 @@ func (a *App) movePaneTabAt(root string, target *storage.PaneNode, source paneTa
 	}
 	if !a.isEmptyTab(source.Tab) && a.isEmptyTab(target.Active) {
 		emptyID := target.Active
+		if target.TabSplits[source.Tab] == nil {
+			transferTabSplit(target, target, emptyID, source.Tab)
+		} else {
+			releaseTabSplit(target, emptyID)
+		}
 		if at := slices.Index(target.Tabs, emptyID); at >= 0 {
 			target.Tabs = slices.Delete(target.Tabs, at, at+1)
 			if at < index {
@@ -407,13 +526,13 @@ func (a *App) syncFolderTabOrder(root string) {
 func (a *App) paneMenu(root string, pane *storage.PaneNode) func(*native.Menu) {
 	return func(menu *native.Menu) {
 		bounds := a.paneBounds[pane.ID]
-		if menu.Item("左右分屏").Disabled(bounds.W < 640 || bounds.H < 220).Chosen() {
-			a.splitPane(root, pane, "horizontal")
+		if menu.Item("左右分屏").Disabled(bounds.W < 640 || bounds.H < 220 || pane.TabSplits[pane.Active] != nil).Chosen() {
+			a.splitCurrentTab(root, pane)
 		}
 		if menu.Item("上下分屏").Disabled(bounds.H < 440 || bounds.W < 320).Chosen() {
 			a.splitPane(root, pane, "vertical")
 		}
-		if len(paneLeaves(a.layoutFor(root).Root)) == 1 {
+		if len(visiblePaneLeaves(a.layoutFor(root).Root)) == 1 {
 			return
 		}
 		menu.Separator()
@@ -480,15 +599,19 @@ func (a *App) closePane(root string, pane *storage.PaneNode) {
 
 func (a *App) removePane(root string, pane *storage.PaneNode) {
 	layout := a.layoutFor(root)
-	leaves := paneLeaves(layout.Root)
-	index := slices.Index(leaves, pane)
-	if index < 0 || len(pane.Tabs) != 0 {
+	all := paneLeaves(layout.Root)
+	if !slices.Contains(all, pane) || len(pane.Tabs) != 0 {
 		return
 	}
-	if len(leaves) > 1 {
-		target := leaves[max(0, index-1)]
-		if index == 0 {
-			target = leaves[1]
+	if len(all) > 1 {
+		visible := visiblePaneLeaves(layout.Root)
+		target := focusedPane(layout)
+		if index := slices.Index(visible, pane); index >= 0 && len(visible) > 1 {
+			if index > 0 {
+				target = visible[index-1]
+			} else {
+				target = visible[1]
+			}
 		}
 		var remove func(*storage.PaneNode) *storage.PaneNode
 		remove = func(node *storage.PaneNode) *storage.PaneNode {
@@ -496,6 +619,12 @@ func (a *App) removePane(root string, pane *storage.PaneNode) {
 				return nil
 			}
 			if node.Axis == "" {
+				for id, split := range node.TabSplits {
+					split.Right = remove(split.Right)
+					if split.Right == nil {
+						delete(node.TabSplits, id)
+					}
+				}
 				return node
 			}
 			node.First, node.Second = remove(node.First), remove(node.Second)
@@ -525,7 +654,7 @@ func (a *App) focusVisiblePane(c *native.Context) {
 		return
 	}
 	layout := a.layoutFor(a.activeWorkspace)
-	for _, pane := range paneLeaves(layout.Root) {
+	for _, pane := range visiblePaneLeaves(layout.Root) {
 		if handle := a.paneHandles[pane.ID]; handle != nil && handle.FocusWithin(c) && pane.ID != layout.Focused {
 			a.focusPane(a.activeWorkspace, pane)
 			return
@@ -576,6 +705,17 @@ func validPaneCopy(node *storage.PaneNode, seen map[string]bool, depth int) *sto
 	copy.Tabs = slices.Clone(node.Tabs)
 	if node.Axis == "" {
 		copy.First, copy.Second = nil, nil
+		copy.TabSplits = nil
+		for _, id := range copy.Tabs {
+			if split := node.TabSplits[id]; split != nil {
+				if right := validPaneCopy(split.Right, seen, depth+1); right != nil {
+					if copy.TabSplits == nil {
+						copy.TabSplits = map[string]*storage.TabSplit{}
+					}
+					copy.TabSplits[id] = &storage.TabSplit{Ratio: validSplitRatio(split.Ratio), Right: right}
+				}
+			}
+		}
 		return &copy
 	}
 	if node.Axis != "horizontal" && node.Axis != "vertical" {
@@ -586,11 +726,17 @@ func validPaneCopy(node *storage.PaneNode, seen map[string]bool, depth int) *sto
 	if copy.First == nil || copy.Second == nil {
 		return nil
 	}
-	if math.IsNaN(float64(copy.Ratio)) || math.IsInf(float64(copy.Ratio), 0) || copy.Ratio <= 0 || copy.Ratio >= 100 {
-		copy.Ratio = 50
-	}
+	copy.Ratio = validSplitRatio(copy.Ratio)
 	copy.Tabs, copy.Active = nil, ""
+	copy.TabSplits = nil
 	return &copy
+}
+
+func validSplitRatio(ratio float32) float32 {
+	if math.IsNaN(float64(ratio)) || ratio <= 0 || ratio >= 100 {
+		return 50
+	}
+	return ratio
 }
 
 func (a *App) restorePaneLayouts(saved map[string]storage.WorkspaceLayout) {

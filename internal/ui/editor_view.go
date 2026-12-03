@@ -657,7 +657,9 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 	}
 	t := c.Theme()
 	native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
-		a.sessionTabs(c, left, right)
+		if a.renderingPane == nil {
+			a.sessionTabs(c, left, right)
+		}
 		a.fileExitNotice(c)
 		if d.kind == "diff" && d.compare != "外部更改" {
 			a.gitDiffToolbar(c.Key("git-diff-toolbar"), d)
@@ -841,6 +843,9 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 				total -= a.sidebarWidth + 1
 			}
 			available -= a.effectiveRightPanelWidth(total) + 1
+		}
+		if pane := a.renderingPane; pane != nil && a.paneBounds[pane.ID].W > 0 {
+			available = a.paneBounds[pane.ID].W
 		}
 		split := d.diffSplitActive(available)
 		d.gitSplitShown = split

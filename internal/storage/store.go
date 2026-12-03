@@ -118,13 +118,19 @@ type WorkspaceLayout struct {
 }
 
 type PaneNode struct {
-	ID     string
-	Axis   string
-	Ratio  float32
-	First  *PaneNode
-	Second *PaneNode
-	Tabs   []string
-	Active string
+	ID        string
+	Axis      string
+	Ratio     float32
+	First     *PaneNode
+	Second    *PaneNode
+	Tabs      []string
+	Active    string
+	TabSplits map[string]*TabSplit `json:",omitempty"`
+}
+
+type TabSplit struct {
+	Ratio float32
+	Right *PaneNode
 }
 
 type DeletedThread struct {

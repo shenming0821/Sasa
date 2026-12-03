@@ -24,20 +24,8 @@ func (a *App) workspacePanes(c *native.Context, leftShown, rightShown bool) {
 	layout := a.layoutFor(root)
 	var dropped paneTabDrag
 	var destination *storage.PaneNode
-	var render func(*storage.PaneNode)
-	render = func(node *storage.PaneNode) {
-		if node.Axis != "" {
-			first := func() { render(node.First) }
-			second := func() { render(node.Second) }
-			var split native.Element
-			if node.Axis == "vertical" {
-				split = native.SplitVerticalPercent(c.Key(node.ID), &node.Ratio, first, second).Fill().MinWidth(0).MinHeight(0)
-			} else {
-				split = native.SplitPercent(c.Key(node.ID), &node.Ratio, first, second).Fill().MinWidth(0).MinHeight(0)
-			}
-			a.paneBounds[node.ID] = split.Bounds()
-			return
-		}
+	var render func(*storage.PaneNode, bool, bool)
+	body := func(node *storage.PaneNode) {
 		pc := c.Key(node.ID)
 		if a.paneHandles[node.ID] == nil {
 			a.paneHandles[node.ID] = &native.Handle{}
@@ -69,9 +57,9 @@ func (a *App) workspacePanes(c *native.Context, leftShown, rightShown bool) {
 				} else if document := a.currentFile(); document != nil {
 					a.fileView(pc.Key(document.id), document, leftShown, rightShown)
 				} else if a.open && node.Active != "" && !a.isEmptyTab(node.Active) {
-					a.sessionView(pc.Key(a.session.id), leftShown, rightShown)
+					a.sessionView(pc.Key(a.session.id))
 				} else {
-					a.emptyWorkspace(pc.Key("empty-workspace"), leftShown, rightShown)
+					a.emptyWorkspace(pc.Key("empty-workspace"))
 				}
 			})
 		})
@@ -87,7 +75,30 @@ func (a *App) workspacePanes(c *native.Context, leftShown, rightShown bool) {
 			})
 		}
 	}
-	render(layout.Root)
+	render = func(node *storage.PaneNode, leftShown, rightShown bool) {
+		if node.Axis != "" {
+			first := func() { render(node.First, leftShown, rightShown) }
+			second := func() { render(node.Second, leftShown, rightShown) }
+			if node.Axis == "vertical" {
+				native.SplitVerticalPercent(c.Key(node.ID), &node.Ratio, first, second).Fill().MinWidth(0).MinHeight(0)
+			} else {
+				native.SplitPercent(c.Key(node.ID), &node.Ratio, first, second).Fill().MinWidth(0).MinHeight(0)
+			}
+			return
+		}
+		native.Column(c.Key(node.ID)).Fill().MinWidth(0).MinHeight(0).Clip().Children(func() {
+			a.withPane(root, node, func() { a.sessionTabs(c, leftShown, rightShown) })
+			if split := node.TabSplits[node.Active]; split != nil {
+				native.SplitPercent(c.Key("tab-split-"+node.Active), &split.Ratio,
+					func() { body(node) },
+					func() { render(split.Right, true, true) },
+				).Grow(1).FillWidth().MinWidth(0).MinHeight(0)
+			} else {
+				body(node)
+			}
+		})
+	}
+	render(layout.Root, leftShown, rightShown)
 	if request := a.paneClosePending; request != nil {
 		a.paneClosePending = nil
 		a.closePane(request.root, request.pane)

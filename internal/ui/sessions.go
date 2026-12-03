@@ -242,7 +242,7 @@ func (a *App) closeSessionTab(s *session) {
 
 func (a *App) recoverSelectedSession() {
 	layout := a.layoutFor(a.activeWorkspace)
-	for _, pane := range paneLeaves(layout.Root) {
+	for _, pane := range visiblePaneLeaves(layout.Root) {
 		for _, target := range a.sessions {
 			if pane.Active == sessionTabID(target.id) && target.open && !target.loaded && !target.recovering && !target.releasing {
 				a.recoverSession(target)

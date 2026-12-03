@@ -141,10 +141,9 @@ func (a *App) view(c *native.Context) {
 	}
 }
 
-func (a *App) emptyWorkspace(c *native.Context, leftShown, rightShown bool) {
+func (a *App) emptyWorkspace(c *native.Context) {
 	t := c.Theme()
 	native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
-		a.sessionTabs(c, leftShown, rightShown)
 		if a.modelError != "" {
 			native.Text(c, a.modelError).FontSize(12).TextColor(t.Danger).Padding(12, 16)
 		}
@@ -155,7 +154,7 @@ func (a *App) emptyWorkspace(c *native.Context, leftShown, rightShown bool) {
 	})
 }
 
-func (a *App) sessionView(c *native.Context, leftShown, rightShown bool) {
+func (a *App) sessionView(c *native.Context) {
 	t := c.Theme()
 	const padding = 24
 	a.list.FollowEnd = a.history.messages == nil && a.edit == nil && a.editScrollHold == 0
@@ -169,7 +168,6 @@ func (a *App) sessionView(c *native.Context, leftShown, rightShown bool) {
 	}
 	a.session.wasThinking = thinking
 	native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
-		a.sessionTabs(c, leftShown, rightShown)
 		a.fileExitNotice(c)
 		if pending := a.State.PendingInteractions(); len(pending) > 0 {
 			native.Row(c).FillWidth().Padding(6, padding).Gap(6).Children(func() {

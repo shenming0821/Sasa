@@ -340,12 +340,19 @@ func TestPaneMenusCreateAgentsAndRouteInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			leftSession := a.session
+			a.newSession("/project")
+			otherSession := a.session
+			a.selectSession(leftSession)
 			var submitted []int
 			a.submit = func() { submitted = append(submitted, a.session.id) }
 			tester := native.NewTester(a.view, 1600, 1000)
 			tester.SetDark(dark)
 			paneID := a.layouts["/project"].Focused
-			if err := tester.RightClick("会话面板 " + paneID); err != nil {
+			openMenu := func() error { return tester.RightClick("会话面板 " + paneID) }
+			if dark {
+				openMenu = func() error { return tester.Click("面板操作") }
+			}
+			if err := openMenu(); err != nil {
 				t.Fatal(err)
 			}
 			if err := tester.ChooseMenuItem("左右分屏"); err != nil {
@@ -357,6 +364,27 @@ func TestPaneMenusCreateAgentsAndRouteInput(t *testing.T) {
 			rightSession := a.session
 			if rightSession.kind != agent.Claude || rightSession.State.Cwd != "/project" {
 				t.Fatal("pane chooser did not create a Claude session in its folder")
+			}
+			owner := a.layouts["/project"].Root
+			right := owner.TabSplits[sessionTabID(leftSession.id)].Right
+			rightLabel := fmt.Sprintf("会话标签 %d", rightSession.id)
+			leftLabel := fmt.Sprintf("会话标签 %d", leftSession.id)
+			leftTab, _ := tester.Find(leftLabel)
+			rightTab, _ := tester.Find(rightLabel)
+			if owner.Axis != "" || leftTab.Y >= rightTab.Y {
+				t.Fatalf("split should render below the original tab strip: left=%+v right=%+v", leftTab, rightTab)
+			}
+			if err := tester.Click(fmt.Sprintf("会话标签 %d", otherSession.id)); err != nil {
+				t.Fatal(err)
+			}
+			if _, found := tester.Find(rightLabel); found || a.session != otherSession {
+				t.Fatal("another tab displayed the split")
+			}
+			if err := tester.Click(leftLabel); err != nil {
+				t.Fatal(err)
+			}
+			if _, found := tester.Find(rightLabel); !found || right.Active != sessionTabID(rightSession.id) {
+				t.Fatal("returning to the original tab did not restore its right pane")
 			}
 			tester.Frame()
 			input, found := tester.Find("任务输入")
@@ -378,10 +406,57 @@ func TestPaneMenusCreateAgentsAndRouteInput(t *testing.T) {
 				t.Fatal("keyboard focus did not select its pane")
 			}
 			tester.Key(native.Cmd, native.KeyW)
-			if rightSession.open || !leftSession.open || leftSession.State.Draft != "left draft" {
+			if rightSession.open || !leftSession.open || leftSession.State.Draft != "left draft" || owner.TabSplits[sessionTabID(leftSession.id)] != nil {
 				t.Fatal("Command-W closed the wrong session")
 			}
 		})
+	}
+}
+
+func TestTabSplitRestoresWhileHiddenAndFollowsOwner(t *testing.T) {
+	const root = "/project"
+	a := New(stubBackend{}, "test", root, nil)
+	store := imageStore(t, a)
+	owner := a.session
+	ownerID := sessionTabID(owner.id)
+	left := focusedPane(a.layoutFor(root))
+	a.splitCurrentTab(root, left)
+	split := left.TabSplits[ownerID]
+	split.Ratio = 38
+	a.newSession(root)
+	rightID := a.activeTab
+	a.focusPane(root, left)
+	a.newSession(root)
+	otherID := a.activeTab
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	restored := New(stubBackend{}, "test", "", nil)
+	if err := restored.AttachStore(store); err != nil {
+		t.Fatal(err)
+	}
+	layout := restored.layoutFor(root)
+	left = layout.Root
+	split = left.TabSplits[ownerID]
+	if split == nil || split.Ratio != 38 || split.Right.Active != rightID ||
+		left.Active != otherID || len(visiblePaneLeaves(left)) != 1 {
+		t.Fatal("restart lost the hidden split or changed tabs")
+	}
+	restored.selectWorkspaceTab(*restored.tabByID(rightID))
+	if left.Active != ownerID || focusedPane(restored.layoutFor(root)) != split.Right {
+		t.Fatal("selecting the right session did not reveal its owner tab")
+	}
+	source := paneTabDrag{Workspace: root, Pane: left.ID, Tab: ownerID}
+	if restored.movePaneTab(root, split.Right, source) {
+		t.Fatal("owner tab moved into its own split")
+	}
+	destination := restored.splitPane(root, left, "vertical")
+	if !restored.movePaneTab(root, destination, source) || destination.TabSplits[ownerID] != split {
+		t.Fatal("moving the owner did not move its split")
+	}
+	restored.removeWorkspaceTab(ownerID)
+	if destination.TabSplits[ownerID] != nil || !slices.Contains(destination.Tabs, rightID) {
+		t.Fatal("closing the owner did not preserve the right session")
 	}
 }
 

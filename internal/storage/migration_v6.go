@@ -218,6 +218,11 @@ func retirePaneTabs(node *PaneNode, deleted map[string]bool) {
 	if deleted[node.Active] {
 		node.Active = ""
 	}
+	for _, split := range node.TabSplits {
+		if split != nil {
+			retirePaneTabs(split.Right, deleted)
+		}
+	}
 	retirePaneTabs(node.First, deleted)
 	retirePaneTabs(node.Second, deleted)
 }

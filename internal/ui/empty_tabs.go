@@ -21,6 +21,7 @@ func (a *App) newEmptyTab(root string, pane *storage.PaneNode) {
 		if !slices.ContainsFunc(a.tabs, func(tab storage.Tab) bool { return tab.ID == id }) {
 			tab := storage.Tab{ID: id, Kind: "empty", Workspace: root}
 			a.tabs = append(a.tabs, tab)
+			pane.Tabs = append(pane.Tabs, id)
 			a.selectWorkspaceTab(tab)
 			return
 		}
@@ -65,7 +66,7 @@ func (a *App) emptyTab(c *native.Context, tab storage.Tab) {
 		close := native.ButtonBase(c).Label(closeLabel).Size(24, 24).Radius(8).Padding(6)
 		close.Children(func() { native.Icon(c, tabCloseIcon).Size(13, 13).TextColor(theme.TextMuted) })
 		if close.Clicked() {
-			if tab.ID == "" || len(pane.Tabs) == 1 && len(paneLeaves(a.layoutFor(root).Root)) > 1 {
+			if tab.ID == "" || len(pane.Tabs) == 1 && len(visiblePaneLeaves(a.layoutFor(root).Root)) > 1 {
 				a.focusPane(root, pane)
 				a.closeCurrentPage()
 			} else {

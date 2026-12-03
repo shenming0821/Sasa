@@ -33,7 +33,7 @@ func (a *App) closeCurrentPage() {
 		layout := a.layoutFor(a.activeWorkspace)
 		if pane := focusedPane(layout); pane != nil {
 			a.setPaneSelection(pane)
-			if len(paneLeaves(layout.Root)) > 1 && len(pane.Tabs) <= 1 {
+			if len(visiblePaneLeaves(layout.Root)) > 1 && len(pane.Tabs) <= 1 {
 				a.paneClosePending = &paneCloseRequest{root: a.activeWorkspace, pane: pane}
 				return
 			}

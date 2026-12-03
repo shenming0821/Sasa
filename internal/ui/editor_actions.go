@@ -275,6 +275,7 @@ func (a *App) renameEditorPath(root, path, name string) error {
 				if pane.Active == oldID {
 					pane.Active = page.id
 				}
+				transferTabSplit(pane, pane, oldID, page.id)
 			}
 		}
 		if a.activeTab == oldID {

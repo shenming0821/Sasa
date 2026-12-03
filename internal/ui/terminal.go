@@ -152,7 +152,6 @@ func (a *App) startTerminal(page *terminalPage) {
 
 func (a *App) terminalView(c *native.Context, page *terminalPage, leftShown, rightShown bool) {
 	native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(c.Theme().Background).Children(func() {
-		a.sessionTabs(c, leftShown, rightShown)
 		if page.closing {
 			native.Text(c, "正在关闭终端…").Padding(16).FontSize(12)
 			return
