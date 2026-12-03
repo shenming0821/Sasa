@@ -120,15 +120,21 @@ func run() error {
 	if err := identity.ValidateDataDir(*dataDir); err != nil {
 		return err
 	}
-	store, err := storage.Open(*dataDir)
+	return runWithCrashLog(*dataDir, identity.BuildID, func() error {
+		return runDesktop(identity, *dataDir, *cwd, *executable, *readyFile, *launchToken)
+	})
+}
+
+func runDesktop(identity release.Info, dataDir, cwd, executable, readyFile, launchToken string) error {
+	store, err := storage.Open(dataDir)
 	if err != nil {
 		return fmt.Errorf("open application index: %w", err)
 	}
 	defer store.Close()
-	if err := identity.BindDataDir(*dataDir); err != nil {
+	if err := identity.BindDataDir(dataDir); err != nil {
 		return err
 	}
-	if err := identity.PrepareRuntime(*dataDir); err != nil {
+	if err := identity.PrepareRuntime(dataDir); err != nil {
 		return err
 	}
 	codexHome := os.Getenv("CODEX_HOME")
@@ -149,8 +155,8 @@ func run() error {
 	if err := store.BindRuntime(codexHome); err != nil {
 		return err
 	}
-	if *cwd != "" {
-		path, err := filepath.Abs(*cwd)
+	if cwd != "" {
+		path, err := filepath.Abs(cwd)
 		if err != nil {
 			return err
 		}
@@ -158,12 +164,12 @@ func run() error {
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("working directory is unavailable: %s", path)
 		}
-		*cwd = path
+		cwd = path
 	}
-	desktop := ui.New(nil, "Codex", *cwd, nil)
-	desktop.SetRelease(identity, func() error { return identity.WriteReady(*readyFile, *launchToken, *dataDir) })
+	desktop := ui.New(nil, "Codex", cwd, nil)
+	desktop.SetRelease(identity, func() error { return identity.WriteReady(readyFile, launchToken, dataDir) })
 	desktop.SetStartup(func(ctx context.Context, publish func(ui.RuntimeConnection)) {
-		loadRuntimes(ctx, *executable, *dataDir, publish)
+		loadRuntimes(ctx, executable, dataDir, publish)
 	})
 	if err := desktop.AttachStore(store); err != nil {
 		return fmt.Errorf("restore application index (original data preserved): %w", err)

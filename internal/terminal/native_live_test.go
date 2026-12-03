@@ -251,8 +251,47 @@ func exerciseNativeTerminal(window *mygo.Window, root string) error {
 	if err := probeWait(second.Exited); err != nil {
 		return fmt.Errorf("native shell exit not reported: %w", err)
 	}
+	if err := exerciseCloseDuringShellExit(window, root, bounds); err != nil {
+		return err
+	}
 	fmt.Printf("NATIVE_TERMINAL_PASS cwd, Chinese/ANSI terminal state, NO_COLOR absent in shell and preserved in host, COLORTERM=truecolor, raw keyboard input, mutable composition commit, backing scale restoration without animation, native view resize %dx%d -> %dx%d, hidden/visible surfaces, independent shells, process cleanup, shell exit\n", columns, rows, newColumns, newRows)
 	fmt.Printf("NATIVE_OUTPUT_SAMPLE 20000 lines observed in %s (local sample, includes shell/awk/polling; not a renderer benchmark)\n", bulkDuration.Round(time.Millisecond))
+	return nil
+}
+
+func exerciseCloseDuringShellExit(window *mygo.Window, root string, bounds native.Rect) error {
+	for attempt := range 12 {
+		session, err := Start(root)
+		if err != nil {
+			return err
+		}
+		if err := session.Present(window.NativeHandle(), bounds, false, true); err != nil {
+			session.Close()
+			return err
+		}
+		pidFile := fmt.Sprintf("exit-pid-%d", attempt)
+		session.probeText("echo $$ > " + pidFile + "\r")
+		var pid int
+		err = probeWait(func() bool {
+			data, _ := os.ReadFile(filepath.Join(root, pidFile))
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			return pid > 0
+		})
+		if err != nil {
+			session.Close()
+			return fmt.Errorf("exit overlap attempt %d: shell pid: %w", attempt+1, err)
+		}
+		mygo.RunOnMain(func() {
+			session.probeText("exit\r")
+			// Keep the main queue from processing the exit until the surface is closed.
+			err = probeWait(func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+			session.Close()
+		})
+		if err != nil {
+			return fmt.Errorf("exit overlap attempt %d: shell did not exit before close: %w", attempt+1, err)
+		}
+	}
+	fmt.Println("NATIVE_TERMINAL_CLOSE_DURING_EXIT_PASS 12 shell exits before surface close")
 	return nil
 }
 
