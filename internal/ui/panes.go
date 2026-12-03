@@ -526,10 +526,10 @@ func (a *App) syncFolderTabOrder(root string) {
 func (a *App) paneMenu(root string, pane *storage.PaneNode) func(*native.Menu) {
 	return func(menu *native.Menu) {
 		bounds := a.paneBounds[pane.ID]
-		if menu.Item("左右分屏").Disabled(bounds.W < 640 || bounds.H < 220 || pane.TabSplits[pane.Active] != nil).Chosen() {
+		if menu.Item("横向分屏").Disabled(bounds.W < 640 || bounds.H < 220 || pane.TabSplits[pane.Active] != nil).Chosen() {
 			a.splitCurrentTab(root, pane)
 		}
-		if menu.Item("上下分屏").Disabled(bounds.H < 440 || bounds.W < 320).Chosen() {
+		if menu.Item("纵向分屏").Disabled(bounds.H < 440 || bounds.W < 320).Chosen() {
 			a.splitPane(root, pane, "vertical")
 		}
 		if len(visiblePaneLeaves(a.layoutFor(root).Root)) == 1 {

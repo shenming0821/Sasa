@@ -205,7 +205,7 @@ func (a *App) ensureSessionTab(s *session) {
 func (a *App) removeWorkspaceTab(id string) {
 	previous := a.folderTabs(a.activeWorkspace)
 	if a.layouts != nil {
-		for _, layout := range a.layouts {
+		for root, layout := range a.layouts {
 			for _, pane := range paneLeaves(layout.Root) {
 				if slices.Contains(pane.Tabs, id) {
 					previous = nil
@@ -220,6 +220,9 @@ func (a *App) removeWorkspaceTab(id string) {
 					releaseTabSplit(pane, id)
 					if pane.Active == id {
 						pane.Active = ""
+					}
+					if len(pane.Tabs) == 0 && len(visiblePaneLeaves(layout.Root)) > 1 {
+						a.paneClosePending = &paneCloseRequest{root: root, pane: pane}
 					}
 					break
 				}

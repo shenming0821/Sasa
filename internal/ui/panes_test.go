@@ -355,7 +355,7 @@ func TestPaneMenusCreateAgentsAndRouteInput(t *testing.T) {
 			if err := openMenu(); err != nil {
 				t.Fatal(err)
 			}
-			if err := tester.ChooseMenuItem("左右分屏"); err != nil {
+			if err := tester.ChooseMenuItem("横向分屏"); err != nil {
 				t.Fatal(err, tester.Menu())
 			}
 			if err := tester.Click("Claude Code"); err != nil {
@@ -457,6 +457,32 @@ func TestTabSplitRestoresWhileHiddenAndFollowsOwner(t *testing.T) {
 	restored.removeWorkspaceTab(ownerID)
 	if destination.TabSplits[ownerID] != nil || !slices.Contains(destination.Tabs, rightID) {
 		t.Fatal("closing the owner did not preserve the right session")
+	}
+}
+
+func TestClosingLastTabRemovesItsSplitPane(t *testing.T) {
+	const root = "/project"
+	a := New(stubBackend{}, "test", root, nil)
+	a.dispatch = func(work func()) { work() }
+	owner := a.session
+	left := focusedPane(a.layoutFor(root))
+	a.splitCurrentTab(root, left)
+	right := left.TabSplits[sessionTabID(owner.id)].Right
+	a.newSession(root)
+	child := a.session
+	a.selectSession(child)
+	tester := native.NewTester(a.view, 1400, 900)
+	tester.Frame()
+	if len(visiblePaneLeaves(a.layoutFor(root).Root)) != 2 {
+		t.Fatal("fixture did not create two visible split panes")
+	}
+
+	a.closeSession(child)
+	tester.Frame()
+	layout := a.layoutFor(root)
+	if len(visiblePaneLeaves(layout.Root)) != 1 || left.TabSplits[sessionTabID(owner.id)] != nil ||
+		len(right.Tabs) != 0 || !owner.open {
+		t.Fatal("closing the last tab did not remove its split pane")
 	}
 }
 
