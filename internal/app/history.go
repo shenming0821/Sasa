@@ -84,6 +84,9 @@ func projectHistory(cwd, threadID string, turns []agent.HistoryTurn, limit bool)
 				}
 			}
 		}
+		if turn.TaskList != nil {
+			s.updateTaskList(turn.ID, *turn.TaskList)
+		}
 		if turn.Status == "inProgress" {
 			unfinished = true
 			s.Phase = "旧任务待核验"

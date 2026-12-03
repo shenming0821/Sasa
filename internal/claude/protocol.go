@@ -57,6 +57,7 @@ type execution struct {
 	messageID             string
 	blocks                map[int]*contentBlock
 	tools                 map[string]map[string]any
+	todos                 claudeTasks
 	seen                  map[string]bool
 	background            map[string]bool
 	offsets               map[string]int
@@ -110,6 +111,7 @@ type frame struct {
 	UUID       string          `json:"uuid"`
 	SessionID  string          `json:"session_id"`
 	ParentTool string          `json:"parent_tool_use_id"`
+	ToolResult json.RawMessage `json:"tool_use_result"`
 	RequestID  string          `json:"request_id"`
 	Request    json.RawMessage `json:"request"`
 	Response   controlReply    `json:"response"`
@@ -273,6 +275,9 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 		}
 	}
 	environment = append(environment, "CLAUDE_CONFIG_DIR="+c.home)
+	if _, configured := os.LookupEnv("CLAUDE_CODE_ENABLE_TODO_TOOLS"); !configured {
+		environment = append(environment, "CLAUDE_CODE_ENABLE_TODO_TOOLS=1")
+	}
 	diagnostics := &diagnosticBuffer{}
 	p, err := process.StartWithEnvironment(c.executable, args, s.Cwd, diagnostics, environment)
 	if err != nil {

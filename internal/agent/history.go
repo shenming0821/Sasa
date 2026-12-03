@@ -23,6 +23,7 @@ type HistoryTurn struct {
 	Items     []json.RawMessage `json:"items"`
 	Error     json.RawMessage   `json:"error"`
 	StartedAt *int64            `json:"startedAt,omitempty"`
+	TaskList  *TaskList         `json:"-"`
 }
 
 type ThreadMeta struct {

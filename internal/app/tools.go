@@ -126,6 +126,12 @@ func appendOutput(old, delta string, truncated bool) (string, bool) {
 // DisplayBytes estimates the retained display payload without serializing it.
 func (m *Message) DisplayBytes() int {
 	n := len(m.Text) + len(m.ID) + 128
+	if m.TaskList != nil {
+		n += len(m.TaskList.Explanation)
+		for _, step := range m.TaskList.Steps {
+			n += len(step.Text) + len(step.Status) + 32
+		}
+	}
 	for _, image := range m.Images {
 		n += len(image.Path) + len(image.URL) + len(image.Name)
 	}
@@ -174,7 +180,8 @@ func (s *State) limitDisplayBytes(total int) {
 	kept, count := s.Messages[:0], len(s.Messages)
 	for _, message := range s.Messages {
 		protected := message.Interaction != nil && message.Interaction.Active() ||
-			message.Delivery == "pending" || message.Delivery == "queued" || message.Delivery == "unsent"
+			message.Delivery == "pending" || message.Delivery == "queued" || message.Delivery == "unsent" ||
+			message.TaskList != nil && s.Busy && message.TurnID == s.TurnID
 		if !protected && (total > MaxDisplayBytes || count > MaxMessages) {
 			total -= message.DisplayBytes()
 			count--

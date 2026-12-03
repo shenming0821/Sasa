@@ -27,6 +27,7 @@ type Message struct {
 	Text              string
 	Done              bool
 	Plan              bool
+	TaskList          *agent.TaskList
 	TurnID            string
 	Tool              *Tool
 	Interaction       *Interaction
@@ -173,13 +174,14 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 		return
 	}
 	switch event.Method {
-	case "turn/started", "turn/completed", "item/agentMessage/delta", "item/plan/delta",
+	case "turn/started", "turn/completed", "turn/plan/updated", "item/agentMessage/delta", "item/plan/delta",
 		"item/commandExecution/outputDelta", "item/fileChange/outputDelta",
 		"item/started", "item/completed", "serverRequest/resolved", "error":
 	default:
 		return
 	}
 	var p struct {
+		agent.TaskList
 		ThreadID  string          `json:"threadId"`
 		TurnID    string          `json:"turnId"`
 		ItemID    string          `json:"itemId"`
@@ -192,6 +194,7 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 		Turn agent.Turn `json:"turn"`
 		Item struct {
 			NativeAgentCall
+			TaskList         agent.TaskList  `json:"taskList"`
 			Content          json.RawMessage `json:"content"`
 			ID               string          `json:"id"`
 			Type             string          `json:"type"`
@@ -254,6 +257,10 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 	switch event.Method {
 	case "serverRequest/resolved":
 		s.resolveInteraction(p.RequestID)
+	case "turn/plan/updated":
+		if p.ThreadID == s.ThreadID && p.ThreadID != "" && id == s.TurnID && id != "" && s.Busy {
+			s.updateTaskList(id, p.TaskList)
+		}
 	case "turn/started":
 		s.BindTiming(p.Turn.ID)
 		s.TurnID, s.Busy, s.Phase = p.Turn.ID, true, "正在执行"
@@ -299,6 +306,10 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 		}
 	case "item/started", "item/completed":
 		switch p.Item.Type {
+		case "taskList":
+			if id != "" && event.Method == "item/completed" {
+				s.updateTaskList(id, p.Item.TaskList)
+			}
 		case "userMessage":
 			if id != "" && p.Item.ID != "" {
 				s.acceptUserItem(p.Item.ID, id, p.Item.Content)

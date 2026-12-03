@@ -149,6 +149,11 @@ func (r *execution) project(message frame) {
 				method = "item/started"
 			}
 			r.item(method, item)
+			if method == "item/completed" && message.ParentTool == "" {
+				if todo := r.todos.project(item, block, message.ToolResult, string(r.identity.ID), r.readNativeTasks); todo != nil {
+					r.item("item/completed", todo)
+				}
+			}
 			if !r.background[block.ToolUseID] {
 				delete(r.tools, block.ToolUseID)
 			}

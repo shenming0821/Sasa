@@ -94,6 +94,9 @@ func (c *Client) ListTurns(ctx context.Context, id string, cursor *string) (Turn
 	if cursor == nil && agent.IsMissingRollout(err, id) && c.codexHome != "" {
 		return c.listStoredTurns(ctx, id, "")
 	}
+	if err == nil {
+		c.restoreTaskLists(ctx, id, result.Data)
+	}
 	return result, err
 }
 

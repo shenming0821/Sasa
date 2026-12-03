@@ -665,6 +665,8 @@ func (a *App) message(c *native.Context, m *app.Message) {
 				}
 			} else if m.ContextCompaction {
 				a.processDisclosure(c.Key(m.ID), "上下文压缩 "+m.ID, m.Text, nil, compactIcon, !m.Done, nil, nil)
+			} else if m.TaskList != nil {
+				a.taskList(c, m)
 			} else if m.Role == "assistant" {
 				if m.Plan {
 					native.Text(c, "计划").FontSize(12).TextColor(t.TextMuted)

@@ -217,7 +217,7 @@ func (s *session) visibleConversationMessages() []*app.Message {
 				result = candidate
 				continue
 			}
-			if !folded || candidate.ContextCompaction || changeRecord(candidate) || candidate.Role == "user" {
+			if !folded || candidate.ContextCompaction || changeRecord(candidate) || candidate.Role == "user" || candidate.TaskList != nil {
 				visible = append(visible, candidate)
 			}
 		}

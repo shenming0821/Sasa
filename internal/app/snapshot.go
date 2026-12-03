@@ -9,7 +9,8 @@ import (
 
 func (s *State) Reconcile(raw json.RawMessage) error {
 	var snapshot struct {
-		Thread struct {
+		TaskLists map[string]agent.TaskList `json:"sasaTaskLists"`
+		Thread    struct {
 			ID    string `json:"id"`
 			Turns []struct {
 				ID        string            `json:"id"`
@@ -53,6 +54,9 @@ func (s *State) Reconcile(raw json.RawMessage) error {
 			}
 			params, _ := json.Marshal(map[string]any{"threadId": s.ThreadID, "turnId": s.TurnID, "item": item})
 			projected.Apply((agent.Event{Method: "item/completed", Params: params}).ForDisplay())
+		}
+		if list, ok := snapshot.TaskLists[turn.ID]; ok {
+			projected.updateTaskList(turn.ID, list)
 		}
 		for _, m := range projected.Messages {
 			if m.Role == "user" {

@@ -75,7 +75,7 @@ func (s *session) conversationRows() []conversationRow {
 			s.kind.Normalized() == agent.Claude && isClaudeNativeSubagentTool(m.Tool)) {
 			continue
 		}
-		if m.Role == "assistant" && m.Text == "" {
+		if hiddenConversationMessage(m) {
 			continue
 		}
 		if m.Role == "user" && (turnQuestion == nil || m.TurnID == "" || m.TurnID != turnQuestion.TurnID) {
@@ -127,7 +127,8 @@ func (s *session) conversationRows() []conversationRow {
 		}
 		// Change cards stay outside the folded process so edited files remain
 		// visible after the turn collapses to its final reply.
-		if len(rows[index].changes) == 0 && !message.ContextCompaction && (questionTurn == "" || message.TurnID == "" || message.TurnID == questionTurn) {
+		if len(rows[index].changes) == 0 && !message.ContextCompaction && message.TaskList == nil &&
+			(questionTurn == "" || message.TurnID == "" || message.TurnID == questionTurn) {
 			rows[index].processID = question
 		}
 		if question != "" && message.Role == "assistant" && !message.ContextCompaction && (questionTurn == "" || message.TurnID == "" || message.TurnID == questionTurn) {
@@ -163,7 +164,10 @@ func groupableTool(message *app.Message) bool {
 }
 
 func (s *session) commandGroupOpen(id string) *bool {
-	key := "command-group:" + id
+	return s.processDisclosureOpen("command-group:" + id)
+}
+
+func (s *session) processDisclosureOpen(key string) *bool {
 	if s.commandGroups == nil {
 		s.commandGroups = make(map[string]*bool)
 	}

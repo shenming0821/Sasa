@@ -20,7 +20,7 @@ type conversationKey struct {
 func messageConversationKey(message *app.Message) conversationKey {
 	key := conversationKey{
 		message: message, role: message.Role, turn: message.TurnID,
-		empty: message.Role == "assistant" && message.Text == "", interaction: message.Interaction != nil, compact: message.ContextCompaction,
+		empty: hiddenConversationMessage(message), interaction: message.Interaction != nil, compact: message.ContextCompaction,
 	}
 	if message.Tool != nil {
 		key.kind, key.status = message.Tool.Kind, message.Tool.Status

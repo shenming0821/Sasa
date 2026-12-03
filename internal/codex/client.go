@@ -368,7 +368,7 @@ func (c *Client) StartThread(ctx context.Context, cwd string) (Thread, error) {
 }
 
 func (c *Client) applyThreadLaunch(ctx context.Context, params map[string]any, launch agent.ThreadLaunch) (map[string]bool, error) {
-	config := map[string]any{}
+	config := map[string]any{"tools.update_plan.enabled": true}
 	servers := map[string]any{}
 	var disabled map[string]bool
 	if launch.Delegated {
@@ -485,6 +485,9 @@ func (c *Client) Interrupt(ctx context.Context, threadID, turnID string) error {
 func (c *Client) ReadThread(ctx context.Context, threadID string) (json.RawMessage, error) {
 	var result json.RawMessage
 	err := c.Call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true}, &result)
+	if err == nil {
+		result = c.restoreSnapshotTaskLists(ctx, threadID, result)
+	}
 	return result, err
 }
 

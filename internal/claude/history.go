@@ -402,6 +402,7 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 	var current *agent.HistoryTurn
 	currentPrompt := ""
 	tools := map[string]map[string]any{}
+	var todos claudeTasks
 	offsets := map[string]int{}
 	appendItem := func(item map[string]any) {
 		encoded, _ := json.Marshal(item)
@@ -525,6 +526,9 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 					item["result"] = block.Content
 				}
 				appendItem(item)
+				if todo := todos.project(item, block, entry.ToolUseResult, current.ID, nil); todo != nil {
+					appendItem(todo)
+				}
 			}
 		}
 		if entry.Type == "assistant" {
