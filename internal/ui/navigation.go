@@ -91,8 +91,20 @@ func (a *App) sidebar(c *native.Context) {
 			if settings.Clicked() {
 				a.openSettings()
 			}
-			b := quietIconButton(c, "重启 Sasa").Size(28, 28).Tooltip("重启 Sasa（保留当前工作区）")
-			b.Children(func() { native.Icon(c, restartIcon).Size(16, 16) })
+			restartLabel, restartTooltip := "重启 Sasa", "重启到已安装的版本（保留当前工作区）"
+			if a.restartBuild != "" {
+				restartLabel = "重启到新版本"
+				restartTooltip = fmt.Sprintf("重启到新版本 %s\n当前运行 %s", a.restartBuild, a.installedRelease.BuildID)
+			} else if a.installedRelease.Channel == "stable" && a.installedRelease.BuildID != "" {
+				restartTooltip += "\n当前运行 " + a.installedRelease.BuildID
+			}
+			b := quietIconButton(c, restartLabel).Size(28, 28).Tooltip(restartTooltip)
+			b.Children(func() {
+				icon := native.Icon(c, restartIcon).Size(16, 16)
+				if a.restartBuild != "" {
+					icon.TextColor(t.Accent)
+				}
+			})
 			if b.Clicked() {
 				a.restartApp()
 			}

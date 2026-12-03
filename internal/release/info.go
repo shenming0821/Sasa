@@ -35,16 +35,25 @@ func readInfo(executable string) (Info, error) {
 	if filepath.Base(contents) != "Contents" || filepath.Ext(filepath.Dir(contents)) != ".app" {
 		return info, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(contents, "Resources", "release.json"))
+	info, err := ReadBundleInfo(filepath.Dir(contents))
 	if err != nil {
-		return Info{}, fmt.Errorf("read release identity: %w", err)
-	}
-	info = Info{}
-	if err := json.Unmarshal(raw, &info); err != nil {
-		return Info{}, fmt.Errorf("read release identity: %w", err)
+		return Info{}, err
 	}
 	if (info.Channel != "stable" && info.Channel != "preview") || info.BuildID != BuildID || info.SourceVersion != SourceVersion || info.SourceDigest != SourceDigest || info.SchemaVersion != 10 || info.Version == "" {
 		return Info{}, fmt.Errorf("release identity does not match executable")
+	}
+	return info, nil
+}
+
+// ReadBundleInfo reads the identity of the bundle currently at appPath.
+func ReadBundleInfo(appPath string) (Info, error) {
+	var info Info
+	raw, err := os.ReadFile(filepath.Join(appPath, "Contents", "Resources", "release.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &info)
+	}
+	if err != nil {
+		return Info{}, fmt.Errorf("read release identity: %w", err)
 	}
 	return info, nil
 }

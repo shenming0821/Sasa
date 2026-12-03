@@ -43,6 +43,7 @@ func (a *App) scheduleSave() {
 }
 
 func (a *App) maintain(now time.Time) time.Duration {
+	a.checkRestartBuild(now)
 	if !a.nextUpdateCheck.IsZero() && !now.Before(a.nextUpdateCheck) {
 		a.checkPublicUpdate(false)
 	}
@@ -125,6 +126,9 @@ func (a *App) maintenanceDelay(now time.Time) time.Duration {
 	}
 	if w := a.workspaces[a.activeWorkspace]; w != nil && a.gitWorkspaceVisible(w) {
 		delay = min(delay, 5*time.Second)
+	}
+	if !a.restartCheckedAt.IsZero() {
+		delay = min(delay, max(100*time.Millisecond, a.restartCheckedAt.Add(installedBuildCheckInterval).Sub(now)))
 	}
 	return delay
 }

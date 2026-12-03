@@ -93,6 +93,9 @@ type App struct {
 	quitDialog         bool
 	quitStopping       bool
 	restarting         bool
+	restartExecutable  string
+	restartBuild       string
+	restartCheckedAt   time.Time
 	restartLaunch      func() error
 	quitDeadline       time.Time
 	quitSent           map[string]bool

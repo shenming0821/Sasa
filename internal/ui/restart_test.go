@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,8 +12,78 @@ import (
 	"testing"
 	"time"
 
+	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/release"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
+
+func TestRestartButtonTargetsInstalledBuildAfterBundleReplacement(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Launch Services is macOS only")
+	}
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Sasa.app")
+	executable := filepath.Join(bundle, "Contents", "MacOS", "Sasa")
+	writeBundle := func(build, channel string) {
+		t.Helper()
+		resources := filepath.Join(bundle, "Contents", "Resources")
+		for _, dir := range []string{resources, filepath.Dir(executable)} {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body, err := json.Marshal(release.Info{BuildID: build, Channel: channel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(resources, "release.json"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(executable, []byte(build), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBundle("running-build", "stable")
+	a := New(stubBackend{}, "test", root, nil)
+	a.SetRelease(release.Info{Channel: "stable", BuildID: "running-build"}, nil)
+	a.restartExecutable = executable
+	now := time.Now()
+	a.checkRestartBuild(now)
+	tester := native.NewTester(a.view, 1000, 760)
+	if _, ok := tester.Find("重启 Sasa"); !ok {
+		t.Fatal("regular restart button missing")
+	}
+	backup := filepath.Join(root, "previous.app")
+	if err := os.Rename(bundle, backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.replacementCommand(); err == nil {
+		t.Fatal("restart accepted while the app was absent")
+	}
+	writeBundle("installed-build", "stable")
+	a.checkRestartBuild(now.Add(installedBuildCheckInterval))
+	tester.Frame()
+	if _, ok := tester.Find("重启到新版本"); !ok || a.restartBuild != "installed-build" {
+		t.Fatal("sidebar did not detect the installed build")
+	}
+	command, err := a.replacementCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if script := command.Args[2]; !strings.Contains(script, "'-a' "+shellQuote(bundle)) || strings.Contains(script, backup) {
+		t.Fatalf("restart targeted the wrong bundle: %q", script)
+	}
+	a.installedRelease.BuildID = "installed-build"
+	a.checkRestartBuild(now.Add(2 * installedBuildCheckInterval))
+	tester.Frame()
+	if _, ok := tester.Find("重启 Sasa"); !ok || a.restartBuild != "" {
+		t.Fatal("restart still indicated a different build after startup")
+	}
+	writeBundle("preview-build", "preview")
+	if _, err := a.replacementCommand(); err == nil {
+		t.Fatal("stable restart accepted a Preview bundle")
+	}
+}
 
 func TestRestartUsesLaunchServicesAndPreservesChannelEnvironment(t *testing.T) {
 	if runtime.GOOS != "darwin" {

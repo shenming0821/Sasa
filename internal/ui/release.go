@@ -13,6 +13,7 @@ func (a *App) SetRelease(info release.Info, ready func() error) {
 	a.releaseTitle = info.WindowTitle()
 	a.installedRelease = info
 	a.startupReady = ready
+	a.restartExecutable, _ = launchExecutable()
 }
 
 func (a *App) windowTitle() string {

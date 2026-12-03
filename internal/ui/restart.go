@@ -9,7 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/shenming0821/Sasa/internal/release"
 )
+
+const installedBuildCheckInterval = 5 * time.Second
 
 func (a *App) restartApp() {
 	if a.restarting || a.quitting || a.quitDialog || a.quitStopping {
@@ -17,7 +23,12 @@ func (a *App) restartApp() {
 	}
 	command, err := a.replacementCommand()
 	if err != nil {
-		a.State.Error = "重启失败：" + err.Error()
+		a.quitDialog = true
+		go func() {
+			_, _ = a.quitPrompt(mygo.MessageOptions{Parent: a.win, Type: mygo.MessageWarning,
+				Title: "无法重启 Sasa", Message: err.Error(), Buttons: []string{"好"}})
+			a.update(func() { a.quitDialog = false })
+		}()
 		return
 	}
 	a.requestRestart(func() error {
@@ -26,6 +37,40 @@ func (a *App) restartApp() {
 		}
 		return command.Process.Release()
 	})
+}
+
+func (a *App) checkRestartBuild(now time.Time) {
+	if a.installedRelease.Channel != "stable" || runtime.GOOS != "darwin" ||
+		now.Sub(a.restartCheckedAt) < installedBuildCheckInterval {
+		return
+	}
+	a.restartCheckedAt = now
+	info, err := a.restartBundleInfo()
+	if err != nil {
+		return
+	}
+	build := info.BuildID
+	if build == a.installedRelease.BuildID {
+		build = ""
+	}
+	if build != a.restartBuild {
+		a.restartBuild = build
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}
+}
+
+func (a *App) restartBundleInfo() (release.Info, error) {
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(a.restartExecutable)))
+	info, err := release.ReadBundleInfo(bundle)
+	if err != nil {
+		return release.Info{}, err
+	}
+	if info.Channel != a.installedRelease.Channel || info.BuildID == "" {
+		return release.Info{}, fmt.Errorf("已安装的应用渠道或构建 ID 无效")
+	}
+	return info, nil
 }
 
 func (a *App) requestRestart(launch func() error) {
@@ -46,17 +91,35 @@ func (a *App) finishRestart() error {
 	return launch()
 }
 
-func (a *App) replacementCommand() (*exec.Cmd, error) {
+func launchExecutable() (string, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
 		executable = resolved
 	}
+	return executable, nil
+}
+
+func (a *App) replacementCommand() (*exec.Cmd, error) {
+	// An install can move the running bundle to a backup. The launch path
+	// from startup still points to the installed copy for this channel.
+	executable := a.restartExecutable
+	if executable == "" {
+		return nil, fmt.Errorf("未取得启动时的应用路径")
+	}
+	if _, err := os.Stat(executable); err != nil {
+		return nil, fmt.Errorf("无法读取已安装的应用：%w", err)
+	}
 	launch, err := a.replacementArguments(executable)
 	if err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "darwin" {
+		if _, err := a.restartBundleInfo(); err != nil {
+			return nil, fmt.Errorf("无法确认已安装的版本：%w", err)
+		}
 	}
 	command := waitForExitCommand(os.Getpid(), launch)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
