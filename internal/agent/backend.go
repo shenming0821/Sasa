@@ -8,6 +8,18 @@ import (
 	"github.com/shenming0821/Sasa/internal/attachment"
 )
 
+type BackgroundTerminal struct {
+	ItemID    string `json:"itemId"`
+	ProcessID string `json:"processId"`
+	Command   string `json:"command"`
+	Cwd       string `json:"cwd"`
+}
+
+type BackgroundTerminalBackend interface {
+	ListBackgroundTerminals(context.Context, string) ([]BackgroundTerminal, error)
+	TerminateBackgroundTerminal(context.Context, string, string) error
+}
+
 var ErrUnsupported = errors.New("当前 Agent 不支持此能力")
 
 type NotSubmittedError struct {

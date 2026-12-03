@@ -157,6 +157,9 @@ func (r *execution) project(message frame) {
 			if !r.background[block.ToolUseID] {
 				delete(r.tools, block.ToolUseID)
 			}
+			if block.IsError {
+				delete(r.background, block.ToolUseID)
+			}
 		}
 	case "system":
 		if message.Subtype == "init" {
@@ -167,38 +170,66 @@ func (r *execution) project(message frame) {
 			r.emit("sasa/runtime", map[string]any{"threadId": r.session.ID, "model": message.Model, "version": message.Version, "policy": string(policy)})
 		}
 		if message.Subtype == "task_started" {
-			if item := r.tools[message.ToolUseID]; item != nil && (item["tool"] == "Agent" || item["tool"] == "Task") {
+			item := r.tools[message.ToolUseID]
+			if item != nil && (item["tool"] == "Agent" || item["tool"] == "Task") {
 				item["nativeSubagentId"] = message.TaskID
+				r.item("item/started", item)
+			}
+			if item != nil && item["type"] == "commandExecution" && r.background[message.ToolUseID] && message.TaskID != "" {
+				item["processId"] = message.TaskID
 				r.item("item/started", item)
 			}
 		}
 		if message.Subtype == "task_notification" || message.Subtype == "task_progress" {
-			id := message.ToolUseID
-			if id == "" {
-				if message.TaskID == "" {
-					return
-				}
-				id = message.TaskID
-				for toolID, item := range r.tools {
-					if item["nativeSubagentId"] == message.TaskID {
-						id = toolID
-						break
-					}
-				}
-			}
-			if item := r.tools[id]; item != nil {
-				if message.Subtype == "task_progress" {
-					if message.Summary != "" && (item["tool"] == "Agent" || item["tool"] == "Task") {
-						item["result"] = message.Summary
-						r.item("item/started", item)
-					}
-					return
-				}
-				item["status"], item["result"] = message.Status, message.Summary
-				r.item("item/completed", item)
-				delete(r.background, id)
+			r.projectTask(message, r.identity.Generation)
+		}
+	}
+}
+
+func (r *execution) projectTask(message frame, generation agent.ProcessGeneration) bool {
+	id := message.ToolUseID
+	if id == "" && message.TaskID != "" {
+		for toolID, item := range r.tools {
+			if item["nativeSubagentId"] == message.TaskID || item["processId"] == message.TaskID {
+				id = toolID
+				break
 			}
 		}
+	}
+	item := r.tools[id]
+	if item == nil {
+		return false
+	}
+	if message.Subtype == "task_progress" {
+		if message.Summary != "" && (item["tool"] == "Agent" || item["tool"] == "Task") {
+			item["result"] = message.Summary
+			r.item("item/started", item)
+		}
+		return true
+	}
+	item["status"] = message.Status
+	if item["type"] == "commandExecution" {
+		if output, ok := readBackgroundOutput(message.OutputFile, r.session.ID, message.TaskID); ok && output != "" {
+			item["aggregatedOutput"] = output
+		} else if message.Summary != "" {
+			item["aggregatedOutput"] = message.Summary
+		}
+	} else {
+		item["result"] = message.Summary
+	}
+	r.emitForGeneration(generation, "item/completed", map[string]any{"threadId": r.session.ID, "turnId": r.identity.ID, "item": item})
+	delete(r.background, id)
+	return true
+}
+
+func (r *execution) loseBackgroundTasks(generation agent.ProcessGeneration) {
+	for id := range r.background {
+		item := r.tools[id]
+		if item == nil || item["type"] != "commandExecution" || item["processId"] == nil {
+			continue
+		}
+		item["status"] = "unknown"
+		r.emitForGeneration(generation, "item/completed", map[string]any{"threadId": r.session.ID, "turnId": r.identity.ID, "item": item})
 	}
 }
 

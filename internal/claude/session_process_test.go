@@ -179,6 +179,64 @@ func TestCompletedTurnSurvivesForcedProcessCleanup(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskSurvivesResultAndKeepsOriginalTurn(t *testing.T) {
+	client, cwd := persistentFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	thread, err := client.StartThread(ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := thread.Thread.ID
+	first, err := client.Send(ctx, id, "background-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn := waitTerminal(t, client, id); turn.Status != "completed" {
+		t.Fatalf("first turn: %+v", turn)
+	}
+	owner := idleExecution(t, client, id)
+	owner.expireIdle()
+	if idleExecution(t, client, id) != owner {
+		t.Fatal("idle expiry reaped the background task owner")
+	}
+	if released, err := client.ReleaseIdleThread(ctx, id); released || err != nil {
+		t.Fatalf("released live background task: %v, %v", released, err)
+	}
+	second, err := client.Send(ctx, id, "finish-background-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completed bool
+	for !completed {
+		select {
+		case event := <-client.Events():
+			if event.Method == "turn/completed" {
+				completed = true
+				continue
+			}
+			if event.Method != "item/completed" || !strings.Contains(string(event.Params), "late background output") {
+				continue
+			}
+			var item struct{ TurnID string }
+			if err := json.Unmarshal(event.Params, &item); err != nil || item.TurnID != first.ID || event.Generation != owner.identity.Generation+1 {
+				t.Fatalf("late item lost its original turn: %s, generation %v, err %v", event.Params, event.Generation, err)
+			}
+			if second.ID == first.ID {
+				t.Fatal("second turn reused the original turn ID")
+			}
+			if turn := waitTerminal(t, client, id); turn.Status != "completed" ||
+				idleExecution(t, client, id).process != owner.process {
+				t.Fatal("follow-up did not complete on the live background process")
+			}
+			return
+		case <-ctx.Done():
+			t.Fatal("late background result did not arrive", ctx.Err())
+		}
+	}
+	t.Fatal("second turn completed without the background result")
+}
+
 func TestUnrelatedResultsDoNotFinishCurrentTurn(t *testing.T) {
 	for _, prompt := range []string{"notification-before-result", "notification-before-legacy-result"} {
 		t.Run(prompt, func(t *testing.T) {

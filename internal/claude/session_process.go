@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
@@ -25,6 +26,7 @@ type nextExecution struct {
 // so old approvals, interrupt timers and projections keep their original owner.
 type sessionProcess struct {
 	next                  chan nextExecution
+	backgroundRuns        atomic.Int32
 	model, effort, config string
 	permissionMode        string
 	launch                agent.ThreadLaunch
@@ -47,6 +49,10 @@ func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error)
 	}
 	generation := s.Generation
 	run := s.idle
+	if run != nil && run.connection.backgroundRuns.Load() > 0 {
+		c.mu.Unlock()
+		return false, nil
+	}
 	if run != nil {
 		s.idle = nil
 		s.retiring = run
@@ -81,6 +87,11 @@ func (r *execution) expireIdle() {
 	c := r.client
 	c.mu.Lock()
 	if r.session.idle != r {
+		c.mu.Unlock()
+		return
+	}
+	if r.connection.backgroundRuns.Load() > 0 {
+		r.idleTimer.Reset(sessionIdleTimeout)
 		c.mu.Unlock()
 		return
 	}
@@ -140,11 +151,14 @@ func (c *Client) trimIdleProcesses() {
 	if len(idle) <= sessionIdleLimit {
 		return
 	}
-	oldest := idle[0]
-	for _, run := range idle[1:] {
-		if run.idleSince.Before(oldest.idleSince) {
+	var oldest *execution
+	for _, run := range idle {
+		if run.connection.backgroundRuns.Load() == 0 && (oldest == nil || run.idleSince.Before(oldest.idleSince)) {
 			oldest = run
 		}
+	}
+	if oldest == nil {
+		return
 	}
 	oldest.session.idle = nil
 	oldest.session.retiring = oldest

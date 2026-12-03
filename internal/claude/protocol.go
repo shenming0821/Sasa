@@ -146,6 +146,7 @@ type frame struct {
 	ToolUseID        string   `json:"tool_use_id"`
 	Status           string   `json:"status"`
 	Summary          string   `json:"summary"`
+	OutputFile       string   `json:"output_file"`
 	Model            string   `json:"model"`
 	Version          string   `json:"claude_code_version"`
 }
@@ -403,6 +404,10 @@ func (r *execution) control(ctx context.Context, request any) (json.RawMessage, 
 func (r *execution) stopProcess() { _ = r.process.Close(); <-r.done }
 
 func (r *execution) emit(method string, value any) {
+	r.emitForGeneration(r.identity.Generation, method, value)
+}
+
+func (r *execution) emitForGeneration(generation agent.ProcessGeneration, method string, value any) {
 	if r.identity.ID == "" {
 		return
 	}
@@ -410,7 +415,7 @@ func (r *execution) emit(method string, value any) {
 	if err != nil {
 		return
 	}
-	event := agent.Event{Session: r.identity.Session, Generation: r.identity.Generation, Method: method, Params: raw}.ForDisplay()
+	event := agent.Event{Session: r.identity.Session, Generation: generation, Method: method, Params: raw}.ForDisplay()
 	if !r.client.queue.push(event) {
 		r.mu.Lock()
 		if r.problem == nil {
@@ -460,6 +465,7 @@ func (root *execution) read() {
 		}
 	}()
 	r := root
+	background := make(map[*execution]bool)
 reading:
 	for {
 		select {
@@ -509,10 +515,14 @@ reading:
 				}
 				copy := message
 				r.result = &copy
-				ordinary := !r.localCommand && !r.interrupted && len(r.background) == 0 && message.completesTurn() && r.problem == nil
+				ordinary := !r.localCommand && !r.interrupted && message.completesTurn() && r.problem == nil
 				r.reusable = ordinary
 				r.mu.Unlock()
 				if ordinary {
+					if len(r.background) > 0 {
+						background[r] = true
+						r.connection.backgroundRuns.Add(1)
+					}
 					r.finish(nil)
 					if !r.reusable {
 						_ = r.process.Stdin.Close()
@@ -522,6 +532,20 @@ reading:
 					_ = r.process.Stdin.Close()
 					time.AfterFunc(2*time.Second, func() { _ = root.process.Close() })
 				}
+				continue
+			}
+			if message.Type == "system" && (message.Subtype == "task_notification" || message.Subtype == "task_progress") {
+				for owner := range background {
+					if owner.projectTask(message, r.identity.Generation) {
+						if len(owner.background) == 0 {
+							delete(background, owner)
+							r.connection.backgroundRuns.Add(-1)
+						}
+						continue reading
+					}
+				}
+			}
+			if r.reusable && r.result != nil {
 				continue
 			}
 			if message.Type == "system" && message.Subtype == "compact_boundary" {
@@ -545,6 +569,12 @@ reading:
 	timer := time.AfterFunc(2*time.Second, func() { _ = root.process.Close() })
 	exitErr := root.process.Wait()
 	timer.Stop()
+	for owner := range background {
+		owner.loseBackgroundTasks(r.identity.Generation)
+	}
+	if !background[r] {
+		r.loseBackgroundTasks(r.identity.Generation)
+	}
 	r.finish(exitErr)
 	if r.reusable && exitErr == nil {
 		r.refreshIdleDigest()
@@ -613,6 +643,14 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	if s.run != nil || len(s.Turns) > 0 && (s.Turns[len(s.Turns)-1].Status == "inProgress" || s.Turns[len(s.Turns)-1].Status == "unknown") {
 		c.mu.Unlock()
 		return turn, fmt.Errorf("Claude 旧任务尚待核验，不能重复发送")
+	}
+	if idle := s.idle; idle != nil && idle.connection.backgroundRuns.Load() > 0 {
+		connection := idle.connection
+		if model != "" && model != connection.model || effort != connection.effort ||
+			connection.launch != agent.ThreadLaunchFrom(ctx) || connection.config != c.processConfiguration(s.Cwd) {
+			c.mu.Unlock()
+			return turn, fmt.Errorf("Claude 后台任务仍在运行，请沿用当前模型和运行设置")
+		}
 	}
 	if len(s.Turns) > 0 {
 		digest, err := c.transcriptDigest(s.ID)

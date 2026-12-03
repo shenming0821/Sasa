@@ -109,6 +109,21 @@ for line in sys.stdin:
             complete()
             os.close(sys.stdout.fileno())
             time.sleep(30)
+        elif prompt == "background-live":
+            tool = {"type": "assistant", "uuid": str(uuid.uuid4()), "session_id": session_id,
+                    "message": {"id": str(uuid.uuid4()), "content": [
+                        {"type": "tool_use", "id": "live-tool", "name": "Bash",
+                         "input": {"command": "fixture", "run_in_background": True}}]}}
+            record(tool)
+            emit(tool)
+            emit({"type": "system", "subtype": "task_started", "session_id": session_id,
+                  "task_id": "live-task", "tool_use_id": "live-tool"})
+            complete()
+        elif prompt == "finish-background-live":
+            emit({"type": "system", "subtype": "task_notification", "session_id": session_id,
+                  "task_id": "live-task", "tool_use_id": "live-tool", "status": "completed",
+                  "summary": "late background output"})
+            complete()
         elif prompt == "fail":
             complete("failed")
         else:

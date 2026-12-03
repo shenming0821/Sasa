@@ -23,8 +23,9 @@ type session struct {
 	messageEditing
 	conversationCache
 	conversationNavigation
-	history            conversationHistory
-	delegationDispatch bool
+	backgroundTerminalPanel terminalPanelState
+	history                 conversationHistory
+	delegationDispatch      bool
 
 	kind              agent.AgentKind
 	runtimeKey        string

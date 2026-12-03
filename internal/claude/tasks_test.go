@@ -109,6 +109,7 @@ func TestSubagentToolIdentityAndLateBackgroundResult(t *testing.T) {
 		`{"type":"user","parent_tool_use_id":"parent-tool","message":{"content":[{"type":"tool_result","tool_use_id":"child-tool","content":"child"}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"parent-tool","content":"parent complete"}]}}`,
 		`{"type":"assistant","uuid":"background","message":{"id":"background-message","content":[{"type":"tool_use","id":"background-tool","name":"Bash","input":{"command":"sleep 2","run_in_background":true}}]}}`,
+		`{"type":"system","subtype":"task_started","tool_use_id":"background-tool","task_id":"background-task"}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"background-tool","content":"running in background"}]}}`,
 	}
 	state := app.New("/project")
@@ -122,7 +123,7 @@ func TestSubagentToolIdentityAndLateBackgroundResult(t *testing.T) {
 		run.project(message)
 	}
 	run.emit("turn/completed", map[string]any{"threadId": "session", "turn": map[string]any{"id": "turn", "status": "completed"}})
-	run.project(frame{Type: "system", Subtype: "task_notification", ToolUseID: "background-tool", TaskID: "background-task", Status: "completed", Summary: "background complete"})
+	run.project(frame{Type: "system", Subtype: "task_notification", TaskID: "background-task", Status: "completed", Summary: "background complete"})
 	deadline := time.After(2 * time.Second)
 	for {
 		select {
@@ -144,7 +145,8 @@ func TestSubagentToolIdentityAndLateBackgroundResult(t *testing.T) {
 				t.Fatalf("child narration not scoped to the native agent: %+v", narration)
 			}
 			background := state.Messages[4]
-			if background.ID != "background-tool" || background.Tool.Status != "completed" || !background.Done || background.Tool.AwaitingFinal {
+			if background.ID != "background-tool" || background.Tool.Status != "completed" || !background.Done ||
+				background.Tool.AwaitingFinal || background.Tool.ProcessID != "background-task" || background.Tool.Output != "background complete" {
 				t.Fatalf("background=%+v tool=%+v", background, background.Tool)
 			}
 			return

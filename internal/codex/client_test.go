@@ -41,6 +41,34 @@ func TestProtocolHelper(t *testing.T) {
 			os.Exit(0)
 		}
 		switch scenario {
+		case "background-panel":
+			var params struct {
+				Thread  string `json:"threadId"`
+				Process string `json:"processId"`
+				Cursor  string `json:"cursor"`
+			}
+			if json.Unmarshal(m.Params, &params) != nil || params.Thread != "thread" {
+				os.Exit(30)
+			}
+			var result any
+			switch m.Method {
+			case "thread/backgroundTerminals/list":
+				page := map[string]any{"data": []any{
+					map[string]any{"itemId": "item-" + params.Cursor, "processId": "process-" + params.Cursor, "command": "sleep 120", "cwd": "/workspace"},
+				}}
+				if params.Cursor == "" {
+					page["nextCursor"] = "second"
+				} else if params.Cursor != "second" {
+					os.Exit(31)
+				}
+				result = page
+			case "thread/backgroundTerminals/terminate":
+				result = map[string]bool{"terminated": params.Process == "process-second"}
+			default:
+				os.Exit(32)
+			}
+			enc.Encode(map[string]any{"id": m.ID, "result": result})
+			continue
 		case "models-snapshot":
 			switch m.Method {
 			case "initialize":

@@ -290,6 +290,7 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 						a.reconcileIfNeeded()
 					}
 				}
+				a.backgroundTerminalsView(c.Key("background-terminals"))
 				if showComposer {
 					a.composer(c)
 				}
