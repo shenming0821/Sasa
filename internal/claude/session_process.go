@@ -29,7 +29,6 @@ type sessionProcess struct {
 	backgroundRuns        atomic.Int32
 	model, effort, config string
 	permissionMode        string
-	launch                agent.ThreadLaunch
 }
 
 func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error) {

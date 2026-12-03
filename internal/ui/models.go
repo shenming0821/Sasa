@@ -37,19 +37,9 @@ func (a *App) loadModels() {
 func (a *App) loadModelCatalog(manual bool) {
 	owner, root := a.session, a.application()
 	a.bindModelCatalog()
-	if owner.State.Disconnected {
-		return
-	}
-	var cached []agent.Model
-	if owner.modelsLoaded {
-		cached = owner.models
-	}
-	root.loadModelCatalogFor(owner.completionCacheKey(), a.sessionBackend(), manual, cached)
-}
-
-func (root *App) loadModelCatalogFor(requestKey agent.CacheKey, runtime Backend, manual bool, cached []agent.Model) {
-	backend, ok := runtime.(modelCatalog)
-	if !ok || requestKey.Cwd == "" || !root.canAsync() || root.quitting || root.quitStopping {
+	requestKey := owner.completionCacheKey()
+	backend, ok := a.sessionBackend().(modelCatalog)
+	if !ok || owner.State.Disconnected || requestKey.Cwd == "" || !root.canAsync() || root.quitting || root.quitStopping {
 		return
 	}
 	key := requestKey.ModelCatalogKey()
@@ -77,8 +67,8 @@ func (root *App) loadModelCatalogFor(requestKey agent.CacheKey, runtime Backend,
 			delete(root.modelCatalogs, oldest)
 		}
 		entry = &modelCatalogEntry{cachedAt: time.Now()}
-		if cached != nil {
-			entry.models, entry.loaded = cached, true
+		if owner.modelsLoaded && owner.models != nil {
+			entry.models, entry.loaded = owner.models, true
 		}
 		root.modelCatalogs[key] = entry
 	}
@@ -113,7 +103,6 @@ func (root *App) loadModelCatalogFor(requestKey agent.CacheKey, runtime Backend,
 		default:
 		}
 		root.update(func() {
-			defer root.redrawSettings()
 			entry.loading, entry.checked = false, time.Now()
 			if err != nil {
 				entry.error = "读取模型失败：" + err.Error()

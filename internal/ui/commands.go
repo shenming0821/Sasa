@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	native "github.com/egoist/mygo/ui"
-	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
@@ -71,10 +70,6 @@ func (s *session) conversationRows() []conversationRow {
 		pendingChanges = nil
 	}
 	for _, m := range s.visibleConversationMessages() {
-		if m.Tool != nil && (m.Tool.Kind == "subagentMessage" || m.Tool.NativeAgents != nil ||
-			s.kind.Normalized() == agent.Claude && isClaudeNativeSubagentTool(m.Tool)) {
-			continue
-		}
 		if hiddenConversationMessage(m) {
 			continue
 		}
@@ -139,7 +134,7 @@ func (s *session) conversationRows() []conversationRow {
 		rows[result].processID = ""
 	}
 	s.projectedRows = rows
-	s.navigationEntries = conversationEntries(rows, nil)
+	s.navigationEntries = conversationEntries(rows)
 	s.projectedMessages = make([]*app.Message, len(rows))
 	for index, row := range rows {
 		s.projectedMessages[index] = row.message

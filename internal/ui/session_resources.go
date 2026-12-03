@@ -12,7 +12,7 @@ import (
 const codexThreadIdleTimeout = 2 * time.Minute
 
 func (s *session) canReleaseRuntime() bool {
-	return !s.open && !s.sideVisible && s.runtimeReleaseSafe()
+	return !s.open && s.runtimeReleaseSafe()
 }
 
 func (s *session) runtimeReleaseSafe() bool {
@@ -34,7 +34,7 @@ func (s *session) runtimeReleaseSafe() bool {
 }
 
 func (s *session) canReleaseOpenRuntime() bool {
-	return (s.open || s.sideVisible) && s.kind.Normalized() == agent.Codex &&
+	return s.open && s.kind.Normalized() == agent.Codex &&
 		s.releasedThread != s.State.ThreadID && s.State.PendingSubmission() == nil &&
 		s.runtimeReleaseSafe()
 }
@@ -45,7 +45,7 @@ func (a *App) maintainSessionResources(now time.Time) {
 		return
 	}
 	for _, s := range a.sessions {
-		if !s.canReleaseOpenRuntime() || a.hasDelegationWork(s.id) {
+		if !s.canReleaseOpenRuntime() {
 			s.idleReleaseAt = time.Time{}
 			continue
 		}
@@ -67,7 +67,7 @@ func (a *App) releaseClosedSessions(now time.Time) {
 		return
 	}
 	for _, s := range a.sessions {
-		if s.stopOnClose && !s.open && !s.sideVisible && s.loaded && !s.recovering && !s.writerOccupied &&
+		if s.stopOnClose && !s.open && s.loaded && !s.recovering && !s.writerOccupied &&
 			s.State.Busy && !s.State.Disconnected && !s.State.Stopping() {
 			a.forSession(s).stop()
 		}
@@ -78,7 +78,7 @@ func (a *App) releaseClosedSessions(now time.Time) {
 }
 
 func (a *App) releaseClosedSession(s *session, now time.Time) {
-	if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) && !s.hasAgentMail() {
+	if s.canReleaseRuntime() {
 		a.releaseSessionRuntime(s, now)
 	}
 }
@@ -99,7 +99,7 @@ func (a *App) releaseSessionRuntime(s *session, now time.Time) {
 		s.discardReleasedHistory()
 		return
 	}
-	wasOpen := s.open || s.sideVisible
+	wasOpen := s.open
 	s.releasing = true
 	s.releaseAfter = now.Add(time.Minute)
 	threadID, epoch := s.State.ThreadID, s.recoveryEpoch
@@ -118,12 +118,12 @@ func (a *App) releaseSessionRuntime(s *session, now time.Time) {
 			// An uncertain response can mean unsubscribe succeeded. Require a
 			// fresh resume before sending; retain the existing display and draft.
 			s.releasedThread = threadID
-			if wasOpen && (s.open || s.sideVisible) {
+			if wasOpen && s.open {
 				bound.drainInputs()
 				return
 			}
 			s.loaded, s.recoveryBlocked = false, true
-			if s.open || s.sideVisible {
+			if s.open {
 				a.recoverSession(s)
 			} else if err == nil {
 				s.discardReleasedHistory()

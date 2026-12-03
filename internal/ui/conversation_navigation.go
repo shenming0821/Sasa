@@ -23,13 +23,13 @@ type conversationEntry struct {
 	reply *app.Message
 }
 
-func conversationEntries(rows []conversationRow, notices map[*app.Message]string) []conversationEntry {
+func conversationEntries(rows []conversationRow) []conversationEntry {
 	var entries []conversationEntry
 	hasUser := false
 	for index, row := range rows {
 		message := row.message
 		if message.Role == "user" {
-			hasUser = notices[message] == ""
+			hasUser = true
 			if hasUser {
 				entries = append(entries, conversationEntry{row: index, user: message})
 			}

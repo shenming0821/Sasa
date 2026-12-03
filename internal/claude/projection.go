@@ -95,11 +95,10 @@ func (r *execution) project(message frame) {
 		for index, block := range message.Message.Content {
 			switch block.Type {
 			case "text":
-				id := message.Message.ID + "-" + strconv.Itoa(offset+index)
 				if message.ParentTool != "" {
-					r.item("item/completed", map[string]any{"id": id, "type": "subagentMessage", "text": block.Text, "parentToolUseId": message.ParentTool})
 					continue
 				}
+				id := message.Message.ID + "-" + strconv.Itoa(offset+index)
 				r.item("item/completed", map[string]any{"id": id, "type": "agentMessage", "text": block.Text})
 			case "tool_use":
 				item := toolItem(block, r.session.Cwd)
@@ -171,10 +170,6 @@ func (r *execution) project(message frame) {
 		}
 		if message.Subtype == "task_started" {
 			item := r.tools[message.ToolUseID]
-			if item != nil && (item["tool"] == "Agent" || item["tool"] == "Task") {
-				item["nativeSubagentId"] = message.TaskID
-				r.item("item/started", item)
-			}
 			if item != nil && item["type"] == "commandExecution" && r.background[message.ToolUseID] && message.TaskID != "" {
 				item["processId"] = message.TaskID
 				r.item("item/started", item)
@@ -190,7 +185,7 @@ func (r *execution) projectTask(message frame, generation agent.ProcessGeneratio
 	id := message.ToolUseID
 	if id == "" && message.TaskID != "" {
 		for toolID, item := range r.tools {
-			if item["nativeSubagentId"] == message.TaskID || item["processId"] == message.TaskID {
+			if item["processId"] == message.TaskID {
 				id = toolID
 				break
 			}
@@ -201,10 +196,6 @@ func (r *execution) projectTask(message frame, generation agent.ProcessGeneratio
 		return false
 	}
 	if message.Subtype == "task_progress" {
-		if message.Summary != "" && (item["tool"] == "Agent" || item["tool"] == "Task") {
-			item["result"] = message.Summary
-			r.item("item/started", item)
-		}
 		return true
 	}
 	item["status"] = message.Status

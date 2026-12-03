@@ -25,15 +25,8 @@ func (c *Client) ForkThread(ctx context.Context, id string) (ResumedThread, erro
 	params := map[string]any{
 		"threadId": id, "excludeTurns": true, "deferGoalContinuation": true,
 	}
-	launch := agent.ThreadLaunchFrom(ctx)
-	disabled, err := c.applyThreadLaunch(ctx, params, launch)
-	if err != nil {
-		return result, err
-	}
-	err = c.Call(ctx, "thread/fork", params, &result)
-	if err == nil && launch.Delegated {
-		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch, disabled)
-	}
+	params["config"] = map[string]any{"tools.update_plan.enabled": true}
+	err := c.Call(ctx, "thread/fork", params, &result)
 	return result, err
 }
 
@@ -53,12 +46,8 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 	var result ResumedThread
 	// Preserve the native cwd, model and permission configuration.
 	params := map[string]any{"threadId": id, "excludeTurns": true}
-	launch := agent.ThreadLaunchFrom(ctx)
-	disabled, err := c.applyThreadLaunch(ctx, params, launch)
-	if err != nil {
-		return result, err
-	}
-	err = c.Call(ctx, "thread/resume", params, &result)
+	params["config"] = map[string]any{"tools.update_plan.enabled": true}
+	err := c.Call(ctx, "thread/resume", params, &result)
 	var rpc *RPCError
 	closing := fmt.Sprintf("thread %s is closing; retry thread/resume after the thread is closed", id)
 	if errors.As(err, &rpc) && rpc.Code == -32600 && rpc.Message == closing {
@@ -76,9 +65,6 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 				err = c.Call(retryCtx, "thread/resume", params, &result)
 			}
 		}
-	}
-	if err == nil && launch.Delegated {
-		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch, disabled)
 	}
 	return result, err
 }

@@ -29,8 +29,6 @@ func (a *App) closeCurrentPage() {
 		a.settingsOpen = false
 	case a.application().viewerOpen:
 		a.application().viewerOpen = false
-	case a.focusedDelegationPane != nil:
-		a.closeDelegationPane(a.focusedDelegationPane)
 	default:
 		layout := a.layoutFor(a.activeWorkspace)
 		if pane := focusedPane(layout); pane != nil {
@@ -110,7 +108,7 @@ func (a *App) activeTasks() []string {
 }
 
 func (a *App) quitTaskPending(s *session) bool {
-	return s.State.Busy || a.delegationCleanupPending(s.id) || (a.quitTargets[s.id] && (s.recoveryBlocked || s.State.Disconnected))
+	return s.State.Busy || (a.quitTargets[s.id] && (s.recoveryBlocked || s.State.Disconnected))
 }
 
 func (a *App) beginQuit() {

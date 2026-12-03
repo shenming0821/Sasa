@@ -26,9 +26,9 @@
 | 4 | sessions.agent、`(agent, thread_id)` 联合唯一约束，runtime_identity 按 Agent 保存 home |
 | 5 | sessions 与 runtime_identity 的 agent CHECK 放宽到 codex/claude/devin，表结构其余不变 |
 | 6 | 删除 Devin 会话、Runtime 身份、模型偏好与对应页签，Agent CHECK 恢复为 codex/claude |
-| 7 | 增加本机 `delegated_tasks` 表，记录父子会话、原生轮次、任务结果及通知状态 |
+| 10 | 清理已退役的本机调度表、设置和待发送消息，保留会话索引与原生历史 |
 
-拒绝高于当前支持版本 7 的数据库。v1/v2 升级至 v3 前先读取并校验旧 JSON；已有数据库以 `VACUUM INTO` 创建一致性备份，权限 0600，并校验备份版本 2 与 `quick_check`。同名备份损坏或不是普通文件时保留原数据库并报错；已有有效备份时保留旧备份，另建唯一名称的新快照，避免把过时备份当作本次迁移来源。版本提升在事务内完成。
+拒绝高于当前支持版本 10 的数据库。v1/v2 升级至 v3 前先读取并校验旧 JSON；已有数据库以 `VACUUM INTO` 创建一致性备份，权限 0600，并校验备份版本 2 与 `quick_check`。同名备份损坏或不是普通文件时保留原数据库并报错；已有有效备份时保留旧备份，另建唯一名称的新快照，避免把过时备份当作本次迁移来源。版本提升在事务内完成。
 
 v4 迁移先校验现有 JSON，再通过 `VACUUM INTO` 创建本次唯一命名的 `sasa-before-v4-*.db` 一致性备份，校验版本 3 与 `quick_check`、权限 0600；在同一事务重建会话和 Runtime 身份表并提升版本，失败回滚。旧列归属填为 codex，空原生 ID 转为 NULL，不占唯一约束；旧 home 和 payload 字节保持不变。会话 payload 新增 `Agent`（空值经 `Normalized()` 默认为 Codex）、`Runtime` 与 `ModelAgent`；模型归属不匹配或未知 Agent 的保存被拒绝。相同原生 ID 可分别属于 Codex 和 Claude，同一 Agent 内仍唯一。Linux 编写，Mac 待验证，新增回归见 `internal/storage/agent_test.go`。
 

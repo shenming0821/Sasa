@@ -23,8 +23,6 @@ import (
 // with Codex; pending protocol requests and secret form answers are never saved.
 type Session struct {
 	PendingInputs       []PendingInput            `json:",omitempty"`
-	DelegationInputs    map[string]string         `json:",omitempty"`
-	AgentMessages       []AgentMessage            `json:",omitempty"`
 	EditDraft           *MessageEdit              `json:",omitempty"`
 	ReplacedThreads     []string                  `json:",omitempty"`
 	HistorySources      []string                  `json:",omitempty"`
@@ -68,21 +66,10 @@ type CodeComment struct {
 type PendingInput struct {
 	CreatedAt                       time.Time
 	ID, Text, Status, Error, TurnID string
-	Delegated                       bool   `json:",omitempty"`
-	AgentMail                       bool   `json:",omitempty"`
-	InterruptTurn                   string `json:",omitempty"`
 	KnownIDs                        []string
 	Images                          []attachment.Image
 	Skills                          []agent.Skill
 	Options                         agent.TurnOptions
-}
-
-type AgentMessage struct {
-	ID        string    `json:"messageId"`
-	From      string    `json:"from"`
-	Text      string    `json:"message"`
-	CreatedAt time.Time `json:"createdAt"`
-	Read      bool      `json:"read"`
 }
 
 type MessageEdit struct {
@@ -159,9 +146,6 @@ type Preferences struct {
 	AuxiliaryModel         string
 	AuxiliaryModelName     string
 	AutoSessionTitle       bool
-	DelegationDisabled     bool   `json:",omitempty"`
-	DelegationCodexModel   string `json:",omitempty"`
-	DelegationClaudeModel  string `json:",omitempty"`
 	KeepAwake              string
 	KeepAwakeBaseline      *SleepBaseline
 	Terminal               string
@@ -231,8 +215,8 @@ func Open(dir string) (_ *Store, err error) {
 	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if version > 7 {
-		return nil, fmt.Errorf("数据库版本 %d 高于当前支持版本 7，保留原文件", version)
+	if version > 10 {
+		return nil, fmt.Errorf("数据库版本 %d 高于当前支持版本 10，保留原文件", version)
 	}
 	if version == 0 {
 		tx, e := s.db.Begin()
@@ -333,8 +317,8 @@ func Open(dir string) (_ *Store, err error) {
 			return nil, err
 		}
 	}
-	if version < 7 {
-		if err := s.migrateV7(); err != nil {
+	if version < 10 {
+		if err := s.migrateV10(); err != nil {
 			return nil, err
 		}
 	}

@@ -86,7 +86,6 @@ type App struct {
 	root               *App
 	store              *storage.Store
 	historyPreview     *storage.HistoryPreview
-	delegation         *delegationState
 	lastSaved          []byte
 	storageError       string
 	historyOpen        bool
@@ -102,10 +101,6 @@ type App struct {
 	quitPrompt         func(mygo.MessageOptions) (mygo.MessageResult, error)
 	releaseTitle       string
 	startupReady       func() error
-
-	delegationPanes       []*delegationPane
-	focusedDelegationPane *delegationPane
-	delegationSplit       float32
 
 	// Replaced in component tests so no task or native dialog is started.
 	submit   func()
@@ -151,12 +146,6 @@ func (a *App) Run() (runErr error) {
 	defer func() { stopControl() }()
 	if a.store != nil {
 		mygo.App.SetPath(mygo.PathUserData, a.store.Directory())
-		if err := a.startDelegation(); err != nil {
-			a.session.State.Notice = "委派服务启动失败：" + err.Error()
-			a.delegation = nil
-		} else {
-			defer a.delegation.close()
-		}
 	}
 	a.powerController = power.New()
 	defer a.powerController.Close()
@@ -203,7 +192,6 @@ func (a *App) Run() (runErr error) {
 			go a.receiveBackend(backend, key)
 		}
 		a.recoverSelectedSession()
-		a.progressDelegations()
 		stopStartup = a.startRuntimeLoading()
 		go a.autosave()
 		stop, err := a.startReleaseControl()
@@ -243,8 +231,7 @@ func (a *App) canComposeTask() bool {
 	if (a.State.PendingSubmission() != nil || len(a.pendingInputs) > 0) && (a.snapshotPending || a.State.NeedsSnapshot || a.State.Incomplete) {
 		return false
 	}
-	_, delegated := a.activeDelegation()
-	return (a.delegationDispatch || (a.open || a.sideVisible) && !delegated) && a.sessionBackend() != nil && !a.releasing && !a.editPreparing && !a.application().quitting && !a.application().fileQuitPending && !a.application().quitStopping && !a.State.Stopping() && !a.State.Disconnected && !a.recovering && !a.recoveryBlocked && !a.writerOccupied && !a.forking &&
+	return a.open && a.sessionBackend() != nil && !a.releasing && !a.editPreparing && !a.application().quitting && !a.application().fileQuitPending && !a.application().quitStopping && !a.State.Stopping() && !a.State.Disconnected && !a.recovering && !a.recoveryBlocked && !a.writerOccupied && !a.forking &&
 		!a.imagesImporting && a.State.Cwd != ""
 }
 
@@ -370,7 +357,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		skills = referencedSkills(text, a.kind, chosen)
 	}
 	draft, draftImages := a.State.Draft, a.State.DraftImages
-	preserveDraft := edited || strings.HasPrefix(messageID, "delegation-")
 	if edited {
 		a.removeEditPlaceholder()
 	}
@@ -385,7 +371,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		a.State.Phase = "正在启动 Codex"
 	}
 	a.activeOptions = options
-	if preserveDraft {
+	if edited {
 		a.State.Draft, a.State.DraftImages = draft, draftImages
 	}
 	if edited {
@@ -406,8 +392,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	sequence, cwd, threadID := a.State.Sequence, a.State.Cwd, a.State.ThreadID
 	models := a.models
 	ctx, cancel := agent.RequestContext()
-	launch := a.threadLaunch()
-	ctx = agent.WithThreadLaunch(ctx, launch)
 	a.submitCancel = cancel
 	a.submitStop = false
 	go func() {
@@ -435,12 +419,10 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 							a.State.Error, a.State.Phase = "", "已取消"
 						}
 						a.editSendFailed()
-						if !preserveDraft && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+						if !edited && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 							a.State.Draft = text
 						}
 						a.restoreSubmittedImages(text)
-						a.delegatedSubmissionFailed(true)
-						a.delegationNoticeFailed(text, true)
 					}
 				})
 				return
@@ -467,9 +449,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 				a.State.ThreadID, a.State.Model, a.State.Cwd = threadID, thread.Model, thread.Cwd
 				a.State.Policy = string(thread.ApprovalPolicy)
 				a.State.Sandbox = string(thread.Sandbox)
-				if launch.Delegated {
-					a.recordDelegatedModel(options.Model)
-				}
 				checkpointErr = a.persist()
 				if checkpointErr != nil {
 					a.abortBeforeTurn(text, checkpointErr)
@@ -521,13 +500,11 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 					}
 				}
 				a.activeOptions.Model = options.Model
-				if !launch.Delegated {
-					if a.rememberedModelEffort(a.kind, a.runtimeKey, options.Model) == "" {
-						a.rememberModelEffort(options.Model, options.Effort)
-					}
-					if a.selectedModel == "" || a.selectedModel == options.Model {
-						a.rememberModel(options.Model)
-					}
+				if a.rememberedModelEffort(a.kind, a.runtimeKey, options.Model) == "" {
+					a.rememberModelEffort(options.Model, options.Effort)
+				}
+				if a.selectedModel == "" || a.selectedModel == options.Model {
+					a.rememberModel(options.Model)
 				}
 				if options.Model != "" && a.kind.Normalized() != agent.Claude {
 					a.State.Model = options.Model
@@ -545,9 +522,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 						}
 					}
 				}
-				if turn.ID != "" {
-					a.delegationNoticeSubmitted(messageID)
-				}
 				a.drainInputs()
 			}
 		})
@@ -561,14 +535,10 @@ func (a *App) abortBeforeTurn(text string, err error) {
 	a.State.RejectSubmission()
 	a.State.Error, a.State.Phase = "会话状态未能保存，本次未发送："+err.Error(), "未发送"
 	a.editSendFailed()
-	_, delegatedNotice := a.delegationNotice(text)
-	if !delegatedNotice && a.delegationQuestionLabel(text) == "" && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
-	a.delegatedSubmissionFailed(true)
-	a.failStartingAgentMail()
-	a.delegationNoticeFailed(text, true)
 }
 
 func (a *App) fail(sequence int, text string, err error, turnSubmitted bool) {
@@ -604,16 +574,10 @@ func (a *App) applySubmissionFailure(sequence int, text string, err error, turnS
 		a.State.Disconnected = true
 	}
 	a.editSendFailed()
-	_, delegatedNotice := a.delegationNotice(text)
-	if !delegatedNotice && a.delegationQuestionLabel(text) == "" && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
-	a.delegatedSubmissionFailed(notSubmitted != nil || !turnSubmitted)
-	if notSubmitted != nil || !turnSubmitted {
-		a.failStartingAgentMail()
-	}
-	a.delegationNoticeFailed(text, notSubmitted != nil || !turnSubmitted)
 }
 
 func (a *App) stop() {
@@ -621,7 +585,6 @@ func (a *App) stop() {
 	if !a.State.Busy || a.State.Stopping() && !a.submitStop || a.sessionBackend() == nil || a.State.TurnID == "" && a.submitCancel == nil {
 		return
 	}
-	a.cancelOwnedDelegations()
 	a.State.BeginStop()
 	a.pauseInputs()
 	threadID, turnID := a.State.ThreadID, a.State.TurnID
@@ -723,9 +686,7 @@ func (a *App) applyBatch(batch []agent.Event) {
 			}
 		}
 	}
-	a.updateNativeSubagentPanel(batch)
 	a.maintainSessionResources(time.Now())
-	a.progressDelegations()
 	for _, event := range batch {
 		if event.Method == "turn/completed" || event.Method == "sasa/disconnected" {
 			a.persist()
@@ -738,7 +699,6 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 	previousReplyID, previousReply := a.session.latestReply()
 	updates := a.State.EventBatch()
 	useIndexedUpdates := len(batch) >= 8
-	var previousAgents map[string]bool
 	follow := false
 	for _, e := range batch {
 		if a.kind.Normalized() == agent.Claude && e.Session.Agent == agent.Claude && e.Session.Runtime == a.runtimeKey && e.Session.SessionID == a.State.ThreadID && e.Generation > a.generation {
@@ -787,18 +747,11 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			continue
 		}
 		wasBusy, wasCompacting := a.State.Busy, a.State.Compacting()
-		if previousAgents == nil && nativeSubagentLaunch(e) && a.application().delegationParentVisible(a.session) {
-			previousAgents = map[string]bool{}
-			for _, child := range a.nativeSubagents() {
-				previousAgents[child.task.ID] = true
-			}
-		}
 		if useIndexedUpdates {
 			updates.Apply(e)
 		} else {
 			a.State.Apply(e)
 		}
-		a.updateDelegatedTurn(e, wasBusy)
 		if e.Method == "turn/started" && a.State.Compacting() {
 			a.submitCancel = nil
 			if a.submitStop {
@@ -810,10 +763,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		}
 		a.finishMessageEdit()
 		if e.Method == "turn/completed" && wasBusy && !a.State.Busy && !a.State.Disconnected {
-			if _, child := a.activeDelegation(); !child {
-				a.confirmDelegatedInput(a.State.TurnID)
-			}
-			if a.State.Phase != "本轮已完成" && !a.agentInterruptPending(a.State.TurnID) {
+			if a.State.Phase != "本轮已完成" {
 				a.pauseInputs()
 			}
 			delete(a.application().quitTargets, a.session.id)
@@ -830,13 +780,6 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			if json.Unmarshal(e.Params, &p) == nil && a.followResponses[string(p.RequestID)] {
 				delete(a.followResponses, string(p.RequestID))
 				follow = true
-			}
-		}
-	}
-	if previousAgents != nil {
-		for _, child := range a.nativeSubagents() {
-			if !previousAgents[child.task.ID] {
-				a.showNativeSubagent(child, false)
 			}
 		}
 	}
@@ -935,7 +878,6 @@ func (a *App) reconcileIfNeeded() {
 				if err == nil {
 					err = a.settleInputsFromHistory(snapshot.Thread.Turns)
 					if err == nil {
-						a.recoverDelegatedTurns(snapshot.Thread.Turns)
 					}
 				}
 				if err != nil {

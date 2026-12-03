@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo"
 	native "github.com/egoist/mygo/ui"
-	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/power"
 	"github.com/shenming0821/Sasa/internal/storage"
 	"github.com/shenming0821/Sasa/internal/terminal"
@@ -29,7 +28,6 @@ type settingsState struct {
 	awakeSaving        bool
 	awakePicker        bool
 	terminalPicker     bool
-	delegationPicker   agent.AgentKind
 	preferences        storage.Preferences
 	settingsOpen       bool
 	settingsWindow     *mygo.Window
@@ -212,7 +210,6 @@ func (a *App) showSettingsWindow() {
 
 func (a *App) resetSettingsPickers() {
 	a.fontPicker, a.auxiliaryPicker = "", ""
-	a.delegationPicker = ""
 	a.awakePicker, a.terminalPicker = false, false
 }
 

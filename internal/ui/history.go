@@ -51,11 +51,9 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	epoch, threadID := s.recoveryEpoch, s.State.ThreadID
 	kind := s.kind.Normalized()
 	sources := slices.Clone(s.saved.HistorySources)
-	launch := bound.threadLaunch()
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
-		ctx = agent.WithThreadLaunch(ctx, launch)
 		var resumed agent.ResumedThread
 		var err error
 		if fork != nil {
@@ -227,7 +225,6 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				}
 			}
 			bound.applySessionBatch(controls)
-			bound.recoverDelegatedTurns(page.Data)
 			s.restoreReading()
 			if s.restoreOffset && !s.hasSavedAnchor() && s.hasOlderHistory() {
 				bound.loadOlder()

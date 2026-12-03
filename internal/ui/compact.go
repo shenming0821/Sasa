@@ -61,7 +61,6 @@ func (a *App) sendCompact(text, messageID string) {
 	backend := a.sessionBackend()
 	sender := backend.(threadCompactor)
 	ctx, cancel := agent.RequestContext()
-	ctx = agent.WithThreadLaunch(ctx, a.threadLaunch())
 	a.submitCancel, a.submitStop = cancel, false
 	go func() {
 		defer cancel()

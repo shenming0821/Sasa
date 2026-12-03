@@ -25,7 +25,6 @@ type session struct {
 	conversationNavigation
 	backgroundTerminalPanel terminalPanelState
 	history                 conversationHistory
-	delegationDispatch      bool
 
 	kind              agent.AgentKind
 	runtimeKey        string
@@ -55,7 +54,6 @@ type session struct {
 	imageError        string
 	id                int
 	open              bool
-	sideVisible       bool
 	stopOnClose       bool
 	State             app.State
 	list              native.ListState
@@ -150,15 +148,6 @@ func (a *App) newSessionForAgent(cwd string, kind agent.AgentKind, runtime strin
 }
 
 func (a *App) selectSession(s *session) {
-	if s.sideVisible {
-		root := a.application()
-		for _, pane := range root.delegationPanes {
-			if pane.view != nil && pane.view.session == s {
-				root.closeDelegationPane(pane)
-				break
-			}
-		}
-	}
 	s.open = true
 	s.stopOnClose = false
 	a.session = s

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -50,14 +49,6 @@ func (a *App) view(c *native.Context) {
 	defer a.hideInactiveTerminals()
 	a.syncActivePane()
 	a.focusVisiblePane(c)
-	a.syncDelegationPanes()
-	a.focusedDelegationPane = nil
-	for _, pane := range a.delegationPanes {
-		if pane.handle.FocusWithin(c) {
-			a.focusedDelegationPane = pane
-			break
-		}
-	}
 	a.markSelectedSessionRead()
 	if c.Shortcut(native.Cmd, native.KeyComma) {
 		a.openSettings()
@@ -71,16 +62,7 @@ func (a *App) view(c *native.Context) {
 	if c.Shortcut(native.Cmd, native.KeyW) {
 		a.closeCurrentPage()
 	}
-	if pane := a.focusedDelegationPane; pane != nil {
-		if child := pane.view; child != nil {
-			if c.Shortcut(native.Cmd, native.KeyF) {
-				child.openSessionFind()
-			}
-			if child.find.open && c.Shortcut(0, native.KeyEscape) {
-				child.closeSessionFind()
-			}
-		}
-	} else if a.sessionViewActive() {
+	if a.sessionViewActive() {
 		if c.Shortcut(native.Cmd, native.KeyF) {
 			a.openSessionFind()
 		}
@@ -104,17 +86,7 @@ func (a *App) view(c *native.Context) {
 	leftShown, rightShown := sidebar || a.compactSidebar, a.historyOpen && width >= 640
 	native.Box(c).Fill().Children(func() {
 		center := func() {
-			main := func() {
-				workspace := func() { a.workspacePanes(c, leftShown, rightShown) }
-				if len(a.delegationPanes) == 0 {
-					workspace()
-					return
-				}
-				native.SplitPercent(c.Key("delegation-split"), &a.delegationSplit, workspace, func() {
-					a.syncDelegationPanes()
-					a.delegationStack(c, slices.Clone(a.delegationPanes))
-				}).Fill().MinWidth(0)
-			}
+			main := func() { a.workspacePanes(c, leftShown, rightShown) }
 			if rightShown {
 				available := width
 				if sidebar {
@@ -184,19 +156,8 @@ func (a *App) emptyWorkspace(c *native.Context, leftShown, rightShown bool) {
 }
 
 func (a *App) sessionView(c *native.Context, leftShown, rightShown bool) {
-	a.sessionContent(c, false, func() {
-		a.sessionTabs(c, leftShown, rightShown)
-		a.fileExitNotice(c)
-	})
-}
-
-func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 	t := c.Theme()
-	padding, showComposer := float32(24), true
-	if sidePanel {
-		_, delegated := a.activeDelegation()
-		padding, showComposer = 12, !delegated
-	}
+	const padding = 24
 	a.list.FollowEnd = a.history.messages == nil && a.edit == nil && a.editScrollHold == 0
 	if a.editScrollHold > 0 {
 		a.editScrollHold--
@@ -208,16 +169,15 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 	}
 	a.session.wasThinking = thinking
 	native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
-		header()
+		a.sessionTabs(c, leftShown, rightShown)
+		a.fileExitNotice(c)
 		if pending := a.State.PendingInteractions(); len(pending) > 0 {
 			native.Row(c).FillWidth().Padding(6, padding).Gap(6).Children(func() {
 				b := actionButton(c, fmt.Sprintf("处理待办（%d）", len(pending))).TextColor(t.Text)
 				if b.Clicked() {
 					a.session.scrollToInteraction(pending[0])
 				}
-				if !sidePanel {
-					native.Text(c, a.kind.String()+" 需要你的决定").FontSize(12).TextColor(t.TextMuted)
-				}
+				native.Text(c, a.kind.String()+" 需要你的决定").FontSize(12).TextColor(t.TextMuted)
 			})
 		}
 		if len(a.conversationMessages()) > 0 {
@@ -226,14 +186,6 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 				native.Text(c, "正在恢复会话").FontSize(11).TextColor(t.TextMuted).
 					AlignSelf(native.Center).Padding(0, 0, 8, 0)
 			}
-		} else if sidePanel {
-			native.Column(c).Grow(1).FillWidth().Center().Padding(12).Children(func() {
-				text := a.State.Phase
-				if a.recovering || a.releasing {
-					text = "正在读取子会话…"
-				}
-				native.Text(c, text).FontSize(12).TextColor(t.TextMuted)
-			})
 		} else {
 			native.Column(c).Grow(1).FillWidth().Center().Gap(12).Padding(24).Children(func() {
 				if a.State.ThreadID != "" && !a.loaded {
@@ -250,7 +202,6 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 		}
 		native.Column(c).FillWidth().Padding(0, padding, 16, padding).Children(func() {
 			readingColumn(c, func() {
-				a.delegationAttention(c.Key("child-attention"), a.delegationInteractions())
 				if a.application().storageError != "" {
 					native.Text(c, a.application().storageError).FontSize(12).TextColor(t.Danger)
 					if actionButton(c, "重试保存").Clicked() {
@@ -291,9 +242,7 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 					}
 				}
 				a.backgroundTerminalsView(c.Key("background-terminals"))
-				if showComposer {
-					a.composer(c)
-				}
+				a.composer(c)
 			})
 		})
 	})
@@ -304,23 +253,14 @@ func (a *App) conversation(c *native.Context) {
 	processMotions := a.session.animateProcesses(c)
 	a.session.restoreRowOffset(c)
 	rows := a.session.conversationRows()
-	delegated := a.delegationTimeline(rows)
-	pending := a.delegationInteractions()
 	messages := a.session.projectedMessages
-	notices := a.delegationNoticeTexts(messages)
 	if a.find.open {
-		a.sessionFindRescan(messages, notices)
+		a.sessionFindRescan(messages)
 	}
 	entries := a.session.navigationEntries
-	if len(notices) != 0 {
-		entries = conversationEntries(rows, notices)
-	}
 	padding := float32(24)
 	if len(entries) > 1 {
 		padding = 48
-	}
-	if a.sideVisible && a.root != nil && len(entries) <= 1 {
-		padding = 12
 	}
 	if len(a.rows) > len(messages) {
 		visibleIDs := make(map[string]bool, len(messages))
@@ -366,7 +306,6 @@ func (a *App) conversation(c *native.Context) {
 						} else {
 							a.message(c, messages[i])
 						}
-						a.delegationTimelineCards(c, messages[i].ID, delegated[i], pending)
 						if timings[i] != nil {
 							readingColumn(c, func() {
 								native.Column(c).FillWidth().Padding(16, 0, 0, 0).Children(func() {
@@ -416,22 +355,11 @@ func (a *App) conversation(c *native.Context) {
 				PassThrough().Gradient(t.Background.Alpha(0), t.Background, 180)
 			native.Row(c).Absolute().Left(0).Right(0).Bottom(returnButtonGap).
 				Height(returnButtonSize).Justify(native.Center).PassThrough().Children(func() {
-				label, width := "返回最新消息", returnButtonSize
-				if len(pending) > 0 {
-					label = fmt.Sprintf("返回最新消息 · %d 项子任务待办", len(pending))
-					textWidth, _ := c.MeasureText(0, native.Span{Text: label, Size: 12})
-					width = textWidth + 44
-				}
-				b := outlinedButton(c, label).Size(width, returnButtonSize).
+				b := outlinedButton(c, "返回最新消息").Size(returnButtonSize, returnButtonSize).
 					Radius(returnButtonSize/2).
 					Border(1, t.Border).Shadow(0, 1, 4, 0, native.RGBA(0, 0, 0, 0.06))
 				buttonFace(c, b, t.Background, t.SurfaceHover, t.SurfacePressed, returnButtonSize/2, 0)
-				b.Gap(6).Children(func() {
-					native.Icon(c, downIcon).Size(18, 18)
-					if len(pending) > 0 {
-						native.Text(c, label).SingleLine().FontSize(12)
-					}
-				})
+				b.Children(func() { native.Icon(c, downIcon).Size(18, 18) })
 				if b.Clicked() {
 					a.scrollToLatest()
 				}
@@ -595,9 +523,7 @@ func (a *App) lastSentPrompt() string {
 		case "pending", "queued", "unsent", "command":
 			continue
 		}
-		if a.delegationNoticeText(message) == "" {
-			return message.Text
-		}
+		return message.Text
 	}
 	return ""
 }
@@ -659,11 +585,7 @@ func (a *App) message(c *native.Context, m *app.Message) {
 	readingColumn(c, func() {
 		native.Column(c.Key(m.ID)).FillWidth().Gap(4).Children(func() {
 			if m.Role == "user" {
-				if text := a.delegationNoticeText(m); text != "" {
-					a.markedMessageText(c, m, text).FontSize(12).TextColor(t.TextMuted)
-				} else {
-					a.userMessage(c, m)
-				}
+				a.userMessage(c, m)
 			} else if m.ContextCompaction {
 				a.processDisclosure(c.Key(m.ID), "上下文压缩 "+m.ID, m.Text, nil, compactIcon, !m.Done, nil, nil)
 			} else if m.TaskList != nil {

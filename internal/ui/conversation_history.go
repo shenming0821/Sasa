@@ -72,6 +72,19 @@ func (s *session) scrollToLatest() {
 	s.readingContext.Invalidate()
 }
 
+func (s *session) scrollToInteraction(request *app.Interaction) {
+	if s.history.messages != nil {
+		s.scrollToLatest()
+	}
+	for row, message := range s.displayMessages() {
+		if message.Interaction == request {
+			s.restoreOffset = false
+			s.list.ScrollTo(row, native.Start)
+			return
+		}
+	}
+}
+
 func historyIdentity(m *app.Message) string {
 	if m.NativeID != "" {
 		return m.NativeID

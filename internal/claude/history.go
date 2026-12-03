@@ -508,14 +508,6 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 				if block.IsError {
 					item["status"] = "failed"
 				}
-				if item["tool"] == "Agent" || item["tool"] == "Task" {
-					var result struct {
-						AgentID string `json:"agentId"`
-					}
-					if json.Unmarshal(entry.ToolUseResult, &result) == nil && result.AgentID != "" {
-						item["nativeSubagentId"] = result.AgentID
-					}
-				}
 				if item["type"] == "commandExecution" {
 					var text string
 					if json.Unmarshal(block.Content, &text) != nil {

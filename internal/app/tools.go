@@ -21,8 +21,6 @@ type FileChange struct {
 type Tool struct {
 	Kind, Command, Cwd, Status, ProcessID, Name, Input, Output string
 	ParentToolID                                               string
-	NativeSubagentID                                           string
-	NativeAgents                                               *NativeAgentCall
 	ExitCode                                                   *int
 	DurationMs                                                 *int64
 	Changes                                                    []FileChange
@@ -31,21 +29,6 @@ type Tool struct {
 	Expanded                                                   bool
 	AwaitingFinal                                              bool
 	DisplayCache                                               ToolDisplayCache `json:"-"`
-}
-
-type NativeAgentCall struct {
-	IDs    []string                    `json:"receiverThreadIds"`
-	States map[string]NativeAgentState `json:"agentsStates"`
-	Prompt string                      `json:"prompt"`
-	Model  string                      `json:"model"`
-	Path   string                      `json:"agentPath"`
-	Thread string                      `json:"agentThreadId"`
-	Kind   string                      `json:"kind"`
-}
-
-type NativeAgentState struct {
-	Status  string `json:"status"`
-	Message string `json:"message"`
 }
 
 type CommandAction struct {
@@ -136,16 +119,7 @@ func (m *Message) DisplayBytes() int {
 		n += len(image.Path) + len(image.URL) + len(image.Name)
 	}
 	if t := m.Tool; t != nil {
-		n += len(t.Input) + len(t.Output) + len(t.Command) + len(t.Cwd) + len(t.Name) + len(t.ProcessID) + len(t.ParentToolID) + len(t.NativeSubagentID)
-		if call := t.NativeAgents; call != nil {
-			n += len(call.Prompt) + len(call.Model)
-			for _, id := range call.IDs {
-				n += len(id)
-			}
-			for id, state := range call.States {
-				n += len(id) + len(state.Status) + len(state.Message)
-			}
-		}
+		n += len(t.Input) + len(t.Output) + len(t.Command) + len(t.Cwd) + len(t.Name) + len(t.ProcessID) + len(t.ParentToolID)
 		for _, f := range t.Changes {
 			n += len(f.Path) + len(f.Kind) + len(f.Diff) + 64
 		}

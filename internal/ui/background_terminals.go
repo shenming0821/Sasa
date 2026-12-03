@@ -48,7 +48,7 @@ func (p *terminalPanelState) applyList(terminals []agent.BackgroundTerminal) {
 }
 
 func (s *session) canReadBackgroundTerminals() bool {
-	return (s.open || s.sideVisible) && s.State.ThreadID != "" && s.loaded &&
+	return s.open && s.State.ThreadID != "" && s.loaded &&
 		s.releasedThread != s.State.ThreadID && !s.releasing && !s.recovering &&
 		!s.State.Disconnected && !s.historyReadOnly && !s.writerOccupied
 }

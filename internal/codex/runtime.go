@@ -314,13 +314,6 @@ func (r *Runtime) CompactThread(ctx context.Context, id string) error {
 	return err
 }
 
-func (r *Runtime) StopBackgroundTerminals(ctx context.Context, id string) error {
-	_, err := withClient(ctx, r, func(c *Client) (struct{}, error) {
-		return struct{}{}, c.StopBackgroundTerminals(ctx, id)
-	})
-	return err
-}
-
 func (r *Runtime) ListBackgroundTerminals(ctx context.Context, id string) ([]agent.BackgroundTerminal, error) {
 	// The panel observes the current process without starting an app server or
 	// resetting its idle timer. Client.Call handles closure during the request.

@@ -56,7 +56,6 @@ func (a *App) maintain(now time.Time) time.Duration {
 	a.checkpointFiles()
 	a.maintainSessionResources(now)
 	terminalDelay := a.maintainBackgroundTerminals(now)
-	a.progressDelegations()
 	if now.Sub(a.trimmedAt) >= 30*time.Second {
 		a.trimEditorCaches()
 		a.trimmedAt = now
@@ -109,13 +108,13 @@ func (a *App) maintenanceDelay(now time.Time) time.Duration {
 		}
 	}
 	for _, s := range a.sessions {
-		if !s.idleReleaseAt.IsZero() && s.canReleaseOpenRuntime() && !a.hasDelegationWork(s.id) {
+		if !s.idleReleaseAt.IsZero() && s.canReleaseOpenRuntime() {
 			delay = min(delay, max(100*time.Millisecond, s.idleReleaseAt.Sub(now)))
 		}
-		if s.stopOnClose && !s.open && !s.sideVisible && s.State.Busy {
+		if s.stopOnClose && !s.open && s.State.Busy {
 			delay = min(delay, time.Second)
 		}
-		if s.canReleaseRuntime() && !a.hasDelegationWork(s.id) {
+		if s.canReleaseRuntime() {
 			if _, ok := a.forSession(s).sessionBackend().(agent.IdleThreadReleaser); ok {
 				delay = min(delay, max(100*time.Millisecond, s.releaseAfter.Sub(now)))
 			}

@@ -25,11 +25,7 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 	params := map[string]any{
 		"threadId": threadID, "beforeTurnId": turnID, "excludeTurns": true, "deferGoalContinuation": true,
 	}
-	launch := agent.ThreadLaunchFrom(ctx)
-	disabled, err := c.applyThreadLaunch(ctx, params, launch)
-	if err != nil {
-		return result, err
-	}
+	params["config"] = map[string]any{"tools.update_plan.enabled": true}
 	err = c.Call(ctx, "thread/fork", params, &result.Thread)
 	if err != nil {
 		return result, err
@@ -37,11 +33,6 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 	id := result.Thread.ThreadMeta.ID
 	if id == "" || id == threadID || result.Thread.Cwd == "" {
 		return result, fmt.Errorf("历史编辑返回的会话标识或目录不完整")
-	}
-	if launch.Delegated {
-		if err := c.verifyDelegatedThread(ctx, id, result.Thread.Sandbox, result.Thread.Policy, launch, disabled); err != nil {
-			return result, err
-		}
 	}
 	result.Turns, err = agent.ReadHistory(ctx, c, id)
 	if err != nil {

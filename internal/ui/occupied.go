@@ -67,21 +67,13 @@ func (a *App) forkSession() {
 	s.forking, s.State.Error = true, ""
 	root.nextSession++
 	newSessionID := root.nextSession
-	launch := agent.ThreadLaunch{}
-	if root.delegation != nil && !root.preferences.DelegationDisabled {
-		launch = root.delegation.server.Launch(newSessionID)
-	}
 	go func() {
 		ctx, cancel := agent.RequestContext()
 		defer cancel()
-		ctx = agent.WithThreadLaunch(ctx, launch)
 		result, err := backend.ForkThread(ctx, threadID)
 		bound.update(func() {
 			s.forking = false
 			if err != nil {
-				if root.delegation != nil {
-					root.delegation.server.Revoke(newSessionID)
-				}
 				var rpc *agent.RPCError
 				s.forkUncertain = !errors.As(err, &rpc)
 				s.State.Error = "创建聊天分叉失败：" + err.Error()

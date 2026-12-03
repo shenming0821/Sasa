@@ -71,34 +71,23 @@ func (c *Client) continueHistory(ctx context.Context, id string, sources []strin
 		return result, fmt.Errorf("没有可继续的历史对话")
 	}
 	params["history"] = history
-	launch := agent.ThreadLaunchFrom(ctx)
-	disabled, err := c.applyThreadLaunch(ctx, params, launch)
-	if err != nil {
-		return result, err
-	}
-	if sandbox.Type == "workspace-write" && !launch.Delegated {
+	config := map[string]any{"tools.update_plan.enabled": true}
+	if sandbox.Type == "workspace-write" {
 		var workspace map[string]any
 		if err := json.Unmarshal(rawSandbox, &workspace); err != nil {
 			return result, err
 		}
 		delete(workspace, "type")
-		config, ok := params["config"].(map[string]any)
-		if !ok {
-			config = map[string]any{}
-			params["config"] = config
-		}
 		config["sandbox_workspace_write"] = workspace
 	}
+	params["config"] = config
 	if err := c.Call(ctx, "thread/resume", params, &result); err != nil {
 		return result, err
 	}
 	if result.ThreadMeta.ID == "" || result.Cwd != cwd || result.ThreadMeta.Status.Type != "idle" {
 		return result, fmt.Errorf("Codex 未返回同一目录的空闲会话")
 	}
-	if launch.Delegated {
-		err = c.verifyDelegatedThread(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy, launch, disabled)
-	}
-	return result, err
+	return result, nil
 }
 
 func modelHistoryItems(raw json.RawMessage) ([]any, error) {

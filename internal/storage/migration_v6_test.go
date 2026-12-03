@@ -110,7 +110,7 @@ func TestV6RemovesRetiredAgentDataAndSettings(t *testing.T) {
 	}
 	defer store.Close()
 	var version int
-	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
+	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	rows, err := store.db.Query("SELECT agent FROM sessions ORDER BY id")

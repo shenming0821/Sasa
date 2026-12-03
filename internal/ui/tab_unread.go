@@ -17,7 +17,7 @@ func (a *App) readingSession(s *session) bool {
 	if root.settingsOpen || root.viewerOpen || !s.loaded || s.recovering || s.historyLoading || s.history.messages != nil {
 		return false
 	}
-	if !s.sideVisible && (root.activeTab != sessionTabID(s.id) || !root.sessionViewActive()) {
+	if root.activeTab != sessionTabID(s.id) || !root.sessionViewActive() {
 		return false
 	}
 	return root.mainWindowFocused()

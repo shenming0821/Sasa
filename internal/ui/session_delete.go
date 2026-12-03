@@ -22,13 +22,6 @@ func (a *App) threadDeleted(kind agent.AgentKind, runtime, id string) bool {
 }
 
 func (a *App) canDeleteSession(target *session) bool {
-	if target != nil && a.delegation != nil {
-		for _, task := range a.delegation.tasks {
-			if !task.Terminal() && (task.Parent == target.id || task.Child == target.id) {
-				return false
-			}
-		}
-	}
 	return target != nil && !a.quitting && !a.quitDialog && !target.State.Busy && !target.recovering && !target.releasing && !target.editPreparing && !target.editSending &&
 		!target.historyLoading && !target.forking && !target.forkUncertain && !target.reviewRequired &&
 		!target.saved.Active && !(target.loaded && target.recoveryBlocked) && !target.imagesImporting && target.submitCancel == nil
@@ -144,9 +137,6 @@ func (a *App) deleteSession(target *session) {
 	a.deletedThreads = snapshot.DeletedThreads
 	a.sessionDeleteError = ""
 	a.closeSessionTab(target)
-	if a.delegation != nil {
-		a.delegation.server.Revoke(target.id)
-	}
 	a.sessions = slices.DeleteFunc(a.sessions, func(item *session) bool { return item == target })
 	if a.session == target {
 		if len(a.sessions) > 0 {

@@ -71,7 +71,7 @@ func TestSearchInlineCodeBackgroundExamples(t *testing.T) {
 				msg := &app.Message{ID: "code-background", Role: "assistant",
 					Text: "`main →` 与 `origin/main`，以及 [`main.go`](docs/main.go)。", Done: done}
 				a.session.projectedMessages = []*app.Message{msg}
-				a.find.matches = sessionFindMatches(a.session.projectedMessages, "main", nil)
+				a.find.matches = sessionFindMatches(a.session.projectedMessages, "main")
 				tt := native.NewTester(func(c *native.Context) {
 					native.Column(c).Fill().Padding(20).Background(c.Theme().Background).Children(func() {
 						a.messageMarkdown(c, msg)

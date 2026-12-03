@@ -228,27 +228,6 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 		return nil, nil, err
 	}
 	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
-	launch := agent.ThreadLaunchFrom(ctx)
-	if launch.MCPURL != "" {
-		config, err := createDelegationConfig(launch)
-		if err != nil {
-			return nil, nil, fmt.Errorf("准备 Claude 会话工具：%w", err)
-		}
-		defer os.Remove(config)
-		args = append(args, "--mcp-config", config)
-	}
-	if launch.Delegated {
-		args = append(args, "--permission-mode", "default", "--strict-mcp-config",
-			"--settings", `{"disableAllHooks":true}`, "--disable-slash-commands", "--disallowed-tools", "Agent,Task")
-		if launch.MCPURL == "" {
-			args = append(args, "--mcp-config", `{"mcpServers":{}}`)
-		} else {
-			args = append(args, "--allowed-tools", "mcp__sasa__*")
-		}
-		if launch.ReadOnly {
-			args = append(args, "--tools", "Read,Glob,Grep,AskUserQuestion")
-		}
-	}
 	if identity.ID != "" {
 		if s.ResumeSource != "" {
 			args = append(args, "--resume", s.ResumeSource, "--resume-session-at", s.ResumeAt, "--fork-session", "--session-id", s.ID)
@@ -289,7 +268,7 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	run.writeMu = &sync.Mutex{}
 	run.controls = &agent.RequestTable[controlReply]{}
 	run.turnDone = make(chan struct{})
-	run.connection = &sessionProcess{next: make(chan nextExecution), model: model, effort: effort, config: c.processConfiguration(s.Cwd), launch: launch}
+	run.connection = &sessionProcess{next: make(chan nextExecution), model: model, effort: effort, config: c.processConfiguration(s.Cwd)}
 	run.diagnostics = diagnostics
 	if identity.ID != "" {
 		s.run = run
@@ -312,10 +291,6 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 		run.stopProcess()
 		return nil, nil, fmt.Errorf("Claude 未确认实际权限模式，未发送任务")
 	}
-	if launch.Delegated && settings.Mode != "default" {
-		run.stopProcess()
-		return nil, nil, fmt.Errorf("Claude 未确认委派所需的权限模式，未发送任务")
-	}
 	c.mu.Lock()
 	run.connection.permissionMode = settings.Mode
 	if settings.Mode != "plan" {
@@ -323,26 +298,6 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	}
 	c.mu.Unlock()
 	return run, raw, nil
-}
-
-func createDelegationConfig(launch agent.ThreadLaunch) (string, error) {
-	file, err := os.CreateTemp("", "sasa-mcp-*.json")
-	if err != nil {
-		return "", err
-	}
-	config := map[string]any{"mcpServers": map[string]any{"sasa": map[string]any{
-		"type": "http", "url": launch.MCPURL, "headers": map[string]string{"Authorization": launch.MCPAuthorization},
-	}}}
-	writeErr := json.NewEncoder(file).Encode(config)
-	closeErr := file.Close()
-	if writeErr == nil {
-		writeErr = closeErr
-	}
-	if writeErr != nil {
-		os.Remove(file.Name())
-		return "", writeErr
-	}
-	return file.Name(), nil
 }
 
 func (r *execution) write(value any) error {
@@ -647,7 +602,7 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	if idle := s.idle; idle != nil && idle.connection.backgroundRuns.Load() > 0 {
 		connection := idle.connection
 		if model != "" && model != connection.model || effort != connection.effort ||
-			connection.launch != agent.ThreadLaunchFrom(ctx) || connection.config != c.processConfiguration(s.Cwd) {
+			connection.config != c.processConfiguration(s.Cwd) {
 			c.mu.Unlock()
 			return turn, fmt.Errorf("Claude 后台任务仍在运行，请沿用当前模型和运行设置")
 		}
@@ -710,7 +665,7 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	}
 	var run *execution
 	if idle != nil {
-		if idle.connection.model == model && idle.connection.effort == effort && idle.connection.launch == agent.ThreadLaunchFrom(ctx) && idle.connection.config == c.processConfiguration(s.Cwd) {
+		if idle.connection.model == model && idle.connection.effort == effort && idle.connection.config == c.processConfiguration(s.Cwd) {
 			run, err = idle.continueWith(ctx, identity)
 		} else {
 			idle.stopProcess()
