@@ -198,7 +198,7 @@ func TestTurnProcessDisclosureRequiresContent(t *testing.T) {
 	}
 }
 
-func TestTurnProcessDisclosureKeepsReadingPosition(t *testing.T) {
+func TestTurnProcessDisclosureRespectsScrollPosition(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		for _, longResult := range []bool{false, true} {
 			for _, busy := range []bool{false, true} {
@@ -231,20 +231,27 @@ func TestTurnProcessDisclosureKeepsReadingPosition(t *testing.T) {
 					if !found {
 						t.Fatal("duration disclosure is missing")
 					}
-					for _, label := range []string{"展开执行过程 question", "收起执行过程 question"} {
+					labels := []string{"展开执行过程 question"}
+					if longResult {
+						labels = append(labels, "收起执行过程 question")
+					}
+					for _, label := range labels {
 						if err := tester.Click(label); err != nil {
 							t.Fatal(err)
 						}
 						for frame := 0; frame < 16; frame++ {
 							tester.Advance(20 * time.Millisecond)
+							if !longResult {
+								if !desktop.list.AtEnd() || desktop.scroll.MaxY-desktop.scroll.Y > .5 {
+									t.Fatalf("%s left the bottom at frame %d: %g / %g", label, frame, desktop.scroll.Y, desktop.scroll.MaxY)
+								}
+								continue
+							}
 							after, found := tester.Find("执行过程箭头 question")
 							if !found || after.Y < button.Y || after.Y+after.H > button.Y+button.H+1 || math.Abs(float64(desktop.scroll.Y-before)) > .5 {
 								t.Fatalf("%s moved the reading position at frame %d: offset %g -> %g, button=%+v arrow=%+v", label, frame, before, desktop.scroll.Y, button, after)
 							}
 						}
-					}
-					if desktop.processScrollHold || !desktop.list.FollowEnd {
-						t.Fatal("disclosure did not release its temporary scroll hold")
 					}
 					desktop.list.ScrollToEnd()
 					tester.Frame()

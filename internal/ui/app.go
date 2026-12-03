@@ -399,7 +399,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		return
 	}
 	if !edited {
-		a.processScrollHold = false
 		a.editScrollHold = 0
 		a.list.FollowEnd = true
 		a.scrollToLatest()

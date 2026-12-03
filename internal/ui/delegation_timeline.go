@@ -308,11 +308,6 @@ func (a *App) delegationTimelineCards(c *native.Context, rowID string, items []d
 			parts.Panel(func() {
 				native.Column(group.Key("cards")).FillWidth().Gap(6).Children(cards)
 			})
-			if parts.Moving() {
-				a.disclosureMoving = true
-				a.processScrollHold = true
-				a.list.FollowEnd = false
-			}
 		})
 	})
 }

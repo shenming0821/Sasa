@@ -166,15 +166,18 @@ func TestMixedToolGroupKeepsReadingPosition(t *testing.T) {
 			desktop := New(stubBackend{}, "test", "/tmp", nil)
 			desktop.sidebarOpen = false
 			for index := range 14 {
-				desktop.State.Messages = append(desktop.State.Messages, &app.Message{ID: fmt.Sprint(index), Role: "assistant", Text: strings.Repeat("阅读正文。", 30)})
+				desktop.State.Messages = append(desktop.State.Messages, &app.Message{ID: fmt.Sprint(index), Role: "assistant", Text: strings.Repeat("阅读正文。", 30), Done: true})
 			}
 			desktop.State.Messages = append(desktop.State.Messages, commandMessage("bash", "completed"), readMessage("read"))
-			desktop.State.Messages = append(desktop.State.Messages, &app.Message{ID: "result", Role: "assistant", Text: strings.Repeat("后续正文。\n\n", 40)})
+			desktop.State.Messages = append(desktop.State.Messages, &app.Message{ID: "result", Role: "assistant", Text: strings.Repeat("后续正文。\n\n", 40), Done: true})
 			tester := native.NewTester(desktop.view, 1000, 760)
 			tester.SetPreferences(native.Preferences{ReduceMotion: reduced})
 			tester.Frame()
 			desktop.list.ScrollTo(14, native.Start)
 			tester.Frame()
+			if desktop.list.AtEnd() {
+				t.Fatal("expected to be reading above the bottom")
+			}
 			before := desktop.scroll.Y
 			for _, label := range []string{"命令组 bash", "工具记录 Read", "工具记录 Read", "命令组 bash"} {
 				if err := tester.Click(label); err != nil {
@@ -191,14 +194,15 @@ func TestMixedToolGroupKeepsReadingPosition(t *testing.T) {
 	}
 }
 
-func TestMixedToolGroupAtEndKeepsReadingPosition(t *testing.T) {
+func TestRunningToolGroupFollowsBottom(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		t.Run(fmt.Sprint(reduced), func(t *testing.T) {
 			desktop := New(stubBackend{}, "test", "/tmp", nil)
 			desktop.sidebarOpen = false
+			command := commandMessage("bash", "inProgress")
 			desktop.State.Messages = []*app.Message{
-				{ID: "intro", Role: "assistant", Text: strings.Repeat("阅读正文。\n\n", 40)},
-				commandMessage("bash", "completed"), readMessage("read"),
+				{ID: "intro", Role: "assistant", Text: strings.Repeat("阅读正文。\n\n", 40), Done: true},
+				command, readMessage("read"),
 			}
 			tester := native.NewTester(desktop.view, 1000, 760)
 			tester.SetPreferences(native.Preferences{ReduceMotion: reduced})
@@ -206,25 +210,67 @@ func TestMixedToolGroupAtEndKeepsReadingPosition(t *testing.T) {
 			tester.Advance(300 * time.Millisecond)
 			desktop.list.ScrollToEnd()
 			tester.Frame()
-			before := desktop.scroll.Y
-			if err := tester.Click("命令组 bash"); err != nil {
-				t.Fatal(err)
-			}
-			for frame := range 18 {
-				tester.Advance(20 * time.Millisecond)
-				if math.Abs(float64(desktop.scroll.Y-before)) > .5 {
-					t.Fatalf("opening at end moved at frame %d: %g -> %g", frame, before, desktop.scroll.Y)
+			for _, label := range []string{"命令组 bash", "命令详情 bash", "命令详情 bash", "命令组 bash"} {
+				if err := tester.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				for frame := range 18 {
+					if command.Tool.Expanded {
+						command.Tool.Output += "正在执行的命令继续输出。\n"
+					}
+					tester.Advance(20 * time.Millisecond)
+					if !desktop.list.AtEnd() || desktop.scroll.MaxY-desktop.scroll.Y > .5 {
+						t.Fatalf("%s left the bottom at frame %d: %g / %g", label, frame, desktop.scroll.Y, desktop.scroll.MaxY)
+					}
 				}
 			}
-			if desktop.processScrollHold {
-				t.Fatal("scroll hold did not release")
-			}
-			desktop.list.ScrollToEnd()
-			tester.Frame()
 			desktop.State.Messages = append(desktop.State.Messages, &app.Message{ID: "result", Role: "assistant", Text: strings.Repeat("新回复。\n\n", 10)})
 			tester.Frame()
 			if !desktop.list.AtEnd() {
 				t.Fatal("normal output no longer follows after returning to end")
+			}
+		})
+	}
+}
+
+func TestCommandCompletionWhileOpeningDetailsFollowsBottom(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprint(reduced), func(t *testing.T) {
+			desktop := New(stubBackend{}, "test", t.TempDir(), nil)
+			desktop.sidebarOpen = false
+			desktop.State.Busy = true
+			started := time.Now().Add(-time.Second)
+			question := &app.Message{ID: "question", Role: "user", TurnID: "turn",
+				Text: "Show the command result", Timing: &app.TurnTiming{Started: started}}
+			command := commandMessage("bash", "inProgress")
+			desktop.State.Messages = []*app.Message{
+				{ID: "history", Role: "assistant", Text: strings.Repeat("Previous response.\n\n", 80), Done: true},
+				question, command,
+			}
+			tester := native.NewTester(desktop.view, 640, 480)
+			tester.SetPreferences(native.Preferences{ReduceMotion: reduced})
+			if err := tester.Click("命令组 bash"); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(300 * time.Millisecond)
+			if err := tester.Click("命令详情 bash"); err != nil {
+				t.Fatal(err)
+			}
+			command.Tool.Status = "completed"
+			command.Tool.Output = strings.Repeat("Output received on command completion.\n", 80)
+			reply := &app.Message{ID: "result", Role: "assistant", TurnID: "turn"}
+			desktop.State.Messages = append(desktop.State.Messages, reply)
+			for frame := range 20 {
+				reply.Text += strings.Repeat("New result.\n\n", 4)
+				if frame == 3 {
+					desktop.State.Busy = false
+					question.Timing.Finished = started.Add(time.Second)
+					reply.Done = true
+				}
+				tester.Advance(20 * time.Millisecond)
+				if !desktop.list.AtEnd() || desktop.scroll.MaxY-desktop.scroll.Y > .5 {
+					t.Fatalf("completion left the bottom at frame %d: %g / %g", frame, desktop.scroll.Y, desktop.scroll.MaxY)
+				}
 			}
 		})
 	}

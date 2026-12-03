@@ -55,7 +55,6 @@ func (a *App) sendCompact(text, messageID string) {
 		a.abortBeforeTurn(text, err)
 		return
 	}
-	a.processScrollHold = false
 	a.list.FollowEnd = true
 	a.scrollToLatest()
 	sequence, threadID, cwd := a.State.Sequence, a.State.ThreadID, a.State.Cwd

@@ -184,6 +184,16 @@ func (k TextKey) InsertTab() bool {
         ),
     ]
     edits["ui/list.go"] = [
+        (
+            "\t\t\ts.req = listRequest{set: true, offset: true, y: max(0, st.scrollY)}\n"
+            "\t\t}\n\t\tst.list = s",
+            "\t\t\ts.req = listRequest{set: true, offset: true, y: max(0, st.scrollY)}\n"
+            "\t\t} else if s.laidOut && !st.movedIn(rt.frame) {\n"
+            "\t\t\t// Seed the remounted node so TrackScroll can distinguish an\n"
+            "\t\t\t// explicit offset from the position the list last published.\n"
+            "\t\t\tst.scrollY = s.wroteY\n"
+            "\t\t}\n\t\tst.list = s",
+        ),
         ("s.following = s.FollowEnd && atEnd", "s.following = atEnd"),
         ("s.following = s.FollowEnd && top > 0", "s.following = top > 0"),
         ("case r.end || s.following:", "case r.end || s.FollowEnd && s.following:"),

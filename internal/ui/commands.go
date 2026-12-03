@@ -253,11 +253,6 @@ func (a *App) processDisclosure(c *native.Context, label, text string, open *boo
 		parts.Panel(func() {
 			native.Column(c).FillWidth().MinWidth(0).TextColor(theme.TextMuted).Opacity(parts.Progress()).Padding(4, 0, 4, 24).Children(content)
 		})
-		if parts.Moving() {
-			a.disclosureMoving = true
-			a.processScrollHold = true
-			a.list.FollowEnd = false
-		}
 	})
 }
 

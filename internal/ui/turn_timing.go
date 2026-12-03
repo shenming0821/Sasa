@@ -11,8 +11,6 @@ import (
 func (s *session) animateProcesses(c *native.Context) map[string]native.Element {
 	motions := make(map[string]native.Element)
 	progress := make(map[string]float32)
-	moving := s.disclosureMoving
-	s.disclosureMoving = false
 	for _, message := range s.conversationMessages() {
 		if message.Role != "user" || message.Timing == nil {
 			continue
@@ -25,18 +23,8 @@ func (s *session) animateProcesses(c *native.Context) map[string]native.Element 
 		motion := native.Box(c.Key("turn-process-motion:"+message.ID)).Size(0, 0)
 		motions[message.ID] = motion
 		progress[message.ID] = motion.AnimateTo("open", target, disclosureAnimation)
-		previous, exists := s.processProgress[message.ID]
-		if !message.Timing.Finished.IsZero() && (progress[message.ID] != target || exists && previous != target) {
-			moving = true
-		}
 	}
 	s.processProgress = progress
-	if s.processScrollHold {
-		if !moving {
-			s.processScrollHold = false
-		}
-		c.AnimationFrame()
-	}
 	return motions
 }
 
@@ -128,8 +116,6 @@ func (s *session) turnTiming(c *native.Context, message *app.Message, motions ..
 						button.Tooltip(summary)
 					}
 					if button.Clicked() {
-						s.processScrollHold = true
-						s.list.FollowEnd = false
 						if s.expandedProcesses == nil {
 							s.expandedProcesses = make(map[string]bool)
 						}

@@ -29,30 +29,19 @@ type collapsibleControl struct {
 	c        *native.Context
 	open     *bool
 	progress float32
-	toggled  bool
 }
 
 func newCollapsible(c *native.Context, open *bool) collapsibleControl {
 	tr := native.ButtonBase(c).Justify(native.Start).Role(native.RoleDisclosure).Expanded(*open).Shrink(0)
-	toggled := false
 	if tr.Clicked() {
 		*open = !*open
 		tr.Expanded(*open)
-		toggled = true
 	}
 	progress := animateDisclosure(tr, "open", *open)
-	return collapsibleControl{Trigger: tr, c: c, open: open, progress: progress, toggled: toggled}
+	return collapsibleControl{Trigger: tr, c: c, open: open, progress: progress}
 }
 
 func (p collapsibleControl) Progress() float32 { return p.progress }
-
-func (p collapsibleControl) Moving() bool {
-	target := float32(0)
-	if *p.open {
-		target = 1
-	}
-	return p.toggled || p.progress != target
-}
 
 func (p collapsibleControl) Panel(fn func()) native.Element {
 	return disclosurePanel(p.c, "collapsible-panel", *p.open, p.progress, fn)

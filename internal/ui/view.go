@@ -197,7 +197,7 @@ func (a *App) sessionContent(c *native.Context, sidePanel bool, header func()) {
 		_, delegated := a.activeDelegation()
 		padding, showComposer = 12, !delegated
 	}
-	a.list.FollowEnd = a.history.messages == nil && !a.processScrollHold && a.edit == nil && a.editScrollHold == 0
+	a.list.FollowEnd = a.history.messages == nil && a.edit == nil && a.editScrollHold == 0
 	if a.editScrollHold > 0 {
 		a.editScrollHold--
 		c.Invalidate()

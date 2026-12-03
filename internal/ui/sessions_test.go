@@ -161,6 +161,66 @@ func TestSessionSwitchKeepsDraftReadingAndToolState(t *testing.T) {
 	}
 }
 
+func TestSessionSwitchKeepsFollowingBottom(t *testing.T) {
+	a := New(stubBackend{}, "test", t.TempDir(), nil)
+	a.sidebarOpen = false
+	first := a.session
+	reply := &app.Message{ID: "streaming", Role: "assistant", Text: strings.Repeat("已输出的正文。\n\n", 50)}
+	first.State.Messages = []*app.Message{reply}
+	tt := native.NewTester(a.view, 640, 480)
+	checkBottom := func() {
+		t.Helper()
+		if !first.list.AtEnd() || first.scroll.MaxY-first.scroll.Y > .5 {
+			t.Fatalf("scroll left the bottom: %g / %g", first.scroll.Y, first.scroll.MaxY)
+		}
+	}
+	checkBottom()
+	a.newSession(t.TempDir())
+	second := a.session
+	second.State.Messages = []*app.Message{{ID: "other", Role: "assistant", Text: "另一个会话"}}
+	tt.Frame()
+	reply.Text += strings.Repeat("切换页签期间收到的新输出。\n\n", 70)
+	a.selectSession(first)
+	tt.Frame()
+	checkBottom()
+	reply.Text += strings.Repeat("切回后收到的新输出。\n\n", 30)
+	tt.Frame()
+	checkBottom()
+}
+
+func TestConversationKeepsBottomWhenViewRemounts(t *testing.T) {
+	a := New(stubBackend{}, "test", t.TempDir(), nil)
+	a.sidebarOpen = false
+	reply := &app.Message{ID: "reply", Role: "assistant", Text: strings.Repeat("Previous output.\n\n", 70), Done: true}
+	a.State.Messages = []*app.Message{reply}
+	mount := 0
+	tt := native.NewTester(func(c *native.Context) {
+		native.Column(c.Key(mount)).Fill().Children(func() { a.view(c) })
+	}, 640, 480)
+	if !a.list.AtEnd() || a.scroll.Y <= 0 {
+		t.Fatal("expected an overflowing conversation at the bottom")
+	}
+	reply.Text += strings.Repeat("Output received off screen.\n\n", 70)
+	mount++
+	tt.Frame()
+	if !a.list.AtEnd() || a.scroll.MaxY-a.scroll.Y > .5 {
+		t.Fatalf("remount left the bottom: %g / %g", a.scroll.Y, a.scroll.MaxY)
+	}
+	tt.Scroll(300, 200, 0, -300)
+	readingY := a.scroll.Y
+	mount++
+	tt.Frame()
+	if a.list.AtEnd() || a.scroll.Y != readingY {
+		t.Fatalf("remount moved the reading position: %g -> %g", readingY, a.scroll.Y)
+	}
+	a.scroll.Y = 120
+	mount++
+	tt.Frame()
+	if a.list.AtEnd() || a.scroll.Y != 120 {
+		t.Fatalf("remount ignored the explicit offset: %g", a.scroll.Y)
+	}
+}
+
 func TestSidebarNewSessionWhileOtherTaskRuns(t *testing.T) {
 	a := New(stubBackend{}, "test", "/tmp/first", nil)
 	first := a.session

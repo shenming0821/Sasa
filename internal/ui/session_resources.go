@@ -143,8 +143,6 @@ func (s *session) discardReleasedHistory() {
 	s.expandedProcesses = nil
 	s.processProgress = nil
 	s.processHeights = nil
-	s.processScrollHold = false
-	s.disclosureMoving = false
 	s.readingContext = nil
 	s.list, s.scroll = native.ListState{}, native.ScrollState{}
 }

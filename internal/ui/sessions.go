@@ -64,8 +64,6 @@ type session struct {
 	expandedProcesses map[string]bool
 	processProgress   map[string]float32
 	processHeights    map[string]float32
-	processScrollHold bool
-	disclosureMoving  bool
 	changeSummaries   map[string]cachedChangeSummary
 	streamedMessages  map[string]bool
 	completion        inputCompletion
