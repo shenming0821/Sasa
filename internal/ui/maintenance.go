@@ -84,7 +84,7 @@ func (a *App) maintain(now time.Time) time.Duration {
 	if a.anyBusy() && a.win != nil {
 		a.win.Invalidate()
 	}
-	return a.maintenanceDelay(now)
+	return min(a.maintainBackgroundTerminals(now), a.maintenanceDelay(now))
 }
 
 func (a *App) maintenanceDelay(now time.Time) time.Duration {

@@ -167,7 +167,8 @@ func (a *App) sessionView(c *native.Context) {
 		a.list.ScrollToEnd()
 	}
 	a.session.wasThinking = thinking
-	native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
+	session := native.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background)
+	session.Children(func() {
 		a.fileExitNotice(c)
 		if pending := a.State.PendingInteractions(); len(pending) > 0 {
 			native.Row(c).FillWidth().Padding(6, padding).Gap(6).Children(func() {
@@ -239,6 +240,7 @@ func (a *App) sessionView(c *native.Context) {
 						a.reconcileIfNeeded()
 					}
 				}
+				a.backgroundTerminalsView(c.Key("background-terminals"), session.LayoutBounds().H)
 				a.composer(c)
 			})
 		})
