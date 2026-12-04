@@ -158,9 +158,23 @@ class Tasks:
     def reclaim(self, records, identity):
         commit = identity['sourceVersion']
         # Dirty candidates cannot prove which committed task content was shipped.
+        # A reused preview-task candidate records the pre-integration main HEAD as
+        # sourceVersion but builds the post-patch tree; accept it when the current
+        # main HEAD (which already contains the integrated task) matches the digest.
         if self.commit_digest(commit) != identity['sourceDigest']:
-            print('保留任务：发布候选包含未提交内容或文件权限差异，无法自动核验完整提交。')
-            return
+            main_head = text(self.main, 'rev-parse', 'HEAD')
+            if self.commit_digest(main_head) != identity['sourceDigest']:
+                print('保留任务：发布候选包含未提交内容或文件权限差异，无法自动核验完整提交。')
+                return
+            commit = main_head
+
+        def drop_branch(branch):
+            # -d refuses deletion unless the branch is merged into its upstream
+            # or HEAD; a task branch is always merged into main before reclaim.
+            result = git(self.main, 'branch', '-d', branch, check=False)
+            if result.returncode:
+                print(f'分支 {branch} 保留：{result.stderr.decode().strip()}')
+
         registered = {str(Path(w['worktree']).resolve()): w for w in self.worktrees()}
         for name, task in records.items():
             if task['state'] != 'integrated':
@@ -180,7 +194,8 @@ class Tasks:
                     if path.exists():
                         shutil.rmtree(path)
                     task.update(state='reclaimed', publishedBuild=identity['buildID'], reclaimedAt=now())
-                    print(f'已回收 {name}：{path}；分支 {task["branch"]} 保留。')
+                    print(f'已回收 {name}：{path}。')
+                    drop_branch(task['branch'])
                 if reason:
                     print(f'保留 {name}：{reason}')
                 continue
@@ -217,7 +232,8 @@ class Tasks:
                     print(f'保留 {name}：{stderr}')
                     continue
             task.update(state='reclaimed', publishedBuild=identity['buildID'], reclaimedAt=now())
-            print(f'已回收 {name}：{path}；分支 {task["branch"]} 保留。')
+            print(f'已回收 {name}：{path}。')
+            drop_branch(task['branch'])
 
     def cleanup(self):
         self.require_main()
@@ -229,6 +245,39 @@ class Tasks:
                 self.reclaim(records, identity)
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
                 print(f'任务回收暂缓：{error}', file=sys.stderr)
+
+    def abandon(self, name, force=False):
+        """Drop an unfinished or superseded task: remove the worktree, delete
+        its branch and record the abandonment. Uncommitted content requires
+        --force so an accidental invocation cannot silently discard work."""
+        self.require_main()
+        with self.locked() as records:
+            task = records.get(name)
+            if task is None:
+                raise RuntimeError(f'任务未登记：{name}')
+            if task['state'] in ('reclaimed', 'abandoned'):
+                raise RuntimeError(f'任务已{task["state"]}，无需重复操作。')
+            path = Path(task['path'])
+            if path.exists():
+                if git(path, 'status', '--porcelain', '--untracked-files=all').stdout and not force:
+                    raise RuntimeError('任务目录仍有未提交或未跟踪内容；确认放弃后加 --force。')
+                subprocess.run(['chmod', '-R', 'u+w', str(path)], check=False)
+                result = git(self.main, 'worktree', 'remove', '--force', str(path), check=False)
+                if result.returncode:
+                    stderr = result.stderr.decode().strip()
+                    if 'is not a working tree' in stderr and not (path / '.git').exists():
+                        shutil.rmtree(path)
+                        git(self.main, 'worktree', 'prune')
+                    else:
+                        raise RuntimeError(f'移除 worktree 失败：{stderr}')
+            branch = task['branch']
+            # The branch may carry commits that were never integrated; abandoned
+            # tasks are dropped by definition, so use -D rather than -d.
+            result = git(self.main, 'branch', '-D', branch, check=False)
+            if result.returncode:
+                print(f'分支 {branch} 删除失败：{result.stderr.decode().strip()}')
+            task.update(state='abandoned', abandonedAt=now())
+            print(f'已废弃 {name}：{path}。')
 
     def listing(self):
         with self.locked() as records:
@@ -245,6 +294,9 @@ def main():
         commands.add_parser(command).add_argument('name')
     for command in ('list', 'cleanup', 'require-main'):
         commands.add_parser(command)
+    abandon = commands.add_parser('abandon')
+    abandon.add_argument('name')
+    abandon.add_argument('--force', action='store_true')
     # Match promotion's parser, including its supported flag abbreviations.
     promotion = commands.add_parser('after-promote')
     promotion.add_argument('build_id')
@@ -258,6 +310,8 @@ def main():
         tasks.create(args.name)
     elif args.command == 'integrated':
         tasks.integrated(args.name)
+    elif args.command == 'abandon':
+        tasks.abandon(args.name, force=args.force)
     elif args.command == 'list':
         tasks.listing()
     elif args.command == 'require-main':

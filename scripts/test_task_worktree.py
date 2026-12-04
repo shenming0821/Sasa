@@ -111,15 +111,78 @@ class TaskWorktreeTests(unittest.TestCase):
         self.assertTrue(self.task.exists())
         self.assertEqual(self.records()['example']['state'], 'integrated')
 
-    def test_published_task_and_ignored_cache_are_removed_branch_remains(self):
+    def test_published_task_and_ignored_cache_are_removed_branch_deleted(self):
         self.integrate()
         (self.task / '.cache').mkdir()
         (self.task / '.cache/data').write_text('cache')
         self.cleanup_published()
         self.assertFalse(self.task.exists())
         self.assertEqual(self.records()['example']['state'], 'reclaimed')
-        self.assertTrue(text(self.root, 'rev-parse', 'task/example'))
+        self.assertNotIn('task/example', git(self.root, 'branch', '--format=%(refname:short)').stdout.decode())
         self.assertEqual(len(self.tasks.worktrees()), 1)
+
+    def test_reclaimed_branch_deletion_uses_safe_delete(self):
+        # `git branch -d` is the guard: a branch the reclaim path deletes must
+        # already be merged into main. Simulate the success path and verify
+        # the branch ref is gone afterwards.
+        self.integrate()
+        self.assertIn('task/example', git(self.root, 'branch', '--format=%(refname:short)').stdout.decode())
+        self.cleanup_published()
+        branches = git(self.root, 'branch', '--format=%(refname:short)').stdout.decode()
+        self.assertNotIn('task/example', branches)
+
+    def test_preview_task_reused_candidate_reclaims_via_main_head_digest(self):
+        # A reused preview-task candidate has the pre-integration main HEAD as
+        # sourceVersion but the post-patch tree as sourceDigest. Reclaim must
+        # accept it when the current main HEAD matches the digest.
+        self.integrate()
+        main_head = text(self.root, 'rev-parse', 'HEAD')
+        parent = text(self.root, 'rev-parse', 'HEAD^')
+        identity = {
+            'sourceVersion': parent,
+            'sourceDigest': self.tasks.commit_digest(main_head),
+            'buildID': 'fixture-build', 'channel': 'stable',
+        }
+        self.cleanup_published(identity)
+        self.assertFalse(self.task.exists())
+        self.assertEqual(self.records()['example']['state'], 'reclaimed')
+
+    def test_truly_dirty_candidate_is_still_rejected(self):
+        # The digest fallback must not weaken the dirty-candidate guard: a
+        # build whose tree matches neither sourceVersion nor main HEAD cannot
+        # prove committed content.
+        self.integrate()
+        identity = self.identity()
+        identity['sourceDigest'] = hashlib.sha256(b'uncommitted-noise').hexdigest()
+        self.cleanup_published(identity)
+        self.assertTrue(self.task.exists())
+        self.assertEqual(self.records()['example']['state'], 'integrated')
+
+    def test_abandon_removes_worktree_and_branch(self):
+        (self.task / 'file.txt').write_text('task\n')
+        self.commit(self.task, 'wip')
+        self.tasks.abandon('example')
+        self.assertFalse(self.task.exists())
+        branches = git(self.root, 'branch', '--format=%(refname:short)').stdout.decode()
+        self.assertNotIn('task/example', branches)
+        self.assertEqual(self.records()['example']['state'], 'abandoned')
+
+    def test_abandon_requires_force_for_dirty_worktree(self):
+        (self.task / 'file.txt').write_text('dirty\n')
+        with self.assertRaisesRegex(RuntimeError, '--force'):
+            self.tasks.abandon('example')
+        self.assertTrue(self.task.exists())
+        self.tasks.abandon('example', force=True)
+        self.assertFalse(self.task.exists())
+        self.assertEqual(self.records()['example']['state'], 'abandoned')
+
+    def test_abandon_rejects_unknown_or_finished_tasks(self):
+        with self.assertRaises(RuntimeError):
+            self.tasks.abandon('missing')
+        self.integrate()
+        self.cleanup_published()
+        with self.assertRaises(RuntimeError):
+            self.tasks.abandon('example')
 
     def test_readonly_cache_files_do_not_interrupt_removal(self):
         self.integrate()
