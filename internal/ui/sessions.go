@@ -23,8 +23,7 @@ type session struct {
 	messageEditing
 	conversationCache
 	conversationNavigation
-	backgroundTerminalPanel terminalPanelState
-	history                 conversationHistory
+	history conversationHistory
 
 	kind              agent.AgentKind
 	runtimeKey        string

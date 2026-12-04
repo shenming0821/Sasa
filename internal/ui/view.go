@@ -239,7 +239,6 @@ func (a *App) sessionView(c *native.Context) {
 						a.reconcileIfNeeded()
 					}
 				}
-				a.backgroundTerminalsView(c.Key("background-terminals"))
 				a.composer(c)
 			})
 		})
