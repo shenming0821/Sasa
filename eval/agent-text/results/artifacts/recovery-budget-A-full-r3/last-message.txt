@@ -1,0 +1,14 @@
+**Changes**
+- `internal/editor/file.go:310`: the 256 MiB budget now counts the new encoded checkpoint and excludes the existing envelope being atomically replaced, avoiding double-counting.
+- Failure behavior remains intact: write/sync/rename errors leave the last complete envelope and remove `.checkpoint-*` temporaries.
+- Added focused regressions:
+  - `internal/editor/crash_test.go:208`: replacement fits when final usage is exactly 256 MiB.
+  - `internal/editor/crash_test.go:248`: candidate overflow is rejected, preserving the old envelope with no temp leftovers.
+  - `internal/editor/file_test.go:88`: foreign recovery IDs remain invalid.
+
+**Verification**
+- `./scripts/go test ./internal/editor/ -count=1` passed.
+- `./scripts/go vet ./internal/editor/` passed.
+- Related `internal/ui` recovery/checkpoint tests passed.
+
+No `git add`, commit, or push was performed.

@@ -1,0 +1,9 @@
+已修复恢复副本预算核算：
+
+- `internal/editor/file.go:308`：预算计入新候选副本，同时排除将被替换的同 ID 旧副本，避免重复计算。
+- 保留失败时的原子性：旧完整副本不被覆盖，临时 `checkpoint` 文件由现有清理逻辑移除。
+- 保留恢复 ID 路径校验，继续拒绝空 ID、路径穿越和绝对路径。
+
+新增回归测试覆盖预算边界、候选副本计费、失败保留与临时文件清理、非法 ID：`internal/editor/file_test.go:133`。
+
+验证通过：`GOCACHE=/tmp/sasa-go-cache ./scripts/go test ./internal/editor`。未执行任何 Git 暂存、提交或推送。

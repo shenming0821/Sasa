@@ -1,0 +1,13 @@
+已修复 `internal/editor/file.go` 的恢复副本配额计算，并补充回归测试。
+
+- 预算统计现在包含待写入的替换副本，但跳过同 ID 的现有 `.json`，避免重复计数。
+- 超出预算或写入失败时，旧的完整恢复副本保持不变，临时文件仍会被清理。
+- `r.ID` 的 basename 校验保持不变，继续拒绝包含路径的非法恢复 ID。
+- 新增测试覆盖“精确预算下替换成功”和“替换副本超出预算被拒绝且保留旧副本”。
+
+验证通过：
+
+- `./scripts/go test -count=1 ./internal/editor`
+- `./scripts/go vet ./internal/editor`
+
+修改文件：`internal/editor/file.go:24`、`internal/editor/file_test.go:133`。未执行任何 git 暂存、提交或推送。

@@ -1,0 +1,147 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -285,7 +285,7 @@ func diskRecoveryOperations() recoveryOperations {
+ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	recoveryMu.Lock()
+ 	defer recoveryMu.Unlock()
+-	if r.ID == "" || filepath.Base(r.ID) != r.ID {
++	if r.ID == "" || filepath.Base(r.ID) != r.ID || r.ID != RecoveryID(r.Workspace, r.Path) {
+ 		return errors.New("无效恢复 ID")
+ 	}
+ 	r.Hash = digest([]byte(r.Text))
+@@ -305,8 +305,12 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	target := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == target {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -2,6 +2,7 @@ package editor
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"os"
+ 	"path/filepath"
+@@ -129,6 +130,110 @@ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryBudgetCountsReplacementWithoutDoubleCountingOldCheckpoint(t *testing.T) {
++	const budget = int64(256 << 20)
++	root := t.TempDir()
++	path := filepath.Join(root, "document.txt")
++	if err := os.WriteFile(path, []byte("original\n"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	base, err := Read(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := filepath.Join(root, "recovery")
++	id := RecoveryID(root, path)
++	previous := Recovery{ID: id, Workspace: root, Path: path, Base: base, Text: "previous\n"}
++	if err := WriteRecovery(dir, previous); err != nil {
++		t.Fatal(err)
++	}
++	envelopeSize := func(r Recovery) int64 {
++		r.Hash = digest([]byte(r.Text))
++		r.DiskText = r.Base.Text
++		r.Base.Text = ""
++		raw, err := json.Marshal(r)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return int64(len(raw))
++	}
++	padding := filepath.Join(dir, "padding")
++	f, err := os.Create(padding)
++	if err != nil {
++		t.Fatal(err)
++	}
++	latest := Recovery{ID: id, Workspace: root, Path: path, Base: base, Text: "latest\n"}
++	if err := f.Truncate(budget - envelopeSize(latest)); err != nil {
++		f.Close()
++		t.Fatal(err)
++	}
++	if err := f.Close(); err != nil {
++		t.Fatal(err)
++	}
++	// The old envelope is replaced, so only the candidate and unrelated files
++	// may consume the budget.
++	if err := WriteRecovery(dir, latest); err != nil {
++		t.Fatalf("replacement rejected despite fitting the budget: %v", err)
++	}
++	records, err := Recoveries(dir)
++	if err != nil || len(records) != 1 || records[0].Text != latest.Text {
++		t.Fatalf("replacement not recoverable: %v, %#v", err, records)
++	}
++
++	blocked := Recovery{ID: id, Workspace: root, Path: path, Base: base, Text: "blocked\n"}
++	f, err = os.OpenFile(padding, os.O_WRONLY, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := f.Truncate(budget - envelopeSize(blocked) + 1); err != nil {
++		f.Close()
++		t.Fatal(err)
++	}
++	if err := f.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if err := WriteRecovery(dir, blocked); err == nil {
++		t.Fatal("candidate exceeding the budget was accepted")
++	}
++	records, err = Recoveries(dir)
++	if err != nil || len(records) != 1 || records[0].Text != latest.Text {
++		t.Fatalf("failed checkpoint lost the last complete envelope: %v, %#v", err, records)
++	}
++	leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*"))
++	if err != nil || len(leftovers) != 0 {
++		t.Fatal("failed checkpoint left temporary files", leftovers, err)
++	}
++}
++
++func TestWriteRecoveryRejectsForeignIDs(t *testing.T) {
++	root := t.TempDir()
++	path := filepath.Join(root, "document.txt")
++	if err := os.WriteFile(path, []byte("original\n"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	dir := filepath.Join(root, "recovery")
++	foreign := []string{
++		"",
++		"..",
++		"../escape",
++		"nested/id",
++		RecoveryID(root, filepath.Join(root, "other.txt")),
++	}
++	for _, id := range foreign {
++		r := Recovery{ID: id, Workspace: root, Path: path, Text: "draft\n"}
++		if err := WriteRecovery(dir, r); err == nil {
++			t.Fatalf("foreign recovery ID %q was accepted", id)
++		}
++	}
++	entries, err := os.ReadDir(dir)
++	if err != nil && !errors.Is(err, os.ErrNotExist) {
++		t.Fatal(err)
++	}
++	if len(entries) != 0 {
++		t.Fatalf("foreign recovery IDs created entries: %v", entries)
++	}
++}
++
+ func TestSaveDetectsSameSizeSameTimestampExternalEdit(t *testing.T) {
+ 	path := filepath.Join(t.TempDir(), "file")
+ 	if err := os.WriteFile(path, []byte("base"), 0600); err != nil {

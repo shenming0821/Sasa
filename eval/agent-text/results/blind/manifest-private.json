@@ -1,0 +1,128 @@
+[
+  {
+    "label": "0e49a08653c6",
+    "runID": "catalog-fsync-A-full-r1",
+    "task": "catalog-fsync",
+    "condition": "A-full",
+    "replicate": 1
+  },
+  {
+    "label": "57b5219a71d2",
+    "runID": "catalog-fsync-A-full-r2",
+    "task": "catalog-fsync",
+    "condition": "A-full",
+    "replicate": 2
+  },
+  {
+    "label": "9ee67cb3ba8d",
+    "runID": "catalog-fsync-A-full-r3",
+    "task": "catalog-fsync",
+    "condition": "A-full",
+    "replicate": 3
+  },
+  {
+    "label": "527e3c3fb977",
+    "runID": "catalog-fsync-B-domain-r1",
+    "task": "catalog-fsync",
+    "condition": "B-domain",
+    "replicate": 1
+  },
+  {
+    "label": "aaf5d563f544",
+    "runID": "catalog-fsync-B-domain-r2",
+    "task": "catalog-fsync",
+    "condition": "B-domain",
+    "replicate": 2
+  },
+  {
+    "label": "fe7bb23a765c",
+    "runID": "catalog-fsync-B-domain-r3",
+    "task": "catalog-fsync",
+    "condition": "B-domain",
+    "replicate": 3
+  },
+  {
+    "label": "498f62f1d3dd",
+    "runID": "catalog-fsync-C-minimal-r1",
+    "task": "catalog-fsync",
+    "condition": "C-minimal",
+    "replicate": 1
+  },
+  {
+    "label": "455eadcbc030",
+    "runID": "catalog-fsync-C-minimal-r2",
+    "task": "catalog-fsync",
+    "condition": "C-minimal",
+    "replicate": 2
+  },
+  {
+    "label": "26b78f58d55a",
+    "runID": "catalog-fsync-C-minimal-r3",
+    "task": "catalog-fsync",
+    "condition": "C-minimal",
+    "replicate": 3
+  },
+  {
+    "label": "664b31dbe244",
+    "runID": "recovery-budget-A-full-r1",
+    "task": "recovery-budget",
+    "condition": "A-full",
+    "replicate": 1
+  },
+  {
+    "label": "1aece43f6bf8",
+    "runID": "recovery-budget-A-full-r2",
+    "task": "recovery-budget",
+    "condition": "A-full",
+    "replicate": 2
+  },
+  {
+    "label": "192b6993e4fd",
+    "runID": "recovery-budget-A-full-r3",
+    "task": "recovery-budget",
+    "condition": "A-full",
+    "replicate": 3
+  },
+  {
+    "label": "d728e8f75636",
+    "runID": "recovery-budget-B-domain-r1",
+    "task": "recovery-budget",
+    "condition": "B-domain",
+    "replicate": 1
+  },
+  {
+    "label": "e9e3503a10cb",
+    "runID": "recovery-budget-B-domain-r2",
+    "task": "recovery-budget",
+    "condition": "B-domain",
+    "replicate": 2
+  },
+  {
+    "label": "ec54768bd40a",
+    "runID": "recovery-budget-B-domain-r3",
+    "task": "recovery-budget",
+    "condition": "B-domain",
+    "replicate": 3
+  },
+  {
+    "label": "ade8a51fb861",
+    "runID": "recovery-budget-C-minimal-r1",
+    "task": "recovery-budget",
+    "condition": "C-minimal",
+    "replicate": 1
+  },
+  {
+    "label": "768a016578c3",
+    "runID": "recovery-budget-C-minimal-r2",
+    "task": "recovery-budget",
+    "condition": "C-minimal",
+    "replicate": 2
+  },
+  {
+    "label": "892b21b8eb32",
+    "runID": "recovery-budget-C-minimal-r3",
+    "task": "recovery-budget",
+    "condition": "C-minimal",
+    "replicate": 3
+  }
+]

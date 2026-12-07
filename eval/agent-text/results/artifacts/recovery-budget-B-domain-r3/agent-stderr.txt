@@ -1,0 +1,8 @@
+Reading additional input from stdin...
+2026-12-04T14:49:29.928995Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/sasa-ablation-9ebee8626744/internal/editor/file_test.go:
+	if got, err = Recoveries(dir); err != nil || len(got) != 1 || got[0].Text != next.Text {
+		t.Fatal("completed replacement was not recoverable", got, err)
+	}
+}
+
+func TestSaveDetectsSameSizeSameTimestampExternalEdit(t *testing.T) {

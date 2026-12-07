@@ -1,0 +1,7 @@
+已完成。
+
+- `internal/editor/file.go:308`：预算统计跳过即将被原子替换的 `ID.json`，再加入 `len(raw)` 作为候选大小，避免旧检查点与新候选重复计数；其他文件仍计入 256 MiB。
+- `internal/editor/recovery_budget_test.go`：新增回归测试，覆盖替换不重复计数、候选仍受预算限制、外部恢复 ID 被拒绝，以及 rename 失败时保留旧 envelope 并清理 `.checkpoint-*`。
+- 未改动恢复 ID 路径校验和临时文件清理流程。
+
+未运行测试：当前环境没有 `go` 命令。未执行 `git add/commit/push`。

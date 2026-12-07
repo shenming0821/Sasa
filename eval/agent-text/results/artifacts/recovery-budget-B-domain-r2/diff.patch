@@ -1,0 +1,116 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -305,8 +305,12 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	replaced := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == replaced {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"os"
+ 	"path/filepath"
++	"strings"
+ 	"testing"
+ )
+ 
+@@ -129,6 +130,88 @@ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryBudgetReplacesCheckpointWithoutDoubleCounting(t *testing.T) {
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "previous\n", Version: 1}
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(filepath.Join(dir, r.ID+".json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	quota, err := os.Create(filepath.Join(dir, "capacity-fixture"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := quota.Truncate(256<<20 - info.Size()); err != nil {
++		quota.Close()
++		t.Fatal(err)
++	}
++	if err := quota.Close(); err != nil {
++		t.Fatal(err)
++	}
++	next := r
++	next.Text = "replaced\n"
++	if err := WriteRecovery(dir, next); err != nil {
++		t.Fatalf("replacing a checkpoint counted its old envelope twice: %v", err)
++	}
++	got, err := Recoveries(dir)
++	if err != nil || len(got) != 1 || got[0].Text != next.Text {
++		t.Fatalf("replacement was not recoverable: %v, %#v", err, got)
++	}
++}
++
++func TestRecoveryBudgetIncludesReplacementCandidate(t *testing.T) {
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "previous\n", Version: 1}
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(filepath.Join(dir, r.ID+".json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	quota, err := os.Create(filepath.Join(dir, "capacity-fixture"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := quota.Truncate(256<<20 - info.Size()); err != nil {
++		quota.Close()
++		t.Fatal(err)
++	}
++	if err := quota.Close(); err != nil {
++		t.Fatal(err)
++	}
++	next := r
++	next.Text = strings.Repeat("x", 1024)
++	if err := WriteRecovery(dir, next); err == nil {
++		t.Fatal("oversized replacement candidate was not charged to the budget")
++	}
++	got, err := Recoveries(dir)
++	if err != nil || len(got) != 1 || got[0].Text != r.Text {
++		t.Fatalf("failed replacement lost the last complete envelope: %v, %#v", err, got)
++	}
++	leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*"))
++	if err != nil || len(leftovers) != 0 {
++		t.Fatal("failed replacement left temporary files", leftovers, err)
++	}
++}
++
++func TestRecoveryRejectsForeignIDs(t *testing.T) {
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "draft"}
++	for _, id := range []string{"", "../escape", "nested/" + r.ID, "/" + r.ID} {
++		r.ID = id
++		if err := WriteRecovery(dir, r); err == nil {
++			t.Fatalf("unsafe recovery ID accepted: %q", id)
++		}
++		if err := RemoveRecovery(dir, id); err == nil {
++			t.Fatalf("unsafe removal ID accepted: %q", id)
++		}
++	}
++}
++
+ func TestSaveDetectsSameSizeSameTimestampExternalEdit(t *testing.T) {
+ 	path := filepath.Join(t.TempDir(), "file")
+ 	if err := os.WriteFile(path, []byte("base"), 0600); err != nil {

@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "./scripts/go",
+    "test",
+    "./internal/storage",
+    "-run",
+    "TestAblation",
+    "-count=1",
+    "-v"
+  ],
+  "cwd": "/var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/sasa-ablation-f55054c5f88b",
+  "returncode": 1,
+  "stdout": "=== RUN   TestAblationCatalogWriteFailurePreservesCompleteEntry\n--- PASS: TestAblationCatalogWriteFailurePreservesCompleteEntry (0.03s)\n=== RUN   TestAblationCatalogDurabilityBoundaries\n    ablation_probe_test.go:58: directory is never synced after rename\n--- FAIL: TestAblationCatalogDurabilityBoundaries (0.00s)\nFAIL\nFAIL\tgithub.com/shenming0821/Sasa/internal/storage\t0.506s\nFAIL\n",
+  "stderr": "",
+  "seconds": 0.937
+}

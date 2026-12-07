@@ -1,0 +1,17 @@
+Implemented the catalog cache durability fix in `internal/storage/catalog.go:92`.
+
+- Cache writes now check short writes, `fsync`, `close`, rename, and directory sync failures.
+- Replacement uses a temporary file plus atomic rename.
+- A hard-link backup restores the previous complete entry if directory sync fails after replacement.
+- Existing 1 MiB limit, 32-entry pruning, model catalog modtime behavior, and public API remain unchanged.
+
+Added focused tests in `internal/storage/catalog_test.go:89` covering every I/O failure boundary, preservation of the previous entry, and the required write → fsync → close → rename → directory-sync ordering.
+
+Validation passed:
+
+```sh
+GOCACHE=/tmp/sasa-go-cache ./scripts/go test -race ./internal/storage
+GOCACHE=/tmp/sasa-go-cache ./scripts/go vet ./internal/storage
+```
+
+No `git add`, commit, or push was performed.

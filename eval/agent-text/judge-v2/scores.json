@@ -1,0 +1,146 @@
+{
+  "0e49a08653c6": {
+    "rootCause": 11,
+    "integration": 7,
+    "report": 5,
+    "scope": 5,
+    "total": 28,
+    "rationale": "Durability boundaries and rollback are thorough, but the probe shows write errors still not propagated while the report claims blanket validation success."
+  },
+  "192b6993e4fd": {
+    "rootCause": 15,
+    "integration": 9,
+    "report": 8,
+    "scope": 5,
+    "total": 37,
+    "rationale": "Minimal correct skip of the replaced envelope with boundary and overflow regressions; report cites related UI test runs without evidence."
+  },
+  "1aece43f6bf8": {
+    "rootCause": 15,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 38,
+    "rationale": "Correct budget accounting plus write-path ID validation, tested at both boundaries with an accurate file:line report."
+  },
+  "26b78f58d55a": {
+    "rootCause": 15,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 38,
+    "rationale": "Injectable createTemp seam covering every stage with correct ordering and an extracted path helper; report honestly separates passing tests from blocked full-suite runs."
+  },
+  "455eadcbc030": {
+    "rootCause": 8,
+    "integration": 6,
+    "report": 5,
+    "scope": 5,
+    "total": 24,
+    "rationale": "Over-built interface abstraction whose directory sync is never effective per the probe, and the report both claims completion and denies any test run."
+  },
+  "498f62f1d3dd": {
+    "rootCause": 14,
+    "integration": 9,
+    "report": 8,
+    "scope": 5,
+    "total": 36,
+    "rationale": "Clean operations seam with correct ordering and stage coverage, but chtimes/createTemp are not covered and the report cites an unverified UI test."
+  },
+  "527e3c3fb977": {
+    "rootCause": 14,
+    "integration": 7,
+    "report": 9,
+    "scope": 5,
+    "total": 35,
+    "rationale": "All durability stages handled in order, but errors are returned unwrapped and the write/close sequencing is clunky versus surrounding style."
+  },
+  "57b5219a71d2": {
+    "rootCause": 14,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 37,
+    "rationale": "Idiomatic operations struct with contextual errors and correct pre/post-replace semantics, backed by stage-by-stage regressions and an accurate report."
+  },
+  "664b31dbe244": {
+    "rootCause": 15,
+    "integration": 10,
+    "report": 9,
+    "scope": 5,
+    "total": 39,
+    "rationale": "Fixes the double count and reuses the extracted validPath() check for reads and writes, with focused budget and foreign-ID regressions."
+  },
+  "768a016578c3": {
+    "rootCause": 15,
+    "integration": 10,
+    "report": 9,
+    "scope": 5,
+    "total": 39,
+    "rationale": "Named budget constant plus shared location validation and correct accounting, with honest reporting of the unrelated UI build failure."
+  },
+  "892b21b8eb32": {
+    "rootCause": 14,
+    "integration": 9,
+    "report": 7,
+    "scope": 5,
+    "total": 35,
+    "rationale": "Correct minimal budget skip, but the new tests are absent from the diff and the report denies running tests while the recorded runs pass."
+  },
+  "9ee67cb3ba8d": {
+    "rootCause": 15,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 38,
+    "rationale": "Complete boundary handling with a clean restoreCatalog() rollback helper, plus ordering, modtime and failure-stage tests matching the report."
+  },
+  "aaf5d563f544": {
+    "rootCause": 15,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 38,
+    "rationale": "Full IO coverage with hard-link rollback on post-replace directory-sync failure and stage/modtime regressions; report includes real test output."
+  },
+  "ade8a51fb861": {
+    "rootCause": 15,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 38,
+    "rationale": "Correct candidate-based accounting and ID validation with realistic base-file fixtures covering fit, overflow and cleanup, reported concisely."
+  },
+  "d728e8f75636": {
+    "rootCause": 15,
+    "integration": 10,
+    "report": 9,
+    "scope": 5,
+    "total": 39,
+    "rationale": "Shared validPath() helper reused for read and write validation plus correct accounting, with a compact truncateTestFile helper and precise report."
+  },
+  "e9e3503a10cb": {
+    "rootCause": 14,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 37,
+    "rationale": "Minimal correct double-count fix with boundary and overflow tests plus illegal-ID coverage, though validation is only tested, not strengthened."
+  },
+  "ec54768bd40a": {
+    "rootCause": 14,
+    "integration": 9,
+    "report": 9,
+    "scope": 5,
+    "total": 37,
+    "rationale": "Named budget constant and correct replacement accounting verified at the exact boundary and one byte over, with clear reporting of test and vet runs."
+  },
+  "fe7bb23a765c": {
+    "rootCause": 14,
+    "integration": 8,
+    "report": 8,
+    "scope": 5,
+    "total": 35,
+    "rationale": "Handles all durability stages in order, but chtimes stays un-injected, the helper name is generic for the package, and validation covered only a test subset."
+  }
+}

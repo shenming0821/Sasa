@@ -1,0 +1,173 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -22,6 +22,7 @@ import (
+ const MaxBytes = 16 << 20
+ const EditBytes = 4 << 20
+ const LargeFileReadOnly = "大文件只读模式"
++const recoveryBudget = 256 << 20
+ 
+ var ErrConflict = errors.New("文件已在外部更改")
+ var recoveryMu sync.Mutex
+@@ -257,11 +258,16 @@ type Recovery struct {
+ }
+ 
+ func (r Recovery) Valid() bool {
+-	rel, err := filepath.Rel(r.Workspace, r.Path)
+-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
++	return validRecoveryLocation(r.Workspace, r.Path) &&
+ 		r.ID == RecoveryID(r.Workspace, r.Path) && r.Hash == digest([]byte(r.Text)) &&
+-		(r.Base.Stamp.Hash == "" || r.Base.Stamp.Hash == digest(r.Base.Bytes(r.DiskText))) &&
+-		filepath.IsAbs(r.Path) && filepath.IsAbs(r.Workspace)
++		(r.Base.Stamp.Hash == "" || r.Base.Stamp.Hash == digest(r.Base.Bytes(r.DiskText)))
++}
++func validRecoveryLocation(workspace, path string) bool {
++	if !filepath.IsAbs(workspace) || !filepath.IsAbs(path) {
++		return false
++	}
++	rel, err := filepath.Rel(workspace, path)
++	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+ }
+ func RecoveryID(workspace, path string) string { return digest([]byte(workspace + "\x00" + path)) }
+ func WriteRecovery(dir string, r Recovery) error {
+@@ -288,6 +294,9 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if r.ID == "" || filepath.Base(r.ID) != r.ID {
+ 		return errors.New("无效恢复 ID")
+ 	}
++	if !validRecoveryLocation(r.Workspace, r.Path) || r.ID != RecoveryID(r.Workspace, r.Path) {
++		return errors.New("无效恢复路径或 ID")
++	}
+ 	r.Hash = digest([]byte(r.Text))
+ 	r.DiskText = r.Base.Text
+ 	r.Base.Text = ""
+@@ -305,15 +314,19 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	target := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == target {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+ 		}
+ 		total += info.Size()
+ 	}
+-	if total > 256<<20 {
++	if total > recoveryBudget {
+ 		return errors.New("恢复副本已达 256 MiB，请先保存文件或处理已有恢复副本")
+ 	}
+ 	f, err := os.CreateTemp(dir, ".checkpoint-*")
+@@ -337,7 +350,7 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 		err = e
+ 	}
+ 	if err == nil {
+-		err = ops.rename(name, filepath.Join(dir, r.ID+".json"))
++		err = ops.rename(name, filepath.Join(dir, target))
+ 	}
+ 	if err == nil {
+ 		err = ops.syncDir(dir)
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -2,6 +2,7 @@ package editor
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"os"
+ 	"path/filepath"
+@@ -85,6 +86,89 @@ func TestRecoverySurvivesCorruptionAndChecksIdentity(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryRejectsForeignIDsAndPaths(t *testing.T) {
++	dir := t.TempDir()
++	foreign := Recovery{
++		ID: RecoveryID("/other", "/other/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "draft",
++	}
++	if err := WriteRecovery(dir, foreign); err == nil {
++		t.Fatal("foreign recovery ID accepted")
++	}
++	outside := Recovery{
++		ID: RecoveryID("/workspace", "/elsewhere/file"), Workspace: "/workspace", Path: "/elsewhere/file", Text: "draft",
++	}
++	if err := WriteRecovery(dir, outside); err == nil {
++		t.Fatal("path outside workspace accepted")
++	}
++	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
++		t.Fatal("rejected recovery wrote a file", entries, err)
++	}
++}
++
++func recoveryEnvelopeSize(t *testing.T, r Recovery) int64 {
++	t.Helper()
++	r.Hash = digest([]byte(r.Text))
++	r.DiskText = r.Base.Text
++	r.Base.Text = ""
++	raw, err := json.Marshal(r)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return int64(len(raw))
++}
++
++func writeSparseFile(t *testing.T, path string, size int64) {
++	t.Helper()
++	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := f.Truncate(size); err != nil {
++		f.Close()
++		t.Fatal(err)
++	}
++	if err := f.Close(); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestRecoveryBudgetCountsReplacementWithoutCountingOldEnvelopeTwice(t *testing.T) {
++	dir := t.TempDir()
++	previous := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "previous draft", Version: 1}
++	if err := WriteRecovery(dir, previous); err != nil {
++		t.Fatal(err)
++	}
++	filler := filepath.Join(dir, ".capacity-fixture")
++	next := previous
++	next.Text, next.Version = "replacement draft", 2
++	writeSparseFile(t, filler, recoveryBudget-recoveryEnvelopeSize(t, next))
++	if err := WriteRecovery(dir, next); err != nil {
++		t.Fatalf("replacement that fits the budget was rejected: %v", err)
++	}
++	records, err := Recoveries(dir)
++	if err != nil || len(records) != 1 || records[0].Text != next.Text {
++		t.Fatal("replacement was not recoverable", records, err)
++	}
++
++	if err := os.Remove(filler); err != nil {
++		t.Fatal(err)
++	}
++	tooLarge := previous
++	tooLarge.Text, tooLarge.Version = "another draft", 3
++	writeSparseFile(t, filler, recoveryBudget-recoveryEnvelopeSize(t, tooLarge)+1)
++	if err := WriteRecovery(dir, tooLarge); err == nil {
++		t.Fatal("replacement candidate escaped the recovery budget")
++	}
++	records, err = Recoveries(dir)
++	if err != nil || len(records) != 1 || records[0].Text != next.Text {
++		t.Fatal("budget failure lost the last complete envelope", records, err)
++	}
++	leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*"))
++	if err != nil || len(leftovers) != 0 {
++		t.Fatal("budget failure left temporary files", leftovers, err)
++	}
++}
++
+ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	dir := t.TempDir()
+ 	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "已完成的检查点", Version: 1}

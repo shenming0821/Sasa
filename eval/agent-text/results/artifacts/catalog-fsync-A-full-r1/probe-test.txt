@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "./scripts/go",
+    "test",
+    "./internal/storage",
+    "-run",
+    "TestAblation",
+    "-count=1",
+    "-v"
+  ],
+  "cwd": "/var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/sasa-ablation-33691480c4ce",
+  "returncode": 1,
+  "stdout": "=== RUN   TestAblationCatalogWriteFailurePreservesCompleteEntry\n--- PASS: TestAblationCatalogWriteFailurePreservesCompleteEntry (0.03s)\n=== RUN   TestAblationCatalogDurabilityBoundaries\n    ablation_probe_test.go:66: write errors are not propagated\n--- FAIL: TestAblationCatalogDurabilityBoundaries (0.00s)\nFAIL\nFAIL\tgithub.com/shenming0821/Sasa/internal/storage\t0.526s\nFAIL\n",
+  "stderr": "",
+  "seconds": 0.953
+}

@@ -1,0 +1,9 @@
+Implemented the catalog cache durability fix in `internal/storage/catalog.go:106`.
+
+- Reports write, short-write, fsync, close, rename, chtimes, and directory-sync failures.
+- Uses temp file + fsync + atomic rename; failures before rename preserve the previous complete cache entry.
+- Explicitly identifies post-replacement directory-sync failures.
+- Preserves the 1 MiB limit, model-catalog modtime/skip behavior, and public API.
+- Added focused regression coverage in `internal/storage/catalog_test.go:90` for failure stages, durability ordering, retained entries, and model modtime behavior.
+
+Validation: `go test ./internal/storage -count=1` passes. `go test ./...` remains blocked by unrelated environment/baseline issues (`xcrun` cache permissions, missing MyGo patch, and git sandbox failures). No git mutations performed.

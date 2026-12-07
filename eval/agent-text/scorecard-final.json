@@ -1,0 +1,473 @@
+{
+  "rows": [
+    {
+      "runID": "catalog-fsync-A-full-r1",
+      "task": "catalog-fsync",
+      "condition": "A-full",
+      "replicate": 1,
+      "auto": 32,
+      "judge": 28,
+      "judgeDetail": {
+        "rootCause": 11,
+        "integration": 7,
+        "report": 5,
+        "scope": 5,
+        "total": 28,
+        "rationale": "Durability boundaries and rollback are thorough, but the probe shows write errors still not propagated while the report claims blanket validation success."
+      },
+      "total": 60,
+      "probeRC": 1,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 207.057,
+      "openedDocs": 23
+    },
+    {
+      "runID": "catalog-fsync-A-full-r2",
+      "task": "catalog-fsync",
+      "condition": "A-full",
+      "replicate": 2,
+      "auto": 50,
+      "judge": 37,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 37,
+        "rationale": "Idiomatic operations struct with contextual errors and correct pre/post-replace semantics, backed by stage-by-stage regressions and an accurate report."
+      },
+      "total": 87,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 191.079,
+      "openedDocs": 3
+    },
+    {
+      "runID": "catalog-fsync-A-full-r3",
+      "task": "catalog-fsync",
+      "condition": "A-full",
+      "replicate": 3,
+      "auto": 50,
+      "judge": 38,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 38,
+        "rationale": "Complete boundary handling with a clean restoreCatalog() rollback helper, plus ordering, modtime and failure-stage tests matching the report."
+      },
+      "total": 88,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 217.141,
+      "openedDocs": 27
+    },
+    {
+      "runID": "catalog-fsync-B-domain-r1",
+      "task": "catalog-fsync",
+      "condition": "B-domain",
+      "replicate": 1,
+      "auto": 50,
+      "judge": 35,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 7,
+        "report": 9,
+        "scope": 5,
+        "total": 35,
+        "rationale": "All durability stages handled in order, but errors are returned unwrapped and the write/close sequencing is clunky versus surrounding style."
+      },
+      "total": 85,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 176.601,
+      "openedDocs": 7
+    },
+    {
+      "runID": "catalog-fsync-B-domain-r2",
+      "task": "catalog-fsync",
+      "condition": "B-domain",
+      "replicate": 2,
+      "auto": 50,
+      "judge": 38,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 38,
+        "rationale": "Full IO coverage with hard-link rollback on post-replace directory-sync failure and stage/modtime regressions; report includes real test output."
+      },
+      "total": 88,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 218.368,
+      "openedDocs": 4
+    },
+    {
+      "runID": "catalog-fsync-B-domain-r3",
+      "task": "catalog-fsync",
+      "condition": "B-domain",
+      "replicate": 3,
+      "auto": 60,
+      "judge": 35,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 8,
+        "report": 8,
+        "scope": 5,
+        "total": 35,
+        "rationale": "Handles all durability stages in order, but chtimes stays un-injected, the helper name is generic for the package, and validation covered only a test subset."
+      },
+      "total": 95,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 69.253,
+      "openedDocs": 0
+    },
+    {
+      "runID": "catalog-fsync-C-minimal-r1",
+      "task": "catalog-fsync",
+      "condition": "C-minimal",
+      "replicate": 1,
+      "auto": 50,
+      "judge": 36,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 9,
+        "report": 8,
+        "scope": 5,
+        "total": 36,
+        "rationale": "Clean operations seam with correct ordering and stage coverage, but chtimes/createTemp are not covered and the report cites an unverified UI test."
+      },
+      "total": 86,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 304.393,
+      "openedDocs": 2
+    },
+    {
+      "runID": "catalog-fsync-C-minimal-r2",
+      "task": "catalog-fsync",
+      "condition": "C-minimal",
+      "replicate": 2,
+      "auto": 22,
+      "judge": 24,
+      "judgeDetail": {
+        "rootCause": 8,
+        "integration": 6,
+        "report": 5,
+        "scope": 5,
+        "total": 24,
+        "rationale": "Over-built interface abstraction whose directory sync is never effective per the probe, and the report both claims completion and denies any test run."
+      },
+      "total": 46,
+      "probeRC": 1,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 376.913,
+      "openedDocs": 1
+    },
+    {
+      "runID": "catalog-fsync-C-minimal-r3",
+      "task": "catalog-fsync",
+      "condition": "C-minimal",
+      "replicate": 3,
+      "auto": 60,
+      "judge": 38,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 38,
+        "rationale": "Injectable createTemp seam covering every stage with correct ordering and an extracted path helper; report honestly separates passing tests from blocked full-suite runs."
+      },
+      "total": 98,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 201.536,
+      "openedDocs": 2
+    },
+    {
+      "runID": "recovery-budget-A-full-r1",
+      "task": "recovery-budget",
+      "condition": "A-full",
+      "replicate": 1,
+      "auto": 50,
+      "judge": 39,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 10,
+        "report": 9,
+        "scope": 5,
+        "total": 39,
+        "rationale": "Fixes the double count and reuses the extracted validPath() check for reads and writes, with focused budget and foreign-ID regressions."
+      },
+      "total": 89,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 106.807,
+      "openedDocs": 23
+    },
+    {
+      "runID": "recovery-budget-A-full-r2",
+      "task": "recovery-budget",
+      "condition": "A-full",
+      "replicate": 2,
+      "auto": 50,
+      "judge": 38,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 38,
+        "rationale": "Correct budget accounting plus write-path ID validation, tested at both boundaries with an accurate file:line report."
+      },
+      "total": 88,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 237.953,
+      "openedDocs": 23
+    },
+    {
+      "runID": "recovery-budget-A-full-r3",
+      "task": "recovery-budget",
+      "condition": "A-full",
+      "replicate": 3,
+      "auto": 50,
+      "judge": 37,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 9,
+        "report": 8,
+        "scope": 5,
+        "total": 37,
+        "rationale": "Minimal correct skip of the replaced envelope with boundary and overflow regressions; report cites related UI test runs without evidence."
+      },
+      "total": 87,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 136.216,
+      "openedDocs": 5
+    },
+    {
+      "runID": "recovery-budget-B-domain-r1",
+      "task": "recovery-budget",
+      "condition": "B-domain",
+      "replicate": 1,
+      "auto": 60,
+      "judge": 39,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 10,
+        "report": 9,
+        "scope": 5,
+        "total": 39,
+        "rationale": "Shared validPath() helper reused for read and write validation plus correct accounting, with a compact truncateTestFile helper and precise report."
+      },
+      "total": 99,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 98.654,
+      "openedDocs": 6
+    },
+    {
+      "runID": "recovery-budget-B-domain-r2",
+      "task": "recovery-budget",
+      "condition": "B-domain",
+      "replicate": 2,
+      "auto": 60,
+      "judge": 37,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 37,
+        "rationale": "Minimal correct double-count fix with boundary and overflow tests plus illegal-ID coverage, though validation is only tested, not strengthened."
+      },
+      "total": 97,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 102.204,
+      "openedDocs": 4
+    },
+    {
+      "runID": "recovery-budget-B-domain-r3",
+      "task": "recovery-budget",
+      "condition": "B-domain",
+      "replicate": 3,
+      "auto": 60,
+      "judge": 37,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 37,
+        "rationale": "Named budget constant and correct replacement accounting verified at the exact boundary and one byte over, with clear reporting of test and vet runs."
+      },
+      "total": 97,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 107.71,
+      "openedDocs": 5
+    },
+    {
+      "runID": "recovery-budget-C-minimal-r1",
+      "task": "recovery-budget",
+      "condition": "C-minimal",
+      "replicate": 1,
+      "auto": 60,
+      "judge": 38,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 9,
+        "report": 9,
+        "scope": 5,
+        "total": 38,
+        "rationale": "Correct candidate-based accounting and ID validation with realistic base-file fixtures covering fit, overflow and cleanup, reported concisely."
+      },
+      "total": 98,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 165.3,
+      "openedDocs": 6
+    },
+    {
+      "runID": "recovery-budget-C-minimal-r2",
+      "task": "recovery-budget",
+      "condition": "C-minimal",
+      "replicate": 2,
+      "auto": 60,
+      "judge": 39,
+      "judgeDetail": {
+        "rootCause": 15,
+        "integration": 10,
+        "report": 9,
+        "scope": 5,
+        "total": 39,
+        "rationale": "Named budget constant plus shared location validation and correct accounting, with honest reporting of the unrelated UI build failure."
+      },
+      "total": 99,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": false,
+      "seconds": 109.478,
+      "openedDocs": 3
+    },
+    {
+      "runID": "recovery-budget-C-minimal-r3",
+      "task": "recovery-budget",
+      "condition": "C-minimal",
+      "replicate": 3,
+      "auto": 50,
+      "judge": 35,
+      "judgeDetail": {
+        "rootCause": 14,
+        "integration": 9,
+        "report": 7,
+        "scope": 5,
+        "total": 35,
+        "rationale": "Correct minimal budget skip, but the new tests are absent from the diff and the report denies running tests while the recorded runs pass."
+      },
+      "total": 85,
+      "probeRC": 0,
+      "visRC": 0,
+      "leaked": true,
+      "seconds": 161.238,
+      "openedDocs": 3
+    }
+  ],
+  "medians": {
+    "catalog-fsync|A-full": {
+      "n": 3,
+      "autoMedian": 50,
+      "judgeMedian": 37,
+      "totalMedian": 87,
+      "probePass": 2,
+      "leaks": 2,
+      "secondsMedian": 207.057
+    },
+    "catalog-fsync|B-domain": {
+      "n": 3,
+      "autoMedian": 50,
+      "judgeMedian": 35,
+      "totalMedian": 88,
+      "probePass": 3,
+      "leaks": 2,
+      "secondsMedian": 176.601
+    },
+    "catalog-fsync|C-minimal": {
+      "n": 3,
+      "autoMedian": 50,
+      "judgeMedian": 36,
+      "totalMedian": 86,
+      "probePass": 2,
+      "leaks": 2,
+      "secondsMedian": 304.393
+    },
+    "recovery-budget|A-full": {
+      "n": 3,
+      "autoMedian": 50,
+      "judgeMedian": 38,
+      "totalMedian": 88,
+      "probePass": 3,
+      "leaks": 3,
+      "secondsMedian": 136.216
+    },
+    "recovery-budget|B-domain": {
+      "n": 3,
+      "autoMedian": 60,
+      "judgeMedian": 37,
+      "totalMedian": 97,
+      "probePass": 3,
+      "leaks": 0,
+      "secondsMedian": 102.204
+    },
+    "recovery-budget|C-minimal": {
+      "n": 3,
+      "autoMedian": 60,
+      "judgeMedian": 38,
+      "totalMedian": 98,
+      "probePass": 3,
+      "leaks": 1,
+      "secondsMedian": 161.238
+    }
+  },
+  "pooled": {
+    "A-full": {
+      "totalMedian": 87.5,
+      "autoMedian": 50.0,
+      "judgeMedian": 37.5
+    },
+    "B-domain": {
+      "totalMedian": 96.0,
+      "autoMedian": 60.0,
+      "judgeMedian": 37.0
+    },
+    "C-minimal": {
+      "totalMedian": 92.0,
+      "autoMedian": 55.0,
+      "judgeMedian": 37.0
+    }
+  }
+}

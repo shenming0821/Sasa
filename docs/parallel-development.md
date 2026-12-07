@@ -1,100 +1,54 @@
 # 并行开发与任务目录回收
 
-开发任务使用独立 Git worktree，主目录串行完成集成、公共 Preview 验收及本机正式版安装。不限制并发数量，任务目录在交付后自动回收。
+开发任务使用独立 Git worktree；主目录串行完成集成、公共 Preview 验收和本机正式版安装。
 
 ## 创建与开发
 
-在主目录执行：
-
 ```sh
-./scripts/task-worktree create session-search
+./scripts/task-worktree create <任务名>
 ./scripts/task-worktree list
 ```
 
-创建的任务目录位于主目录同级的 `Sasa.worktrees/session-search`，分支为 `task/session-search`，从主目录当前 `HEAD` 创建。主目录的未提交修改不会复制进去；任务依赖尚未提交的基础变更时，先协调依赖与提交授权。
+任务目录位于主目录同级的 `Sasa.worktrees/<任务名>`，分支为 `task/<任务名>`。同一需求的反馈继续在原任务目录处理；独立需求新建目录。普通开发保留工作区修改，不自动暂存或提交。
 
-同一需求的反馈、视觉调整和修复继续在原任务目录开发和验收。独立需求、需要并行隔离的验证或已回收任务的后续修改可新建目录。
-
-在任务目录中修改代码，运行相关自动化测试，保持公共 Preview 由主目录管理。`scripts/build`、`scripts/run-preview` 和 `scripts/promote` 检查调用目录，开发 worktree 不能通过这些入口替换公共应用。此边界同时适用于 Codex 与 Claude 开发会话。
-
-普通开发保留工作区修改。开发完成后交接任务名、目录、改动范围、自动化结果和待验收操作，报告“开发完成，待集成验收”。任务会话停止写入后，由集成会话接手；继续修改时协调归属。
+`scripts/build`、`scripts/run-preview` 和 `scripts/promote` 检查调用目录；开发 worktree 不能替换公共应用。
 
 ## 集成验收
 
-用户说「验证」时，在主目录运行：
+用户说「验证」或「验收」时，在主目录运行：
 
 ```sh
-./scripts/preview-task session-search
+./scripts/preview-task <任务名>
 ```
 
-脚本核对已登记的任务目录和实际分支，用主目录当前提交和该任务相对共同祖先的完整改动构造临时源码目录。输入包括任务提交、工作区最终内容及未忽略的新增文件。主目录尚未提交的文件和其他任务目录不参与构建。命令显示改动范围；若与主目录提交冲突，在任务目录处理后再试。
+唯一的公共验收入口是主目录的 `bin/Sasa Preview.app`。实际操作本次功能，报告构建 ID、结果和未验证项。
 
-构建和启动使用同一构建 ID，唯一的公共验收入口是主目录的 `bin/Sasa Preview.app`。源码组合、构建或启动失败时，临时源码目录自动清理，主目录与任务目录的源码及 Git 暂存状态保持原样。窗口可用后，实际操作本次功能，再报告原生结果。需要调整时继续在同一任务目录迭代。
+## 更新本地与发布
 
-## 更新本地
-
-用户说「更新本地」时，在授权范围内提交，将任务分支 rebase 到主分支并快进合入，再从主目录登记、验证和安装最终版本：
+用户说「更新本地」时，在授权范围内提交并线性合入任务分支，再登记、验证和安装：
 
 ```sh
-./scripts/task-worktree integrated session-search
+./scripts/task-worktree integrated <任务名>
 ./scripts/build preview
 ./scripts/run-preview <构建ID>
 ./scripts/promote <构建ID>
 ```
 
-登记要求任务工作区干净、存在任务提交，且任务 `HEAD` 是主目录 `HEAD` 的祖先，两者之间不存在 merge 提交。登记保存变基后的任务提交和集成提交；线性合入保持祖先关系，供安装成功后自动回收核验。脚本本身不暂存、提交或合并代码。
+用户说「发布」时，以 `/Applications/Sasa.app` 已安装构建为准公开发布；`git push` 只在这一步进行。
 
-晋升前核对候选记录的源码提交和摘要。已有验收候选与最终提交及内容一致时可直接使用该构建 ID；需要重新构建时先完成公共 Preview 验证。安装完成后报告本机构建 ID。
+## 回收与废弃
 
-## 发布
-
-用户说「发布」时，以本机 `/Applications/Sasa.app` 已安装的构建为准，发布至 GitHub Releases。`git push` 只在这一步进行：将该构建对应的源码提交（含其完整祖先链）推送至远程 `main`，不在「更新本地」或开发过程中推送。公开版本、清单和安装包核对一致后，报告对外发布结果。
-
-## 本机安装后回收
-
-`./scripts/promote <构建ID>` 成功完成默认正式版安装后，自动检查登记任务并回收。新版在下次启动时生效，运行中的正式版可以继续使用。
-
-回收同时核验：
-
-- 最新安装回执、当前安装身份及完整应用文件清单一致。
-- 安装候选的源码摘要与其源码提交的完整内容一致，能够证明候选由已提交版本构建。
-- 已安装构建的源码提交包含任务登记的集成提交。
-- 任务目录、分支和 `HEAD` 与登记一致，没有未提交或未跟踪内容，且 worktree 未锁定。
-
-安装候选的源码摘要核验放宽一种复用情形：直接晋升 `preview-task` 已验收候选时，`sourceVersion` 是合入前的主目录提交、源码摘要却是打完补丁后的树；此时只要当前主目录 `HEAD`（已含任务集成提交）的完整内容与源码摘要一致，同样视为已证明交付。
-
-满足条件时使用普通 `git worktree remove` 移除任务目录及其被忽略缓存，并用 `git branch -d` 删除已合入的 `task/<name>` 分支；位于 Git 公共目录 `sasa-tasks/tasks.json` 的生命周期记录保留。未满足条件时打印原因并保留目录，回收失败不撤销已经完成的安装。
-
-已登记集成并进入本机安装的 `main` 提交不再 rebase 改写历史——`integrated` 记录的 commit hash 是回收核验的唯一凭证。需要修正已交付内容时按新任务处理。
-
-更新本地结束前，逐项核对本次开发和验收创建的临时资源。先退出本次启动的测试进程并撤销临时注入，再清理测试用的脚本、夹具、隔离数据、日志、临时目录及无保留用途的构建产物。以实际进程和路径核验清理结果。保留用户数据、其他任务的资源、公共 Preview、安装回执和回滚所需材料。
-
-新建任务前自动补做回收，也可以在主目录手动重试：
+`promote` 成功后会按登记、源码摘要、提交关系和安装回执自动核验并回收已交付任务。手动重试：
 
 ```sh
 ./scripts/task-worktree cleanup
 ```
 
-晋升预检 `--check`、使用 `--app` 或 `--data-dir` 的隔离晋升不会触发回收。未提交源码构建的候选无法通过完整提交核验，任务保留到后续可核验的安装。暂停、取消或未交付任务继续保留；需要放弃未交付内容时按用户明确指令处理。
-
-## 废弃任务
-
-方向被取代或不再需要的任务用 `abandon` 退出，统一移除 worktree、删除分支并登记：
+方向被取代或不再需要的任务必须显式废弃：
 
 ```sh
-./scripts/task-worktree abandon session-search
-./scripts/task-worktree abandon session-search --force
+./scripts/task-worktree abandon <任务名>
+./scripts/task-worktree abandon <任务名> --force
 ```
 
-任务目录有未提交或未跟踪内容时必须显式 `--force`。已废弃任务的登记保留为 `abandoned` 状态，不进入回收检查。
-
-## 磁盘边界
-
-任务源码共享 Git 对象库，缓存和构建产物属于各自目录。开发目录按相关测试需要生成缓存，Preview 候选集中在主目录。任务目录回收会释放其本地缓存；主目录历史候选的保留与清理属于独立的发布产物管理，不随任务回收删除。
-
-管理脚本验证入口：
-
-```sh
-python3 -B -m unittest discover -s scripts -p 'test_task_worktree.py'
-python3 -B -m unittest discover -s scripts -p 'test_preview_task.py'
-```
+脚本行为的权威回归是 `scripts/test_task_worktree.py` 与 `scripts/test_preview_task.py`。

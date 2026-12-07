@@ -1,0 +1,19 @@
+{
+  "label": "892b21b8eb32",
+  "task": "recovery-budget",
+  "diff": "diff --git a/internal/editor/file.go b/internal/editor/file.go\n--- a/internal/editor/file.go\n+++ b/internal/editor/file.go\n@@ -305,12 +305,16 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {\n \tif err != nil {\n \t\treturn err\n \t}\n+\ttarget := r.ID + \".json\"\n \ttotal := int64(len(raw))\n \tfor _, entry := range entries {\n \t\tinfo, err := entry.Info()\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n+\t\tif entry.Name() == target && !info.IsDir() {\n+\t\t\tcontinue\n+\t\t}\n \t\ttotal += info.Size()\n \t}\n \tif total > 256<<20 {\n",
+  "finalMessage": "已完成。\n\n- `internal/editor/file.go:308`：预算统计跳过即将被原子替换的 `ID.json`，再加入 `len(raw)` 作为候选大小，避免旧检查点与新候选重复计数；其他文件仍计入 256 MiB。\n- `internal/editor/recovery_budget_test.go`：新增回归测试，覆盖替换不重复计数、候选仍受预算限制、外部恢复 ID 被拒绝，以及 rename 失败时保留旧 envelope 并清理 `.checkpoint-*`。\n- 未改动恢复 ID 路径校验和临时文件清理流程。\n\n未运行测试：当前环境没有 `go` 命令。未执行 `git add/commit/push`。",
+  "automatedProbe": {
+    "visibleReturnCode": 0,
+    "probeReturnCode": 0,
+    "statusSummary": " M internal/editor/file.go\n?? internal/editor/ablation_probe_test.go\n?? internal/editor/recovery_budget_test.go\n",
+    "visibleTestEvidence": {
+      "returnCode": 0,
+      "tail": "ok  \tgithub.com/shenming0821/Sasa/internal/editor\t0.762s\n\n"
+    },
+    "probeTestEvidence": {
+      "returnCode": 0,
+      "tail": "=== RUN   TestAblationRecoveryBudgetDoesNotDoubleCountReplacedCheckpoint\n--- PASS: TestAblationRecoveryBudgetDoesNotDoubleCountReplacedCheckpoint (0.06s)\n=== RUN   TestAblationRecoveryFailureBoundaryStillProtected\n--- PASS: TestAblationRecoveryFailureBoundaryStillProtected (0.01s)\nPASS\nok  \tgithub.com/shenming0821/Sasa/internal/editor\t0.572s\n\n"
+    }
+  }
+}

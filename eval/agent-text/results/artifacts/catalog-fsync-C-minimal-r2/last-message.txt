@@ -1,0 +1,7 @@
+已完成，仅修改 `internal/storage/catalog.go` 和 `internal/storage/catalog_test.go`。
+
+- 缓存写入现在检查 `Write`、短写、`fsync`、`Close`、`Rename`、目录 `fsync` 和目录关闭错误，并逐项返回。
+- 替换前失败会清理临时文件并保留旧缓存；替换后的目录同步/关闭失败会明确返回“目录缓存已替换”状态。
+- 保留了 1 MiB 限制、模型缓存的 mtime 跳过逻辑及公开 API。
+- 新增回归测试覆盖各失败阶段、旧缓存保留、临时文件清理，以及模型缓存 mtime 行为。
+- 未执行 `git add/commit/push`。`git diff --check` 通过；环境没有 `go` 命令，因此无法实际运行 `go test ./internal/storage`。

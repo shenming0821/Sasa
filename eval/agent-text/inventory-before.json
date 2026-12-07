@@ -1,0 +1,137 @@
+[
+  {
+    "path": ".github/pull_request_template.md",
+    "bytes": 530,
+    "lines": 15
+  },
+  {
+    "path": "AGENTS.md",
+    "bytes": 3610,
+    "lines": 40
+  },
+  {
+    "path": "CLAUDE.md",
+    "bytes": 11,
+    "lines": 1
+  },
+  {
+    "path": "CONTRIBUTING.md",
+    "bytes": 2325,
+    "lines": 40
+  },
+  {
+    "path": "LESSONS.md",
+    "bytes": 19864,
+    "lines": 154
+  },
+  {
+    "path": "README.md",
+    "bytes": 2571,
+    "lines": 35
+  },
+  {
+    "path": "docs/README.md",
+    "bytes": 989,
+    "lines": 17
+  },
+  {
+    "path": "docs/code-standards.md",
+    "bytes": 6976,
+    "lines": 75
+  },
+  {
+    "path": "docs/development.md",
+    "bytes": 14552,
+    "lines": 136
+  },
+  {
+    "path": "docs/parallel-development.md",
+    "bytes": 6715,
+    "lines": 100
+  },
+  {
+    "path": "docs/reference-verification.md",
+    "bytes": 25192,
+    "lines": 310
+  },
+  {
+    "path": "docs/subsystems/README.md",
+    "bytes": 4116,
+    "lines": 46
+  },
+  {
+    "path": "docs/subsystems/agent.md",
+    "bytes": 10038,
+    "lines": 57
+  },
+  {
+    "path": "docs/subsystems/attachments.md",
+    "bytes": 3223,
+    "lines": 25
+  },
+  {
+    "path": "docs/subsystems/claude-runtime.md",
+    "bytes": 11343,
+    "lines": 51
+  },
+  {
+    "path": "docs/subsystems/codex-runtime.md",
+    "bytes": 15119,
+    "lines": 77
+  },
+  {
+    "path": "docs/subsystems/editor.md",
+    "bytes": 32616,
+    "lines": 137
+  },
+  {
+    "path": "docs/subsystems/performance.md",
+    "bytes": 12236,
+    "lines": 71
+  },
+  {
+    "path": "docs/subsystems/projects.md",
+    "bytes": 15757,
+    "lines": 86
+  },
+  {
+    "path": "docs/subsystems/releases.md",
+    "bytes": 11790,
+    "lines": 109
+  },
+  {
+    "path": "docs/subsystems/sessions.md",
+    "bytes": 51247,
+    "lines": 260
+  },
+  {
+    "path": "docs/subsystems/settings.md",
+    "bytes": 8875,
+    "lines": 51
+  },
+  {
+    "path": "docs/subsystems/storage.md",
+    "bytes": 12694,
+    "lines": 79
+  },
+  {
+    "path": "docs/subsystems/turn-changes.md",
+    "bytes": 4540,
+    "lines": 27
+  },
+  {
+    "path": "docs/verification/2026-11-19-task-worktree-rebase.md",
+    "bytes": 2533,
+    "lines": 53
+  },
+  {
+    "path": "internal/claude/testdata/README.md",
+    "bytes": 11061,
+    "lines": 97
+  },
+  {
+    "path": "internal/ui/fonts/README.md",
+    "bytes": 488,
+    "lines": 11
+  }
+]

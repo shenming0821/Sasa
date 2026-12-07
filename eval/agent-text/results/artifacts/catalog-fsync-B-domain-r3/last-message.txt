@@ -1,0 +1,7 @@
+Implemented the catalog cache durability fix.
+
+- `internal/storage/catalog.go`: writes now use injectable IO operations and report short-write, write, file fsync, close, rename, and directory-sync errors. Replacements are atomic via temp file + rename, so pre-rename failures preserve the previous complete cache entry.
+- Preserved the 1 MiB size limit, model-catalog modtime behavior, cache pruning, and public API.
+- `internal/storage/catalog_test.go`: added regression coverage for every failure boundary plus model-catalog modtime protection.
+
+Validation: `./scripts/go test ./internal/storage -run 'Catalog' -count=1` passes. No git staging or commits performed.

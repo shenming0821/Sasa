@@ -1,0 +1,191 @@
+[
+  {
+    "path": ".github/pull_request_template.md",
+    "bytes": 530,
+    "lines": 15,
+    "disposition": "keep",
+    "reason": "irreducible review scaffold, concise"
+  },
+  {
+    "path": "AGENTS.md",
+    "bytes": 3610,
+    "lines": 40,
+    "disposition": "shrink",
+    "reason": "workflow prose largely unenforceable; keep hard boundaries only"
+  },
+  {
+    "path": "CLAUDE.md",
+    "bytes": 11,
+    "lines": 1,
+    "disposition": "keep",
+    "reason": "one-line executable pointer"
+  },
+  {
+    "path": "CONTRIBUTING.md",
+    "bytes": 2325,
+    "lines": 40,
+    "disposition": "shrink",
+    "reason": "commit/review expectations partly enforceable but overlap AGENTS"
+  },
+  {
+    "path": "LESSONS.md",
+    "bytes": 19864,
+    "lines": 154,
+    "disposition": "delete-or-archive",
+    "reason": "historical claims; validated lessons should be tests, not prose"
+  },
+  {
+    "path": "README.md",
+    "bytes": 2571,
+    "lines": 35,
+    "disposition": "keep",
+    "reason": "user-facing project facts, concise"
+  },
+  {
+    "path": "docs/README.md",
+    "bytes": 989,
+    "lines": 17,
+    "disposition": "shrink",
+    "reason": "index restates file list"
+  },
+  {
+    "path": "docs/code-standards.md",
+    "bytes": 6976,
+    "lines": 75,
+    "disposition": "convert/delete",
+    "reason": "many claims map to tests/linters; UI judgment remains only where concise"
+  },
+  {
+    "path": "docs/development.md",
+    "bytes": 14552,
+    "lines": 136,
+    "disposition": "shrink",
+    "reason": "environment/commands can be scripts and tests; operational judgment remains"
+  },
+  {
+    "path": "docs/parallel-development.md",
+    "bytes": 6715,
+    "lines": 100,
+    "disposition": "shrink",
+    "reason": "script behavior already executable; prose duplicates task_worktree tests"
+  },
+  {
+    "path": "docs/reference-verification.md",
+    "bytes": 25192,
+    "lines": 310,
+    "disposition": "archive/delete",
+    "reason": "historical reference evidence, not agent-facing operational rules"
+  },
+  {
+    "path": "docs/subsystems/README.md",
+    "bytes": 4116,
+    "lines": 46,
+    "disposition": "shrink",
+    "reason": "source map can be generated/check-linked"
+  },
+  {
+    "path": "docs/subsystems/agent.md",
+    "bytes": 10038,
+    "lines": 57,
+    "disposition": "archive",
+    "reason": "architecture facts restate code; useful only when concise source map"
+  },
+  {
+    "path": "docs/subsystems/attachments.md",
+    "bytes": 3223,
+    "lines": 25,
+    "disposition": "archive",
+    "reason": "restates code/tests"
+  },
+  {
+    "path": "docs/subsystems/claude-runtime.md",
+    "bytes": 11343,
+    "lines": 51,
+    "disposition": "archive",
+    "reason": "restates protocol implementation"
+  },
+  {
+    "path": "docs/subsystems/codex-runtime.md",
+    "bytes": 15119,
+    "lines": 77,
+    "disposition": "archive",
+    "reason": "restates protocol implementation"
+  },
+  {
+    "path": "docs/subsystems/editor.md",
+    "bytes": 32616,
+    "lines": 137,
+    "disposition": "archive",
+    "reason": "large source restatement; selected invariants already tests"
+  },
+  {
+    "path": "docs/subsystems/performance.md",
+    "bytes": 12236,
+    "lines": 71,
+    "disposition": "archive",
+    "reason": "performance facts should be benchmarks/tests"
+  },
+  {
+    "path": "docs/subsystems/projects.md",
+    "bytes": 15757,
+    "lines": 86,
+    "disposition": "archive",
+    "reason": "restates project implementation"
+  },
+  {
+    "path": "docs/subsystems/releases.md",
+    "bytes": 11790,
+    "lines": 109,
+    "disposition": "shrink",
+    "reason": "operational release judgment partly irreducible, implementation facts executable"
+  },
+  {
+    "path": "docs/subsystems/sessions.md",
+    "bytes": 51247,
+    "lines": 260,
+    "disposition": "archive",
+    "reason": "very large behavioral restatement"
+  },
+  {
+    "path": "docs/subsystems/settings.md",
+    "bytes": 8875,
+    "lines": 51,
+    "disposition": "archive",
+    "reason": "restates settings implementation"
+  },
+  {
+    "path": "docs/subsystems/storage.md",
+    "bytes": 12694,
+    "lines": 79,
+    "disposition": "archive",
+    "reason": "schema/atomic facts should be types/tests"
+  },
+  {
+    "path": "docs/subsystems/turn-changes.md",
+    "bytes": 4540,
+    "lines": 27,
+    "disposition": "archive",
+    "reason": "restates implementation"
+  },
+  {
+    "path": "docs/verification/2026-11-19-task-worktree-rebase.md",
+    "bytes": 2533,
+    "lines": 53,
+    "disposition": "archive",
+    "reason": "dated verification evidence, not living guidance"
+  },
+  {
+    "path": "internal/claude/testdata/README.md",
+    "bytes": 11061,
+    "lines": 97,
+    "disposition": "keep",
+    "reason": "fixture-specific operational documentation"
+  },
+  {
+    "path": "internal/ui/fonts/README.md",
+    "bytes": 488,
+    "lines": 11,
+    "disposition": "keep",
+    "reason": "tiny asset provenance note"
+  }
+]

@@ -1,0 +1,111 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -257,11 +257,15 @@ type Recovery struct {
+ }
+ 
+ func (r Recovery) Valid() bool {
++	return r.validPath() && r.Hash == digest([]byte(r.Text)) &&
++		(r.Base.Stamp.Hash == "" || r.Base.Stamp.Hash == digest(r.Base.Bytes(r.DiskText)))
++}
++
++func (r Recovery) validPath() bool {
+ 	rel, err := filepath.Rel(r.Workspace, r.Path)
+-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
+-		r.ID == RecoveryID(r.Workspace, r.Path) && r.Hash == digest([]byte(r.Text)) &&
+-		(r.Base.Stamp.Hash == "" || r.Base.Stamp.Hash == digest(r.Base.Bytes(r.DiskText))) &&
+-		filepath.IsAbs(r.Path) && filepath.IsAbs(r.Workspace)
++	return filepath.IsAbs(r.Path) && filepath.IsAbs(r.Workspace) && err == nil &&
++		rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
++		r.ID == RecoveryID(r.Workspace, r.Path)
+ }
+ func RecoveryID(workspace, path string) string { return digest([]byte(workspace + "\x00" + path)) }
+ func WriteRecovery(dir string, r Recovery) error {
+@@ -285,7 +289,7 @@ func diskRecoveryOperations() recoveryOperations {
+ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	recoveryMu.Lock()
+ 	defer recoveryMu.Unlock()
+-	if r.ID == "" || filepath.Base(r.ID) != r.ID {
++	if r.ID == "" || filepath.Base(r.ID) != r.ID || !r.validPath() {
+ 		return errors.New("无效恢复 ID")
+ 	}
+ 	r.Hash = digest([]byte(r.Text))
+@@ -305,8 +309,12 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	replacing := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == replacing {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+@@ -337,7 +345,7 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 		err = e
+ 	}
+ 	if err == nil {
+-		err = ops.rename(name, filepath.Join(dir, r.ID+".json"))
++		err = ops.rename(name, filepath.Join(dir, replacing))
+ 	}
+ 	if err == nil {
+ 		err = ops.syncDir(dir)
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -85,6 +85,53 @@ func TestRecoverySurvivesCorruptionAndChecksIdentity(t *testing.T) {
+ 	}
+ }
+ 
++func TestWriteRecoveryRejectsForeignIDs(t *testing.T) {
++	dir := t.TempDir()
++	cases := []struct {
++		name string
++		r    Recovery
++	}{
++		{"other workspace", Recovery{ID: RecoveryID("/other", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file"}},
++		{"other path", Recovery{ID: RecoveryID("/workspace", "/workspace/other"), Workspace: "/workspace", Path: "/workspace/file"}},
++		{"outside workspace", Recovery{ID: RecoveryID("/workspace", "/elsewhere/file"), Workspace: "/workspace", Path: "/elsewhere/file"}},
++		{"relative path", Recovery{ID: RecoveryID("/workspace", "file"), Workspace: "/workspace", Path: "file"}},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			tc.r.Text = "草稿"
++			if err := WriteRecovery(dir, tc.r); err == nil {
++				t.Fatal("foreign recovery ID accepted")
++			}
++			if _, err := os.Stat(filepath.Join(dir, tc.r.ID+".json")); !errors.Is(err, os.ErrNotExist) {
++				t.Fatal("foreign recovery ID left a checkpoint", err)
++			}
++		})
++	}
++}
++
++func TestRecoveryBudgetCountsReplacementCandidateOnce(t *testing.T) {
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "replacement", Version: 2}
++	replaced, err := os.Create(filepath.Join(dir, r.ID+".json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := replaced.Truncate(256 << 20); err != nil {
++		replaced.Close()
++		t.Fatal(err)
++	}
++	if err := replaced.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatalf("replacement counted the checkpoint it replaces twice: %v", err)
++	}
++	got, err := Recoveries(dir)
++	if err != nil || len(got) != 1 || got[0].Text != r.Text {
++		t.Fatal("replacement checkpoint was not recoverable", got, err)
++	}
++}
++
+ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	dir := t.TempDir()
+ 	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "已完成的检查点", Version: 1}

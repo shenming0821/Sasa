@@ -1,0 +1,15 @@
+Implemented the catalog cache durability fix in `internal/storage/catalog.go:72`:
+
+- Added checked write, short-write, fsync, close, rename, and directory-sync handling with wrapped errors.
+- Preserved the previous catalog entry using a backup hard link and rollback when directory sync fails after replacement.
+- Kept the 32-entry/1 MiB limits, model catalog modtime semantics, and existing public API unchanged.
+- Added focused regression coverage in `internal/storage/catalog_test.go:89` for every failure stage plus model catalog modtime behavior.
+
+Validation passed:
+
+```text
+GOCACHE=/private/tmp/sasa-go-cache ./scripts/go test ./internal/storage
+ok github.com/shenming0821/Sasa/internal/storage
+```
+
+No git add/commit/push was performed.

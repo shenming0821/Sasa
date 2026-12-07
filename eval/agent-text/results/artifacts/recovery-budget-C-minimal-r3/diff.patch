@@ -1,0 +1,20 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -305,12 +305,16 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	target := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+ 		}
++		if entry.Name() == target && !info.IsDir() {
++			continue
++		}
+ 		total += info.Size()
+ 	}
+ 	if total > 256<<20 {

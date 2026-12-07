@@ -1,0 +1,8 @@
+Implemented recovery checkpoint accounting in `internal/editor/file.go`.
+
+- Budget now counts the new envelope once and excludes the checkpoint being replaced: `internal/editor/file.go:317`.
+- Checkpoint writes still preserve the last complete envelope and clean up temporary files on failure.
+- Added path/ID validation so foreign recovery IDs and out-of-workspace paths are rejected: `internal/editor/file.go:265`, `internal/editor/file.go:297`.
+- Added regression tests for budget accounting, failed-write preservation, temporary cleanup, and foreign IDs: `internal/editor/file_test.go:89`, `internal/editor/file_test.go:135`.
+
+`go test ./internal/editor` passes. `./internal/ui` remains unbuildable due unrelated pre-existing `mygo` API mismatches. No git staging or commits performed.

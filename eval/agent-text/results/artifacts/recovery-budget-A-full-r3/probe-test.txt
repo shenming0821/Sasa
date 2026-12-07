@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "./scripts/go",
+    "test",
+    "./internal/editor",
+    "-run",
+    "TestAblation",
+    "-count=1",
+    "-v"
+  ],
+  "cwd": "/var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/rework-recovery-budget-A-full-r3-vrok1kw2",
+  "returncode": 0,
+  "stdout": "=== RUN   TestAblationRecoveryBudgetDoesNotDoubleCountReplacedCheckpoint\n--- PASS: TestAblationRecoveryBudgetDoesNotDoubleCountReplacedCheckpoint (0.06s)\n=== RUN   TestAblationRecoveryFailureBoundaryStillProtected\n--- PASS: TestAblationRecoveryFailureBoundaryStillProtected (0.02s)\nPASS\nok  \tgithub.com/shenming0821/Sasa/internal/editor\t0.541s\n",
+  "stderr": "",
+  "seconds": 1.45
+}

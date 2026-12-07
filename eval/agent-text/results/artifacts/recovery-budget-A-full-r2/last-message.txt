@@ -1,0 +1,12 @@
+已修复 `internal/editor/file.go` 的恢复检查点计数与校验，并通过回归测试。
+
+**改动**
+- 预算统计时先计入新候选文件 `len(raw)`，再跳过将被原子替换的 `r.ID+".json"`，避免旧检查点与新候选重复计数（`internal/editor/file.go:308`）。
+- 写入前校验 `r.ID == RecoveryID(r.Workspace, r.Path)`，继续拒绝不属于当前工作区/路径的恢复 ID（`internal/editor/file.go:288`）。
+- 保留原有临时文件写入、同步、原子替换及失败清理逻辑：失败时旧完整副本仍在，临时文件由 `defer os.Remove(name)` 清除。
+- 新增回归测试：替换检查点只计一次、256 MiB 边界包含候选且失败保留旧副本、拒绝外来恢复 ID（`internal/editor/file_test.go:211`、`internal/editor/file_test.go:245`、`internal/editor/file_test.go:285`）。
+
+**验证**
+- `./scripts/go test ./internal/editor/ -count=1` 通过。
+- `./internal/ui`、`./internal/workspace` 编译检查通过。
+- 未执行 `git add`、`git commit` 或 `git push`，仅保留 `internal/editor/file.go` 与 `internal/editor/file_test.go` 的工作区修改。

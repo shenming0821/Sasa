@@ -1,0 +1,16 @@
+Implemented recovery checkpoint fixes in `internal/editor/file.go`:
+
+- Budget calculation now includes the replacement candidate and excludes the existing `<id>.json` being replaced, avoiding double-counting.
+- Checkpoint write failures still retain the last valid envelope and remove `.checkpoint-*` temporary files.
+- Recovery path/ID validation is shared between reads and writes, rejecting foreign workspace IDs, mismatched path IDs, out-of-workspace paths, and relative paths.
+- Added regression tests for foreign IDs and replacement budget accounting in `internal/editor/file_test.go`.
+
+Validation passed:
+
+```text
+GOCACHE=/tmp/sasa-go-cache ./scripts/go test ./internal/editor
+GOCACHE=/tmp/sasa-go-cache ./scripts/go vet ./internal/editor
+git diff --check
+```
+
+No staging, commit, or push performed.

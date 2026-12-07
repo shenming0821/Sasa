@@ -1,0 +1,9 @@
+已修复 `internal/editor/file.go` 的恢复检查点记账：
+
+- 预算统计改为“新候选大小 + 目录内其他文件”，排除即将被替换的 `ID.json`，避免重复计算旧检查点。
+- 保留并加强恢复 ID 校验：仍拒绝空 ID、路径穿越 ID，并拒绝与 `Workspace/Path` 不匹配的外部 ID。
+- 失败写入仍会保留最后一个完整 envelope，并清理 `.checkpoint-*` 临时文件。
+
+新增回归测试覆盖预算边界、超限失败保留旧副本、临时文件清理及外部 ID 拒绝，见 `internal/editor/file_test.go:133`。
+
+验证：`go test ./internal/editor` 通过。未执行 `git add/commit/push`。

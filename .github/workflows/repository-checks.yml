@@ -1,0 +1,24 @@
+name: repository-checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Agent text checks
+        run: python3 scripts/ci/repo_text_check.py --check
+      - name: Python script tests
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
+      - name: Storage regression tests
+        run: ./scripts/go test ./internal/storage -count=1
+      - name: Editor crash regression tests
+        run: ./scripts/go test ./internal/editor -run 'TestAtomicWrite|TestCheckpointFailure' -count=1

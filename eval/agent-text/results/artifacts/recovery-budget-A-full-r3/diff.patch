@@ -1,0 +1,137 @@
+diff --git a/internal/editor/crash_test.go b/internal/editor/crash_test.go
+--- a/internal/editor/crash_test.go
++++ b/internal/editor/crash_test.go
+@@ -205,4 +205,90 @@ func TestCheckpointFailurePreservesLastCompleteEnvelope(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryBudgetReplacesExistingEnvelope(t *testing.T) {
++	const budget = 256 << 20
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "old-text", Version: 1}
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatal(err)
++	}
++	next := r
++	next.Text, next.Version = "new-text", 2
++	candidate := recoveryEnvelopeSize(t, next)
++	filler, err := os.Create(filepath.Join(dir, ".budget-filler"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := filler.Truncate(budget - candidate); err != nil {
++		filler.Close()
++		t.Fatal(err)
++	}
++	if err := filler.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if err := WriteRecovery(dir, next); err != nil {
++		t.Fatalf("replacement at budget limit rejected: %v", err)
++	}
++	records, err := Recoveries(dir)
++	if err != nil || len(records) != 1 || records[0].Text != next.Text {
++		t.Fatalf("replacement not written: %v, %#v", err, records)
++	}
++	info, err := os.Stat(filepath.Join(dir, r.ID+".json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.Size() != candidate {
++		t.Fatalf("unexpected envelope size: %d, want %d", info.Size(), candidate)
++	}
++	if leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*")); err != nil || len(leftovers) != 0 {
++		t.Fatal("completed checkpoint left temporary files", leftovers, err)
++	}
++}
++
++func TestRecoveryBudgetIncludesCandidate(t *testing.T) {
++	const budget = 256 << 20
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "old-text", Version: 1}
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatal(err)
++	}
++	next := r
++	next.Text, next.Version = "new-text", 2
++	candidate := recoveryEnvelopeSize(t, next)
++	filler, err := os.Create(filepath.Join(dir, ".budget-filler"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := filler.Truncate(budget - candidate + 1); err != nil {
++		filler.Close()
++		t.Fatal(err)
++	}
++	if err := filler.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if err := WriteRecovery(dir, next); err == nil {
++		t.Fatal("checkpoint exceeding budget was accepted")
++	}
++	records, err := Recoveries(dir)
++	if err != nil || len(records) != 1 || records[0].Text != r.Text {
++		t.Fatalf("budget failure lost complete envelope: %v, %#v", err, records)
++	}
++	if leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*")); err != nil || len(leftovers) != 0 {
++		t.Fatal("budget failure left temporary files", leftovers, err)
++	}
++}
++
++func recoveryEnvelopeSize(t *testing.T, r Recovery) int64 {
++	t.Helper()
++	dir := t.TempDir()
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(filepath.Join(dir, r.ID+".json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	return info.Size()
++}
++
+ // Recovery budget probes are injected after the ablation run.
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -307,6 +307,9 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	}
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == r.ID+".json" {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -85,6 +85,26 @@ func TestRecoverySurvivesCorruptionAndChecksIdentity(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryValidityRejectsForeignIdentity(t *testing.T) {
++	workspace := t.TempDir()
++	path := filepath.Join(workspace, "file")
++	r := Recovery{ID: RecoveryID(workspace, path), Workspace: workspace, Path: path, Text: "草稿"}
++	r.Hash = digest([]byte(r.Text))
++	if !r.Valid() {
++		t.Fatal("valid recovery rejected")
++	}
++	foreign := r
++	foreign.ID = RecoveryID(workspace, filepath.Join(workspace, "other"))
++	if foreign.Valid() {
++		t.Fatal("foreign path ID accepted")
++	}
++	foreign = r
++	foreign.ID = RecoveryID(filepath.Dir(workspace), path)
++	if foreign.Valid() {
++		t.Fatal("foreign workspace ID accepted")
++	}
++}
++
+ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	dir := t.TempDir()
+ 	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "已完成的检查点", Version: 1}

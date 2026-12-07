@@ -1,0 +1,9 @@
+Fixed recovery checkpoint accounting in `internal/editor/file.go`:
+
+- Budget now counts the replacement envelope plus other recovery files, excluding only the checkpoint being replaced.
+- `WriteRecovery` rejects recovery IDs that do not match an absolute path inside the workspace.
+- Existing failure cleanup continues to preserve the last complete envelope and remove `.checkpoint-*` temporary files.
+
+Added focused tests in `internal/editor/file_test.go` covering replacement accounting, candidate budget inclusion, failure cleanup, and foreign/escaping recovery paths.
+
+Validation: `./scripts/go test ./internal/editor` passes. Only the two intended files are modified; nothing was staged.

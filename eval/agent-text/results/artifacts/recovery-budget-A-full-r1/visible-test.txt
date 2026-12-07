@@ -1,0 +1,13 @@
+{
+  "argv": [
+    "./scripts/go",
+    "test",
+    "./internal/editor",
+    "-count=1"
+  ],
+  "cwd": "/var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/sasa-ablation-b3eb6477a825",
+  "returncode": 0,
+  "stdout": "ok  \tgithub.com/shenming0821/Sasa/internal/editor\t0.486s\n",
+  "stderr": "",
+  "seconds": 0.796
+}

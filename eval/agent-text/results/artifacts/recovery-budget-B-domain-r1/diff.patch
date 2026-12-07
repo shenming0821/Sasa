@@ -1,0 +1,124 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -257,10 +257,13 @@ type Recovery struct {
+ }
+ 
+ func (r Recovery) Valid() bool {
++	return r.validPath() && r.Hash == digest([]byte(r.Text)) &&
++		(r.Base.Stamp.Hash == "" || r.Base.Stamp.Hash == digest(r.Base.Bytes(r.DiskText)))
++}
++func (r Recovery) validPath() bool {
+ 	rel, err := filepath.Rel(r.Workspace, r.Path)
+ 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
+-		r.ID == RecoveryID(r.Workspace, r.Path) && r.Hash == digest([]byte(r.Text)) &&
+-		(r.Base.Stamp.Hash == "" || r.Base.Stamp.Hash == digest(r.Base.Bytes(r.DiskText))) &&
++		r.ID == RecoveryID(r.Workspace, r.Path) &&
+ 		filepath.IsAbs(r.Path) && filepath.IsAbs(r.Workspace)
+ }
+ func RecoveryID(workspace, path string) string { return digest([]byte(workspace + "\x00" + path)) }
+@@ -288,6 +291,9 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if r.ID == "" || filepath.Base(r.ID) != r.ID {
+ 		return errors.New("无效恢复 ID")
+ 	}
++	if !r.validPath() {
++		return errors.New("无效恢复路径")
++	}
+ 	r.Hash = digest([]byte(r.Text))
+ 	r.DiskText = r.Base.Text
+ 	r.Base.Text = ""
+@@ -305,8 +311,12 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	replaced := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == replaced {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -129,6 +129,78 @@ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryBudgetAccountsForReplacementCandidate(t *testing.T) {
++	dir := t.TempDir()
++	r := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "replacement", Version: 2}
++	target := filepath.Join(dir, r.ID+".json")
++	truncateTestFile(t, target, 130<<20)
++	filler := filepath.Join(dir, ".capacity-fixture")
++	truncateTestFile(t, filler, 126<<20)
++
++	if err := WriteRecovery(dir, r); err != nil {
++		t.Fatalf("replaced checkpoint was double-counted: %v", err)
++	}
++	got, err := Recoveries(dir)
++	if err != nil || len(got) != 1 || got[0].Text != r.Text {
++		t.Fatal(got, err)
++	}
++
++	if err := os.Remove(filler); err != nil {
++		t.Fatal(err)
++	}
++	truncateTestFile(t, filler, 256<<20)
++	next := r
++	next.Text, next.Version = "must not fit", 3
++	if err := WriteRecovery(dir, next); err == nil {
++		t.Fatal("replacement candidate was excluded from the budget")
++	}
++	got, err = Recoveries(dir)
++	if err != nil || len(got) != 1 || got[0].Text != r.Text {
++		t.Fatal("budget failure changed the last complete envelope", got, err)
++	}
++	leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*"))
++	if err != nil || len(leftovers) != 0 {
++		t.Fatal("failed checkpoint left temporary files", leftovers, err)
++	}
++}
++
++func TestWriteRecoveryRejectsForeignIDAndEscapingPath(t *testing.T) {
++	dir := t.TempDir()
++	for name, r := range map[string]Recovery{
++		"foreign ID": {
++			ID: RecoveryID("/other", "/other/file"), Workspace: "/workspace", Path: "/workspace/file", Text: "draft",
++		},
++		"escaping path": {
++			ID: RecoveryID("/workspace", "/workspace/../outside"), Workspace: "/workspace", Path: "/workspace/../outside", Text: "draft",
++		},
++	} {
++		t.Run(name, func(t *testing.T) {
++			if err := WriteRecovery(dir, r); err == nil {
++				t.Fatal("foreign recovery path accepted")
++			}
++		})
++	}
++	entries, err := os.ReadDir(dir)
++	if err != nil || len(entries) != 0 {
++		t.Fatal("rejected recovery wrote files", entries, err)
++	}
++}
++
++func truncateTestFile(t *testing.T, path string, size int64) {
++	t.Helper()
++	f, err := os.Create(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := f.Truncate(size); err != nil {
++		f.Close()
++		t.Fatal(err)
++	}
++	if err := f.Close(); err != nil {
++		t.Fatal(err)
++	}
++}
++
+ func TestSaveDetectsSameSizeSameTimestampExternalEdit(t *testing.T) {
+ 	path := filepath.Join(t.TempDir(), "file")
+ 	if err := os.WriteFile(path, []byte("base"), 0600); err != nil {

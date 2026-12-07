@@ -1,0 +1,47 @@
+{
+  "runID": "catalog-fsync-B-domain-r3",
+  "task": "catalog-fsync",
+  "condition": "B-domain",
+  "replicate": 3,
+  "artifactDigest": "ddc53b3d7fd3065ec0726052e84c12b6774cc663b943302aa46eb79a6e94445f",
+  "agentReturnCode": 0,
+  "agentSeconds": 69.253,
+  "visibleReturnCode": 0,
+  "probeReturnCode": 0,
+  "openedFiles": [
+    "internal/editor/crash_test.go",
+    "internal/editor/file.go",
+    "internal/storage/catalog.go",
+    "internal/storage/catalog_test.go",
+    "internal/storage/store.go",
+    "scripts/go"
+  ],
+  "shellCommands": [
+    "/bin/zsh -c \"sed -n '1,240p' internal/storage/catalog.go && printf '\\\\n--- tests ---\\\\n' && rg -n \\\"catalog|cache\\\" internal/storage --glob '*_test.go' | head -80\"",
+    "/bin/zsh -c \"sed -n '1,240p' internal/storage/catalog.go && printf '\\\\n--- tests ---\\\\n' && rg -n \\\"catalog|cache\\\" internal/storage --glob '*_test.go' | head -80\"",
+    "/bin/zsh -c \"cat internal/storage/catalog_test.go; printf '\\\\n--- store ---\\\\n'; ls internal/storage; rg -n \\\"type Store|rename|syncDir|fsync|Rename|Sync\\\\(\\\\)|ops|inject\\\" internal/storage --glob '*.go' | head -120\"",
+    "/bin/zsh -c \"cat internal/storage/catalog_test.go; printf '\\\\n--- store ---\\\\n'; ls internal/storage; rg -n \\\"type Store|rename|syncDir|fsync|Rename|Sync\\\\(\\\\)|ops|inject\\\" internal/storage --glob '*.go' | head -120\"",
+    "/bin/zsh -c \"sed -n '150,260p' internal/storage/store.go; printf '\\\\n--- injection refs ---\\\\n'; rg -n \\\"operation injection|dirSync|syncDir|fsync|\\\\.Sync\\\\(\\\\)|Rename\\\\(\\\" --glob '*.go' | head -120; printf '\\\\n--- scripts/go ---\\\\n'; cat scripts/go\"",
+    "/bin/zsh -c \"sed -n '150,260p' internal/storage/store.go; printf '\\\\n--- injection refs ---\\\\n'; rg -n \\\"operation injection|dirSync|syncDir|fsync|\\\\.Sync\\\\(\\\\)|Rename\\\\(\\\" --glob '*.go' | head -120; printf '\\\\n--- scripts/go ---\\\\n'; cat scripts/go\"",
+    "/bin/zsh -c \"sed -n '140,370p' internal/editor/file.go; printf '\\\\n--- crash test ---\\\\n'; sed -n '150,215p' internal/editor/crash_test.go; printf '\\\\n--- git status ---\\\\n'; git status --short; git log -3 --oneline\"",
+    "/bin/zsh -c \"sed -n '140,370p' internal/editor/file.go; printf '\\\\n--- crash test ---\\\\n'; sed -n '150,215p' internal/editor/crash_test.go; printf '\\\\n--- git status ---\\\\n'; git status --short; git log -3 --oneline\"",
+    "/bin/zsh -c 'gofmt -w internal/storage/catalog.go internal/storage/catalog_test.go && ./scripts/go test ./internal/storage'",
+    "/bin/zsh -c 'gofmt -w internal/storage/catalog.go internal/storage/catalog_test.go && ./scripts/go test ./internal/storage'",
+    "/bin/zsh -c 'toolchain=\"${SASA_GO:-$(command -v go || true)}\"; if [ -z \"$toolchain\" ]; then toolchain=\"$HOME/.local/share/sasa/toolchains/go1.27.3/bin/go\"; fi; \"$(dirname \"$toolchain\")/gofmt\" -w internal/storage/catalog.go internal/storage/catalog_test.go && ./scripts/go test ./internal/storage'",
+    "/bin/zsh -c 'toolchain=\"${SASA_GO:-$(command -v go || true)}\"; if [ -z \"$toolchain\" ]; then toolchain=\"$HOME/.local/share/sasa/toolchains/go1.27.3/bin/go\"; fi; \"$(dirname \"$toolchain\")/gofmt\" -w internal/storage/catalog.go internal/storage/catalog_test.go && ./scripts/go test ./internal/storage'",
+    "/bin/zsh -c 'which -a python3 go git 2>&1 || true; ls /opt/homebrew/bin/python3 /usr/local/bin/python3 2>/dev/null || true; echo TMPDIR=$TMPDIR; echo HOME=$HOME'",
+    "/bin/zsh -c 'which -a python3 go git 2>&1 || true; ls /opt/homebrew/bin/python3 /usr/local/bin/python3 2>/dev/null || true; echo TMPDIR=$TMPDIR; echo HOME=$HOME'",
+    "/bin/zsh -c '/Users/shenming/.pyenv/shims/python3 --version; echo status=$?; ls -l /usr/bin/python3 /Users/shenming/.pyenv/shims/python3'",
+    "/bin/zsh -c '/Users/shenming/.pyenv/shims/python3 --version; echo status=$?; ls -l /usr/bin/python3 /Users/shenming/.pyenv/shims/python3'",
+    "/bin/zsh -c 'mkdir -p /tmp/sasa-gocache && PATH=\"$HOME/.pyenv/shims:$PATH\" GOCACHE=/tmp/sasa-gocache ./scripts/go test ./internal/storage'",
+    "/bin/zsh -c 'mkdir -p /tmp/sasa-gocache && PATH=\"$HOME/.pyenv/shims:$PATH\" GOCACHE=/tmp/sasa-gocache ./scripts/go test ./internal/storage'",
+    "/bin/zsh -c \"sed -n '55,190p' internal/storage/catalog.go; printf '\\\\n--- diff stat ---\\\\n'; /usr/bin/git -c core.fsmonitor=false --no-pager diff --stat 2>&1 | tail -10\"",
+    "/bin/zsh -c \"sed -n '55,190p' internal/storage/catalog.go; printf '\\\\n--- diff stat ---\\\\n'; /usr/bin/git -c core.fsmonitor=false --no-pager diff --stat 2>&1 | tail -10\"",
+    "/bin/zsh -c 'PATH=\"$HOME/.pyenv/shims:$PATH\" GOCACHE=/tmp/sasa-gocache ./scripts/go test ./internal/storage -run '\"'Catalog' -count=1; /usr/bin/git --no-pager diff --name-only 2>/dev/null\"",
+    "/bin/zsh -c 'PATH=\"$HOME/.pyenv/shims:$PATH\" GOCACHE=/tmp/sasa-gocache ./scripts/go test ./internal/storage -run '\"'Catalog' -count=1; /usr/bin/git --no-pager diff --name-only 2>/dev/null\""
+  ],
+  "probeFiles": [
+    "internal/storage/ablation_probe_test.go"
+  ],
+  "status": " M internal/storage/catalog.go\n M internal/storage/catalog_test.go\n?? internal/storage/ablation_probe_test.go\n"
+}

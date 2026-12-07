@@ -1,0 +1,8 @@
+Implemented in `internal/storage/catalog.go`.
+
+- Catalog writes now check short writes, `Write`, `Sync`, `Close`, `Rename`, and directory `Sync` failures, returning contextual errors (`internal/storage/catalog.go:124`).
+- Writes remain atomic via temporary file plus rename. Pre-rename failures preserve the previous complete entry; directory-sync failure is reported after a successful replacement and leaves the new complete entry (`internal/storage/catalog.go:147`).
+- Existing 1 MiB limit, 32-entry pruning, model-catalog modtime behavior, and public API are unchanged.
+- Added failure-injection regression coverage for every durability stage, including temporary-file cleanup (`internal/storage/catalog_test.go:89`).
+
+`./scripts/go test ./internal/storage` passes. No Git staging, commit, or push performed.

@@ -1,0 +1,13 @@
+{
+  "argv": [
+    "./scripts/go",
+    "test",
+    "./internal/storage",
+    "-count=1"
+  ],
+  "cwd": "/var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/sasa-ablation-9015e7fce24b",
+  "returncode": 0,
+  "stdout": "ok  \tgithub.com/shenming0821/Sasa/internal/storage\t0.989s\n",
+  "stderr": "",
+  "seconds": 2.248
+}

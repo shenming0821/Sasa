@@ -1,0 +1,348 @@
+diff --git a/internal/storage/catalog.go b/internal/storage/catalog.go
+--- a/internal/storage/catalog.go
++++ b/internal/storage/catalog.go
+@@ -3,7 +3,9 @@ package storage
+ import (
+ 	"crypto/sha256"
+ 	"encoding/json"
++	"errors"
+ 	"fmt"
++	"io"
+ 	"os"
+ 	"path/filepath"
+ 	"sort"
+@@ -16,6 +18,36 @@ import (
+ const catalogDiskLimit = 32
+ const catalogDiskBytes = 1 << 20
+ 
++type catalogFileOperations struct {
++	createTemp func(string, string) (*os.File, error)
++	write      func(*os.File, []byte) (int, error)
++	sync       func(*os.File) error
++	close      func(*os.File) error
++	chtimes    func(string, time.Time, time.Time) error
++	rename     func(string, string) error
++	syncDir    func(string) error
++}
++
++func diskCatalogFileOperations() catalogFileOperations {
++	return catalogFileOperations{
++		createTemp: os.CreateTemp,
++		write:      func(file *os.File, raw []byte) (int, error) { return file.Write(raw) },
++		sync:       (*os.File).Sync,
++		close:      (*os.File).Close,
++		chtimes:    os.Chtimes,
++		rename:     os.Rename,
++		syncDir:    syncCatalogDirectory,
++	}
++}
++
++func syncCatalogDirectory(path string) error {
++	file, err := os.Open(path)
++	if err != nil {
++		return err
++	}
++	return errors.Join(file.Sync(), file.Close())
++}
++
+ type Catalog struct {
+ 	Key      agent.CacheKey
+ 	Skills   []agent.Skill
+@@ -68,6 +100,10 @@ func (s *Store) SaveModelCatalog(record Catalog) error {
+ }
+ 
+ func (s *Store) saveCatalog(cacheDir string, record Catalog) error {
++	return s.saveCatalogWithOperations(cacheDir, record, diskCatalogFileOperations())
++}
++
++func (s *Store) saveCatalogWithOperations(cacheDir string, record Catalog, ops catalogFileOperations) error {
+ 	if record.Key.Agent.Validate() != nil || !filepath.IsAbs(record.Key.Cwd) || record.Checked.IsZero() {
+ 		return fmt.Errorf("目录缓存身份或时间无效")
+ 	}
+@@ -84,31 +120,45 @@ func (s *Store) saveCatalog(cacheDir string, record Catalog) error {
+ 	if err := os.MkdirAll(dir, 0700); err != nil {
+ 		return err
+ 	}
+-	cacheKey := record.Key
+-	if cacheDir == "model-catalog-cache" {
+-		cacheKey = cacheKey.ModelCatalogKey()
+-	}
+-	key, _ := json.Marshal(cacheKey)
+-	path := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(key)))
++	path := catalogCachePath(s.dir, cacheDir, record.Key)
+ 	if len(record.Models) > 0 {
+ 		if info, err := os.Stat(path); err == nil && info.ModTime().After(record.Checked) {
+ 			return nil
+ 		}
+ 	}
+-	file, err := os.CreateTemp(dir, ".catalog-*")
++	file, err := ops.createTemp(dir, ".catalog-*")
+ 	if err != nil {
+ 		return err
+ 	}
+-	defer os.Remove(file.Name())
+-	_, _ = file.Write(raw)
+-	_ = file.Close()
+-	if len(record.Models) > 0 {
+-		if err := os.Chtimes(file.Name(), record.Checked, record.Checked); err != nil {
+-			return err
++	name := file.Name()
++	defer os.Remove(name)
++	var failures []error
++	if n, err := ops.write(file, raw); err != nil {
++		failures = append(failures, fmt.Errorf("写入目录缓存：%w", err))
++	} else if n != len(raw) {
++		failures = append(failures, fmt.Errorf("写入目录缓存：%w", io.ErrShortWrite))
++	}
++	if len(failures) == 0 && len(record.Models) > 0 {
++		if err := ops.chtimes(name, record.Checked, record.Checked); err != nil {
++			failures = append(failures, fmt.Errorf("设置目录缓存修改时间：%w", err))
+ 		}
+ 	}
+-	if err := os.Rename(file.Name(), path); err != nil {
+-		return err
++	if len(failures) == 0 {
++		if err := ops.sync(file); err != nil {
++			failures = append(failures, fmt.Errorf("同步目录缓存文件：%w", err))
++		}
++	}
++	if err := ops.close(file); err != nil {
++		failures = append(failures, fmt.Errorf("关闭目录缓存临时文件：%w", err))
++	}
++	if err := errors.Join(failures...); err != nil {
++		return fmt.Errorf("保存目录缓存：%w", err)
++	}
++	if err := ops.rename(name, path); err != nil {
++		return fmt.Errorf("替换目录缓存：%w", err)
++	}
++	if err := ops.syncDir(dir); err != nil {
++		return fmt.Errorf("目录缓存已替换，但目录同步失败：%w", err)
+ 	}
+ 	files, _ := os.ReadDir(dir)
+ 	type candidate struct {
+@@ -127,3 +177,11 @@ func (s *Store) saveCatalog(cacheDir string, record Catalog) error {
+ 	}
+ 	return nil
+ }
++
++func catalogCachePath(dir, cacheDir string, key agent.CacheKey) string {
++	if cacheDir == "model-catalog-cache" {
++		key = key.ModelCatalogKey()
++	}
++	raw, _ := json.Marshal(key)
++	return filepath.Join(dir, cacheDir, fmt.Sprintf("%x.json", sha256.Sum256(raw)))
++}
+diff --git a/internal/storage/catalog_test.go b/internal/storage/catalog_test.go
+--- a/internal/storage/catalog_test.go
++++ b/internal/storage/catalog_test.go
+@@ -1,9 +1,13 @@
+ package storage
+ 
+ import (
++	"errors"
+ 	"fmt"
++	"io"
+ 	"os"
+ 	"path/filepath"
++	"strings"
++	"syscall"
+ 	"testing"
+ 	"time"
+ 
+@@ -83,4 +87,195 @@ func TestCatalogCachePersistsMetadataWithBoundsAndIgnoresDamage(t *testing.T) {
+ 	}
+ }
+ 
+-// Durability regression coverage is intentionally incomplete in this fixture.
++func TestCatalogSaveReportsDurabilityFailuresAndPreservesPreviousEntry(t *testing.T) {
++	tests := []struct {
++		name      string
++		wantErr   error
++		replaced  bool
++		configure func(*catalogFileOperations)
++	}{
++		{
++			name:    "write",
++			wantErr: syscall.ENOSPC,
++			configure: func(ops *catalogFileOperations) {
++				ops.write = func(*os.File, []byte) (int, error) { return 0, syscall.ENOSPC }
++			},
++		},
++		{
++			name:    "short-write",
++			wantErr: io.ErrShortWrite,
++			configure: func(ops *catalogFileOperations) {
++				ops.write = func(file *os.File, raw []byte) (int, error) { return file.Write(raw[:1]) }
++			},
++		},
++		{
++			name:    "fsync",
++			wantErr: syscall.EIO,
++			configure: func(ops *catalogFileOperations) {
++				ops.sync = func(*os.File) error { return syscall.EIO }
++			},
++		},
++		{
++			name:    "close",
++			wantErr: syscall.EIO,
++			configure: func(ops *catalogFileOperations) {
++				ops.close = func(file *os.File) error {
++					_ = file.Close()
++					return syscall.EIO
++				}
++			},
++		},
++		{
++			name:    "rename",
++			wantErr: syscall.EACCES,
++			configure: func(ops *catalogFileOperations) {
++				ops.rename = func(string, string) error { return syscall.EACCES }
++			},
++		},
++		{
++			name:     "directory-sync",
++			wantErr:  syscall.ENOSPC,
++			replaced: true,
++			configure: func(ops *catalogFileOperations) {
++				ops.syncDir = func(string) error { return syscall.ENOSPC }
++			},
++		},
++	}
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			dir := t.TempDir()
++			store, err := Open(dir)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer store.Close()
++			checked := time.Now()
++			initial := Catalog{
++				Key:      agent.CacheKey{Agent: agent.Claude, Cwd: "/project"},
++				Commands: []agent.Command{{Name: "old"}},
++				Checked:  checked,
++			}
++			if err := store.SaveCatalog(initial); err != nil {
++				t.Fatal(err)
++			}
++			path := catalogCachePath(dir, "catalog-cache", initial.Key)
++			before, err := os.ReadFile(path)
++			if err != nil {
++				t.Fatal(err)
++			}
++			ops := diskCatalogFileOperations()
++			test.configure(&ops)
++			replacement := initial
++			replacement.Commands = []agent.Command{{Name: "new"}}
++			replacement.Checked = checked.Add(time.Second)
++			err = store.saveCatalogWithOperations("catalog-cache", replacement, ops)
++			if !errors.Is(err, test.wantErr) {
++				t.Fatalf("injected %s failure was not reported: %v", test.name, err)
++			}
++
++			records := store.LoadCatalogs()
++			if len(records) != 1 {
++				t.Fatalf("unexpected catalog entries after %s failure: %d", test.name, len(records))
++			}
++			wantName := "old"
++			if test.replaced {
++				wantName = "new"
++			}
++			if records[0].Commands[0].Name != wantName {
++				t.Fatalf("%s failure left unexpected catalog entry: %+v", test.name, records[0])
++			}
++			if !test.replaced {
++				after, err := os.ReadFile(path)
++				if err != nil {
++					t.Fatal(err)
++				}
++				if string(after) != string(before) {
++					t.Fatalf("%s failure modified the previous complete entry", test.name)
++				}
++			}
++			temporary, err := filepath.Glob(filepath.Join(dir, "catalog-cache", ".catalog-*"))
++			if err != nil || len(temporary) != 0 {
++				t.Fatalf("%s failure left temporary files: %v %v", test.name, temporary, err)
++			}
++		})
++	}
++}
++
++func TestCatalogSaveOrdersFileAndDirectorySync(t *testing.T) {
++	store, err := Open(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer store.Close()
++	ops := diskCatalogFileOperations()
++	var stages []string
++	ops.write = func(file *os.File, raw []byte) (int, error) {
++		stages = append(stages, "write")
++		return file.Write(raw)
++	}
++	ops.sync = func(file *os.File) error {
++		stages = append(stages, "fsync")
++		return file.Sync()
++	}
++	ops.close = func(file *os.File) error {
++		stages = append(stages, "close")
++		return file.Close()
++	}
++	ops.rename = func(from, to string) error {
++		stages = append(stages, "rename")
++		return os.Rename(from, to)
++	}
++	ops.syncDir = func(path string) error {
++		stages = append(stages, "directory-sync")
++		return syncCatalogDirectory(path)
++	}
++	err = store.saveCatalogWithOperations("catalog-cache", Catalog{
++		Key:      agent.CacheKey{Agent: agent.Claude, Cwd: "/project"},
++		Commands: []agent.Command{{Name: "skill"}},
++		Checked:  time.Now(),
++	}, ops)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := strings.Join(stages, ","); got != "write,fsync,close,rename,directory-sync" {
++		t.Fatalf("catalog write was not durable in order: %s", got)
++	}
++}
++
++func TestModelCatalogKeepsCheckedModTimeAndSkipsOlderRecords(t *testing.T) {
++	dir := t.TempDir()
++	store, err := Open(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer store.Close()
++	checked := time.Now().Add(-time.Minute).Truncate(time.Second)
++	initial := Catalog{
++		Key:     agent.CacheKey{Agent: agent.Codex, Cwd: "/first"},
++		Models:  []agent.Model{{Model: "old"}},
++		Checked: checked,
++	}
++	if err := store.SaveModelCatalog(initial); err != nil {
++		t.Fatal(err)
++	}
++	path := catalogCachePath(dir, "model-catalog-cache", initial.Key)
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if difference := info.ModTime().Sub(checked); difference < -time.Second || difference > time.Second {
++		t.Fatalf("model catalog modtime %s does not match checked time %s", info.ModTime(), checked)
++	}
++	older := Catalog{
++		Key:     agent.CacheKey{Agent: agent.Codex, Cwd: "/second"},
++		Models:  []agent.Model{{Model: "new"}},
++		Checked: checked.Add(-time.Minute),
++	}
++	if err := store.SaveModelCatalog(older); err != nil {
++		t.Fatal(err)
++	}
++	records := store.LoadModelCatalogs()
++	if len(records) != 1 || records[0].Models[0].Model != "old" {
++		t.Fatalf("older model catalog replaced a newer entry: %+v", records)
++	}
++}

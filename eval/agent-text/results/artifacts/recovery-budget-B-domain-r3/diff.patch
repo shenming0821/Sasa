@@ -1,0 +1,111 @@
+diff --git a/internal/editor/file.go b/internal/editor/file.go
+--- a/internal/editor/file.go
++++ b/internal/editor/file.go
+@@ -21,6 +21,7 @@ import (
+ 
+ const MaxBytes = 16 << 20
+ const EditBytes = 4 << 20
++const recoveryBudget = 256 << 20
+ const LargeFileReadOnly = "大文件只读模式"
+ 
+ var ErrConflict = errors.New("文件已在外部更改")
+@@ -305,15 +306,19 @@ func writeRecoveryWith(dir string, r Recovery, ops recoveryOperations) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	replaced := r.ID + ".json"
+ 	total := int64(len(raw))
+ 	for _, entry := range entries {
++		if entry.Name() == replaced {
++			continue
++		}
+ 		info, err := entry.Info()
+ 		if err != nil {
+ 			return err
+ 		}
+ 		total += info.Size()
+ 	}
+-	if total > 256<<20 {
++	if total > recoveryBudget {
+ 		return errors.New("恢复副本已达 256 MiB，请先保存文件或处理已有恢复副本")
+ 	}
+ 	f, err := os.CreateTemp(dir, ".checkpoint-*")
+diff --git a/internal/editor/file_test.go b/internal/editor/file_test.go
+--- a/internal/editor/file_test.go
++++ b/internal/editor/file_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"os"
+ 	"path/filepath"
++	"strings"
+ 	"testing"
+ )
+ 
+@@ -129,6 +130,67 @@ func TestInterruptedCheckpointAndCapacityFailureKeepLastDraft(t *testing.T) {
+ 	}
+ }
+ 
++func TestRecoveryBudgetAccountsForReplacementCandidateOnce(t *testing.T) {
++	old := Recovery{ID: RecoveryID("/workspace", "/workspace/file"), Workspace: "/workspace", Path: "/workspace/file", Text: strings.Repeat("旧草稿", 1<<14), Version: 1}
++	next := old
++	next.Text, next.Version = "新草稿", 2
++	probeDir := t.TempDir()
++	if err := WriteRecovery(probeDir, next); err != nil {
++		t.Fatal(err)
++	}
++	probe, err := os.Stat(filepath.Join(probeDir, next.ID+".json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	candidate := probe.Size()
++	fill := func(t *testing.T, dir string, size int64) {
++		t.Helper()
++		f, err := os.Create(filepath.Join(dir, "filler"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err := f.Truncate(size); err != nil {
++			f.Close()
++			t.Fatal(err)
++		}
++		if err := f.Close(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	t.Run("replaced checkpoint is not double counted", func(t *testing.T) {
++		dir := t.TempDir()
++		if err := WriteRecovery(dir, old); err != nil {
++			t.Fatal(err)
++		}
++		fill(t, dir, int64(recoveryBudget)-candidate)
++		if err := WriteRecovery(dir, next); err != nil {
++			t.Fatalf("replacement rejected at exact budget: %v", err)
++		}
++		got, err := Recoveries(dir)
++		if err != nil || len(got) != 1 || got[0].Text != next.Text {
++			t.Fatalf("replacement not recovered: %v, %#v", err, got)
++		}
++	})
++	t.Run("replacement candidate must fit budget", func(t *testing.T) {
++		dir := t.TempDir()
++		if err := WriteRecovery(dir, old); err != nil {
++			t.Fatal(err)
++		}
++		fill(t, dir, int64(recoveryBudget)-candidate+1)
++		if err := WriteRecovery(dir, next); err == nil {
++			t.Fatal("over-budget replacement accepted")
++		}
++		got, err := Recoveries(dir)
++		if err != nil || len(got) != 1 || got[0].Text != old.Text {
++			t.Fatalf("failed replacement lost last envelope: %v, %#v", err, got)
++		}
++		leftovers, err := filepath.Glob(filepath.Join(dir, ".checkpoint-*"))
++		if err != nil || len(leftovers) != 0 {
++			t.Fatalf("failed replacement left temporary files: %v, %v", leftovers, err)
++		}
++	})
++}
++
+ func TestSaveDetectsSameSizeSameTimestampExternalEdit(t *testing.T) {
+ 	path := filepath.Join(t.TempDir(), "file")
+ 	if err := os.WriteFile(path, []byte("base"), 0600); err != nil {

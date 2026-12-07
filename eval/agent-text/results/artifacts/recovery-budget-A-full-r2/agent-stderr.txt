@@ -1,0 +1,5 @@
+Reading additional input from stdin...
+2026-12-04T14:45:10.888650Z ERROR codex_core::tools::router: error=write_stdin failed: stdin is closed for this session; rerun exec_command with tty=true to keep stdin open
+2026-12-04T14:45:11.033252Z ERROR codex_core::tools::router: error=write_stdin failed: stdin is closed for this session; rerun exec_command with tty=true to keep stdin open
+2026-12-04T14:47:14.702763Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /var/folders/8t/brc73fcs07d1slb8w2wdx66h0000gn/T/sasa-ablation-f52ed6f788aa/internal/editor/file_test.go:
+func TestSaveRedirectedParentStopsRecreation(t *testing.T) {
