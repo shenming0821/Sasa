@@ -267,7 +267,7 @@ func (a *App) projectDisclosure(c *native.Context, key, label string, heading, c
 		progress = animateDisclosure(header, "project-open", open)
 		header.Children(func() {
 			heading()
-			arrow = native.Icon(c, chevron).Size(11, 11).Rotate(-90 * (1 - progress))
+			arrow = labelChevron(c, 11).Rotate(-90 * (1 - progress))
 		})
 		if managed {
 			a.projectHeadingActions(c, row, header, projectIDs[0])

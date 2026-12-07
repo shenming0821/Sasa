@@ -238,7 +238,7 @@ func (a *App) processDisclosure(c *native.Context, label, text string, open *boo
 			if hover {
 				opacity = 1
 			}
-			native.Icon(c, chevron).Label(label+"箭头").Size(16, 16).Shrink(0).TextColor(theme.TextMuted).Translate(0, .5).
+			labelChevron(c, 16).Label(label + "箭头").Shrink(0).TextColor(theme.TextMuted).
 				Rotate(-90 * (1 - parts.Progress())).Opacity(opacity)
 			if suffix != nil {
 				native.Spacer(c)

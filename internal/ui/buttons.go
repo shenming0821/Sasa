@@ -41,6 +41,14 @@ func quietIconButton(c *native.Context, label string) native.Element {
 	return quietButton(c, label).Padding(0).AlignItems(native.Center).Justify(native.Center)
 }
 
+func labelChevron(c *native.Context, size float32) native.Element {
+	return native.Icon(c, chevron).Size(size, size).Translate(0, 1)
+}
+
+func timingChevron(c *native.Context) native.Element {
+	return native.Icon(c, chevron).Size(16, 16).Translate(0, .5)
+}
+
 func outlinedButton(c *native.Context, label string) native.Element {
 	return selectableActionButton(c, label, false)
 }

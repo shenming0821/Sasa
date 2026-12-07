@@ -134,7 +134,7 @@ func (a *App) changeCard(c *native.Context, messages []*app.Message) {
 			progress := animateDisclosure(b, "extra-open", *expanded)
 			b.Children(func() {
 				native.Text(c, label).FontSize(12).TextColor(theme.Text)
-				native.Icon(c, chevron).Size(12, 12).Rotate(180 * progress)
+				labelChevron(c, 12).Rotate(180 * progress)
 			})
 		}
 	})

@@ -50,7 +50,7 @@ func (a *App) backgroundTerminalsView(c *native.Context, sessionHeight float32) 
 		buttonFace(c, button, native.Color{}, theme.SurfaceHover, theme.SurfacePressed, 6, 0)
 		button.Children(func() {
 			native.Text(c, label).FontSize(12)
-			native.Icon(c, chevron).Size(14, 14).Rotate(-90*(1-control.Progress())).Translate(0, .5)
+			labelChevron(c, 14).Rotate(-90 * (1 - control.Progress()))
 		})
 	})
 	if !p.open {

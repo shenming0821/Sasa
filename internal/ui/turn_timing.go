@@ -139,9 +139,9 @@ func (s *session) turnTiming(c *native.Context, message *app.Message, motions ..
 						if summary != "" {
 							native.Text(c, "· "+summary).FontSize(12).SingleLine().MinWidth(0)
 						}
-						native.Icon(c, chevron).Label("执行过程箭头 "+message.ID).Size(16, 16).
+						timingChevron(c).Label("执行过程箭头 " + message.ID).
 							Shrink(0).
-							Rotate(-90*(1-s.processScale(message.ID))).Translate(0, 0.5)
+							Rotate(-90 * (1 - s.processScale(message.ID)))
 					})
 
 				} else {

@@ -336,7 +336,7 @@ func gitBranchBaseSelector(c *native.Context, picker *gitBranchPicker, branches 
 		buttonFace(c, trigger, t.Surface, t.SurfaceHover, t.SurfacePressed, 6, 0)
 		trigger.Children(func() {
 			native.Text(c, label).FontSize(12).SingleLine().Grow(1).MinWidth(0)
-			native.Icon(c, chevron).Size(10, 10).Shrink(0).TextColor(t.TextMuted)
+			labelChevron(c, 10).Shrink(0).TextColor(t.TextMuted)
 		})
 		selection.Popup(func(panel native.Element) {
 			panel.Width(trigger.Bounds().W).Padding(4).Radius(8).Background(t.Surface).Border(1, t.Border)

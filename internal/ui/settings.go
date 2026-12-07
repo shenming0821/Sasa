@@ -364,7 +364,7 @@ func (a *App) fontSetting(c *native.Context, label string, value *string, defaul
 		b.Children(func() {
 			native.Row(c).FillWidth().AlignItems(native.Center).Gap(6).Children(func() {
 				native.Text(c, fontDisplayName(*value)).FontSize(12).SingleLine().Grow(1).MinWidth(0)
-				native.Icon(c, chevron).Size(12, 12)
+				labelChevron(c, 12)
 			})
 		})
 		if b.Clicked() {

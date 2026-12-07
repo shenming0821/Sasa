@@ -22,7 +22,7 @@ func (a *App) terminalSetting(c *native.Context) {
 		button.Children(func() {
 			native.Row(c).FillWidth().AlignItems(native.Center).Gap(6).Children(func() {
 				native.Text(c, label).FontSize(12).SingleLine().Grow(1).MinWidth(0)
-				native.Icon(c, chevron).Size(12, 12)
+				labelChevron(c, 12)
 			})
 		})
 		if button.Clicked() {
@@ -71,7 +71,7 @@ func (a *App) awakeSetting(c *native.Context) {
 			button.Children(func() {
 				native.Row(c).FillWidth().AlignItems(native.Center).Gap(6).Children(func() {
 					native.Text(c, label).FontSize(12).SingleLine().Grow(1).MinWidth(0)
-					native.Icon(c, chevron).Size(12, 12)
+					labelChevron(c, 12)
 				})
 			})
 			if button.Clicked() {

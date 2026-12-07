@@ -419,7 +419,7 @@ func (a *App) modelPicker(c *native.Context) {
 	trigger := quietButton(c, "选择模型").Gap(5).MinWidth(0).Shrink(1)
 	trigger.Children(func() {
 		native.Text(c, label).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
-		native.Icon(c, chevron).Size(12, 12)
+		labelChevron(c, 12)
 	})
 	if trigger.Clicked() {
 		a.modelMenuOpen = !a.modelMenuOpen
@@ -706,7 +706,7 @@ func (a *App) turnOptionsMenu(c *native.Context, disabled bool) {
 		trigger := a.emphasizedRowButton(c.Key(label+"-trigger"), label+" "+display).Gap(4).Shrink(0).Padding(2, 6).Radius(6).Disabled(disabled)
 		trigger.Children(func() {
 			native.Text(c, display).FontSize(11).SingleLine()
-			native.Icon(c, chevron).Size(12, 12)
+			labelChevron(c, 12)
 		})
 		if trigger.Clicked() {
 			*open = !*open

@@ -238,7 +238,7 @@ func (a *App) gitCommitsHeader(c *native.Context, w *workspacePage, busy bool, a
 			if commitsOpen(w) {
 				rotation = 0
 			}
-			native.Icon(c, chevron).Size(12, 12).Rotate(rotation).TextColor(t.TextMuted)
+			labelChevron(c, 12).Rotate(rotation).TextColor(t.TextMuted)
 			native.Text(c, "COMMITS").FontSize(11).Bold().TextColor(t.TextMuted)
 		})
 		if b.Clicked() {

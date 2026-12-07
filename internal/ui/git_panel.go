@@ -69,7 +69,7 @@ func (a *App) gitPanel(c *native.Context, w *workspacePage) {
 		button.Children(func() {
 			native.Icon(c, gitIcon).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 			native.Text(c, branch).FontSize(12.5).FontWeight(500).TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
-			native.Icon(c, chevron).Size(11, 11).Shrink(0).TextColor(t.TextMuted)
+			labelChevron(c, 11).Shrink(0).TextColor(t.TextMuted)
 		})
 		native.Spacer(c)
 		if len(w.gitRemotes) > 0 {
@@ -349,7 +349,7 @@ func (a *App) gitGroupHeading(c *native.Context, w *workspacePage, group string,
 		progress := animateDisclosure(header, "open", !w.collapsed[group])
 		header.Children(func() {
 			native.Row(c).Fill().Gap(6).AlignItems(native.Center).Children(func() {
-				native.Icon(c, chevron).Size(12, 12).Rotate(-90 * (1 - progress))
+				labelChevron(c, 12).Rotate(-90 * (1 - progress))
 				native.Text(c, group).FontSize(12).Bold().SingleLine()
 			})
 		})

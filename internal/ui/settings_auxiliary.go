@@ -96,7 +96,7 @@ func (a *App) auxiliaryModelRow(c *native.Context) {
 		trigger := treeButton(c, "选择辅助模型").Width(190).Shrink(0).Height(32).Padding(0, 10).Border(1, c.Theme().Border)
 		trigger.Children(func() {
 			native.Text(c, modelLabel).FontSize(12).SingleLine().Grow(1).MinWidth(0)
-			native.Icon(c, chevron).Size(12, 12)
+			labelChevron(c, 12)
 		})
 		if trigger.Clicked() {
 			if a.auxiliaryPicker == "model" {

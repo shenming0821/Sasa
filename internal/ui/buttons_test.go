@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"testing"
@@ -9,6 +10,34 @@ import (
 
 	native "github.com/egoist/mygo/ui"
 )
+
+func TestLabelChevronKeepsItsCenterWhenRotated(t *testing.T) {
+	const rowSize = 40
+	const scale = 4
+	for _, angle := range []float32{-90, 0, 180} {
+		tester := native.NewTester(func(c *native.Context) {
+			native.Row(c).Size(rowSize, rowSize).AlignItems(native.Center).Justify(native.Center).
+				Background(native.RGB(255, 255, 255)).Children(func() {
+				labelChevron(c, 24).Rotate(angle).TextColor(native.RGB(0, 0, 0))
+			})
+		}, rowSize, rowSize)
+		tester.SetScale(scale)
+		rendered := tester.Image()
+		var ink image.Rectangle
+		for y := 0; y < rendered.Bounds().Dy(); y++ {
+			for x := 0; x < rendered.Bounds().Dx(); x++ {
+				if rendered.RGBAAt(x, y).R < 128 {
+					ink = ink.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		centerX := float64(ink.Min.X+ink.Max.X) / (2 * scale)
+		centerY := float64(ink.Min.Y+ink.Max.Y) / (2 * scale)
+		if ink.Empty() || math.Abs(centerX-rowSize/2) > .25 || math.Abs(centerY-(rowSize/2+1)) > .25 {
+			t.Errorf("angle %g: chevron center=(%g, %g); want (20, 21)", angle, centerX, centerY)
+		}
+	}
+}
 
 func TestPanelTabsKeepSelectionAndInsetFace(t *testing.T) {
 	for _, dark := range []bool{false, true} {
