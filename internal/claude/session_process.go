@@ -130,10 +130,14 @@ func (r *execution) refreshIdleDigest() {
 		return
 	}
 	projection, err := c.transcriptProjection(s.ID)
-	if err != nil || projection != r.projectionDigest {
+	if err != nil {
 		return
 	}
 	if current, err := c.transcriptDigest(s.ID); err == nil && current != s.Digest {
+		if projection != r.projectionDigest {
+			_ = c.recoverBackgroundDigest(s, current)
+			return
+		}
 		s.Digest = current
 		_ = c.save(s)
 	}

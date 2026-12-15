@@ -291,6 +291,10 @@ func (a *App) snapshot() storage.Snapshot {
 			}
 			if !s.writerOccupied && !s.historyReadOnly {
 				item.Active = s.State.Busy || s.recoveryBlocked
+				// A Claude history mismatch alone does not start a submission.
+				if s.kind == agent.Claude && s.recoveryBlocked && !s.State.Disconnected && s.State.ThreadID != "" {
+					item.Active = s.State.Busy || s.saved.Active
+				}
 			}
 			item.Expanded = maps.Clone(s.saved.Expanded)
 			if item.Expanded == nil {

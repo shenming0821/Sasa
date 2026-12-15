@@ -182,6 +182,15 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			bound.restoreMessageEdit()
 			// On a new transport an active/unfinished snapshot is evidence to
 			// investigate, not authority to replay a turn or revive an approval.
+			// Older versions also persisted a blocked history read as an active
+			// submission. Clear that flag only for a verified late reply tied to
+			// a user turn the UI already recorded as finished.
+			if parent := resumed.BackgroundParentTurnID; parent != "" && kind == agent.Claude &&
+				s.saved.Active && s.saved.TurnID == "" && !s.saved.TurnTimings[parent].Finished.IsZero() &&
+				s.saved.Draft == "" && len(s.saved.DraftImages) == 0 && len(s.saved.PendingInputs) == 0 &&
+				!unfinished && !occupied && !s.historyOverflow && resumed.ThreadMeta.Status.Type == "idle" {
+				s.saved.Active = false
+			}
 			s.reviewRequired = s.saved.Active && s.saved.TurnID == ""
 			unconfirmed := false
 			if s.saved.Active && s.saved.TurnID != "" {

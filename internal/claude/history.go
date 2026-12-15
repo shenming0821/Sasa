@@ -554,6 +554,22 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 	if err != nil {
 		return agent.ResumedThread{}, err
 	}
+	backgroundParent := ""
+	if currentDigest != s.Digest && s.run == nil && len(s.Turns) > 0 {
+		c.mu.Lock()
+		live := c.sessions[id]
+		if live != nil && live.Generation == s.Generation && live.Digest == s.Digest {
+			err = c.recoverBackgroundDigest(live, currentDigest)
+			s.Digest = live.Digest
+			if err == nil && s.Digest == currentDigest {
+				backgroundParent = s.Turns[len(s.Turns)-1].ID
+			}
+		}
+		c.mu.Unlock()
+		if err != nil {
+			return agent.ResumedThread{}, fmt.Errorf("保存 Claude 后台回复核验结果：%w", err)
+		}
+	}
 	if s.run == nil && s.idle == nil && s.retiring == nil && len(s.Turns) > 0 && s.Digest != "" && s.Digest == currentDigest {
 		last := len(s.Turns) - 1
 		saved := s.Turns[last]
@@ -599,6 +615,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 			Mode agent.InteractionMode `json:"mode"`
 		}{Mode: mode}
 	}
+	result.BackgroundParentTurnID = backgroundParent
 	return result, ctx.Err()
 }
 

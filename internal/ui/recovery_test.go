@@ -12,6 +12,7 @@ import (
 	"time"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/codex"
 	"github.com/shenming0821/Sasa/internal/storage"
@@ -199,6 +200,47 @@ func TestUnfinishedLostAndUncertainSubmissionRemainExplicit(t *testing.T) {
 			pumpUpdate(t, queue)
 			if !s.recoveryBlocked || a.canSend() || s.State.Busy || s.reviewRequired != tc.review {
 				t.Fatalf("unconfirmed history enabled execution: %+v", s)
+			}
+		})
+	}
+}
+
+func TestClaudeBackgroundRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		active bool
+		parent string
+		review bool
+	}{
+		{"blocked read", false, "", false},
+		{"legacy blocked read", true, "old-turn", false},
+		{"unconfirmed submission", true, "", true},
+		{"unrelated reply", true, "another-turn", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := recoveredBackend("completed")
+			b.resumed.ThreadMeta.Status.Type = "notLoaded"
+			a := New(stubBackend{}, "test", "/first", nil)
+			if err := a.RegisterBackend(agent.Claude, "fixture", b); err != nil {
+				t.Fatal(err)
+			}
+			a.kind, a.runtimeKey, a.State.Agent = agent.Claude, "fixture", agent.Claude
+			a.State.ThreadID, a.State.Draft, a.loaded = "native", "next", false
+			a.saved.Active = tc.active
+			a.saved.TurnTimings = map[string]app.TurnTiming{"old-turn": {Finished: time.Now()}}
+			queue := make(chan func(), 8)
+			a.dispatch = func(fn func()) { queue <- fn }
+			a.recoverSession(a.session)
+			pumpUpdate(t, queue)
+			if !a.recoveryBlocked || a.snapshot().Sessions[0].Active != tc.active {
+				t.Fatal("history mismatch changed submission state")
+			}
+			b.resumed.ThreadMeta.Status.Type = "idle"
+			b.resumed.BackgroundParentTurnID = tc.parent
+			a.recoverSession(a.session)
+			pumpUpdate(t, queue)
+			if a.canSend() == tc.review || a.reviewRequired != tc.review || a.snapshot().Sessions[0].Active != tc.review {
+				t.Fatalf("unexpected review state after retry: %s", a.State.Notice)
 			}
 		})
 	}
