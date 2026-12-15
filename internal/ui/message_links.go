@@ -23,6 +23,13 @@ type fileLocation struct {
 	line, column int
 }
 
+type messageFileAutolinksKey struct{}
+
+type messageRevealState struct {
+	source string
+	ready  bool
+}
+
 func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
 	theme := c.Theme()
 	palette := a.activePalette(theme)
@@ -30,9 +37,20 @@ func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
 	a.md.Theme.Strong = theme.Danger
 	a.md.Theme.Mark = search.match
 	a.md.Theme.CodeColors = palette.editor.codeColors
-	text := message.Text
 	owner := a.session
 	cwd := owner.State.Cwd
+	box := native.Column(c.Key("stream:" + message.ID)).FillWidth()
+	revealed := native.Local(box, messageRevealState{}, func() messageRevealState { return messageRevealState{} })
+	if revealed.source != message.Text || !message.Done {
+		revealed.source, revealed.ready = message.Text, false
+	}
+	text := message.Text
+	var links *messageFileAutolinks
+	if message.Done && revealed.ready {
+		links = native.Local(box, messageFileAutolinksKey{}, func() messageFileAutolinks { return messageFileAutolinks{} })
+		text = links.render(cwd, text, a.application().workspaceRevision)
+		links.watchFiles(a.application())
+	}
 	a.md.LoadImage = markdown.FileImages(cwd)
 	a.md.OnLink = func(destination string) {
 		if path, ok := messageImageDestination(cwd, destination); ok {
@@ -50,7 +68,7 @@ func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
 			})
 			return
 		}
-		root, path, err := messageFileLink(cwd, destination)
+		root, path, location, err := messageFileLink(cwd, destination)
 		if err != nil {
 			owner.State.Error = "打开文件链接失败：" + err.Error()
 			return
@@ -58,10 +76,14 @@ func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
 		if path != "" {
 			application := a.application()
 			application.openFile(root, path)
-			if file := application.currentFile(); file != nil {
-				file.pendingLocation = messageLinkLocation(destination)
-				file.pinFrame = 0
+			for _, file := range application.files {
+				if file.root == root && file.path == path {
+					file.pendingLocation = location
+					file.pinFrame = 0
+					break
+				}
 			}
+			c.Invalidate()
 		}
 	}
 	opts := &a.md
@@ -72,18 +94,36 @@ func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
 		if c := a.sessionFindCurrent(message); c != nil {
 			cur = *c
 		}
-		fm = sessionFindMarks(message.Text, a.find.query, cur)
-		text = applyMarkEdits(message.Text, fm.edits)
+		ranges := sessionFindRanges(message.Text, a.find.query)
+		if links != nil {
+			cur = links.searchRange(cur)
+			for index, match := range ranges {
+				ranges[index] = links.searchRange(match)
+			}
+		}
+		fm = sessionFindRangeMarks(text, ranges, cur)
+		text = applyMarkEdits(text, fm.edits)
 		o = findMessageOptions(&a.md)
 		o.CodeBlock = func(cc *native.Context, b *markdown.CodeBlockView) {
 			a.findCodeBlock(cc, message, b)
 		}
 		opts = o
 	}
+	if message.Done && !revealed.ready {
+		if o == nil {
+			o = findMessageOptions(&a.md)
+			opts = o
+		}
+		o.OnRevealed = func() {
+			if !revealed.ready {
+				revealed.ready = true
+				c.Invalidate()
+			}
+		}
+	}
 	// Stream's reveal lives on the element; a row that unmounts and
 	// rebuilds would type what it already showed. Only the first mounted
 	// view of a message streams; later views show it as it is.
-	box := native.Column(c.Key("stream:" + message.ID)).FillWidth()
 	armed := native.Local(box, streamArmedKey{}, func() bool { return false })
 	box.Children(func() {
 		if owner.streamReveal(message, armed) {
@@ -130,18 +170,7 @@ func (s *session) streamReveal(m *app.Message, armed *bool) bool {
 	return false
 }
 
-func messageLinkLocation(destination string) *fileLocation {
-	path, fragment, _ := strings.Cut(destination, "#")
-	if decoded, err := url.PathUnescape(path); err == nil {
-		path = decoded
-	}
-	match := messageFileLocationSuffix.FindStringSubmatch(path)
-	if match == nil {
-		if decoded, err := url.PathUnescape(fragment); err == nil {
-			fragment = decoded
-		}
-		match = messageFileLocationFragment.FindStringSubmatch(fragment)
-	}
+func parseMessageFileLocation(match []string) *fileLocation {
 	if match == nil {
 		return nil
 	}
@@ -175,52 +204,66 @@ func (d *filePage) resolveFileLocation(viewportHeight float32) {
 	d.pendingLocation = nil
 }
 
-func messageFileLink(cwd, destination string) (string, string, error) {
-	if candidate := messageFileLocationSuffix.ReplaceAllString(destination, ""); candidate != destination {
-		if local, err := url.Parse(candidate); err == nil && (local.Scheme == "" || strings.EqualFold(local.Scheme, "file")) {
-			destination = candidate
+func messageFileLink(cwd, destination string) (string, string, *fileLocation, error) {
+	parsed, err := url.Parse(destination)
+	if err != nil || parsed.Opaque != "" {
+		address, _, _ := strings.Cut(destination, "#")
+		if name := messageFileLocationSuffix.ReplaceAllString(address, ""); name != address && name != "" {
+			if local, parseErr := url.Parse(name); parseErr == nil && local.Scheme == "" && local.Host == "" {
+				parsed, err = url.Parse("./" + destination)
+			}
 		}
 	}
-	parsed, err := url.Parse(destination)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "" && scheme != "file" {
-		return "", "", nil
+		return "", "", nil, nil
 	}
 	if parsed.Host != "" && parsed.Host != "localhost" || parsed.Opaque != "" || parsed.User != nil {
-		return "", "", fmt.Errorf("不支持的本地文件地址：%s", destination)
+		return "", "", nil, fmt.Errorf("不支持的本地文件地址：%s", destination)
 	}
-	path := messageFileLocationSuffix.ReplaceAllString(parsed.Path, "")
+	path, locationPath := parsed.Path, parsed.Path
+	if scheme == "file" {
+		locationPath = parsed.EscapedPath()
+	}
+	var location *fileLocation
+	if match := messageFileLocationSuffix.FindStringSubmatch(locationPath); match != nil {
+		if location = parseMessageFileLocation(match); location != nil {
+			path = strings.TrimSuffix(path, match[0])
+		}
+	} else {
+		location = parseMessageFileLocation(messageFileLocationFragment.FindStringSubmatch(parsed.Fragment))
+	}
 	if path == "" {
-		return "", "", nil
+		return "", "", nil, nil
 	}
 	if strings.ContainsAny(path, "\x00\r\n") {
-		return "", "", fmt.Errorf("文件路径包含无效字符")
+		return "", "", nil, fmt.Errorf("文件路径包含无效字符")
 	}
 	if !filepath.IsAbs(cwd) {
-		return "", "", fmt.Errorf("会话工作目录无效：%s", cwd)
+		return "", "", nil, fmt.Errorf("会话工作目录无效：%s", cwd)
 	}
 	root := filepath.Clean(cwd)
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
-	}
-	path = filepath.Clean(path)
+	path = absoluteMessagePath(root, path)
 	if !workspace.Contains(root, path) {
 		root = filepath.Dir(path)
 	}
-	return root, path, nil
+	return root, path, location, nil
+}
+
+func absoluteMessagePath(cwd, path string) string {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	return filepath.Clean(path)
 }
 
 // messageImageDestination resolves a clicked image destination to a local
 // path for the in-app viewer; other schemes and non-image links return false.
 func messageImageDestination(cwd, destination string) (string, bool) {
-	path, _, _ := strings.Cut(destination, "#")
-	if decoded, err := url.PathUnescape(path); err == nil {
-		path = decoded
-	}
-	parsed, err := url.Parse(path)
+	parsed, err := url.Parse(destination)
 	if err != nil {
 		return "", false
 	}

@@ -171,6 +171,27 @@ func TestSessionFindCodeBlockHits(t *testing.T) {
 	}
 }
 
+func TestSessionFindImageAltCodeMarksOutsideImage(t *testing.T) {
+	source := "看 ![图标 `foo.go`](icon.png)"
+	marked := sessionFindMarked(source, "foo", sessionFindRanges(source, "foo")[0])
+	if marked != "看 <mark>![图标 `foo.go`](icon.png)</mark>" {
+		t.Fatalf("image alt text contains markup: %q", marked)
+	}
+}
+
+func TestSessionFindLinkedCodeKeepsCurrentMatchInTable(t *testing.T) {
+	source := "| 文件 |\n| --- |\n| [`main.go`](docs/main.go) |"
+	matches := sessionFindRanges(source, "main")
+	label := sessionFindMarked(source, "main", matches[0])
+	if !strings.Contains(label, "[<mark><u>`main`</u></mark>`.go`](docs/main.go)") {
+		t.Fatalf("link destination displaced the active code mark: %q", label)
+	}
+	destination := sessionFindMarked(source, "main", matches[1])
+	if !strings.Contains(destination, "<mark><u>[`main.go`](docs/main.go)</u></mark>") {
+		t.Fatalf("link destination did not mark the visible link: %q", destination)
+	}
+}
+
 func TestMarkSpansHighlightsOnlyMatches(t *testing.T) {
 	ranges := sessionFindRanges("ab sasa cd sasa", "sasa")
 	mark := native.RGBA(1, 2, 3, .25)

@@ -22,6 +22,7 @@ func workspacePathChanged(paths map[string]bool, path string) bool {
 }
 
 func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
+	a.workspaceRevision++
 	metadataChanged := a.branchMetadataChanged(w.root, paths)
 	if metadataChanged {
 		a.invalidateBranchCatalog(w.root)

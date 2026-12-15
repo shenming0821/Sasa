@@ -94,8 +94,11 @@ func sessionFindRanges(text, query string) [][2]int {
 // brighter (paragraphs and headings) it stays a plain mark; elsewhere
 // it is underlined instead.
 func sessionFindMarks(src, query string, cur [2]int) *findMarks {
+	return sessionFindRangeMarks(src, sessionFindRanges(src, query), cur)
+}
+
+func sessionFindRangeMarks(src string, raw [][2]int, cur [2]int) *findMarks {
 	fm := &findMarks{curBlock: -1}
-	raw := sessionFindRanges(src, query)
 	if len(raw) == 0 {
 		return fm
 	}
@@ -125,20 +128,23 @@ func sessionFindMarks(src, query string, cur [2]int) *findMarks {
 		}
 		inlines := doc.Inlines(i)
 		var tops, texts []parser.Inline
-		autoEnd := -1 // subtree end of a wrapping autolink
+		var codes []int
+		skipUntil := -1
 		for j := 0; j < len(inlines); j = inlines[j].Next {
 			tops = append(tops, inlines[j])
 		}
 		for j, inl := range inlines {
-			if j < autoEnd {
+			if j < skipUntil {
 				continue
 			}
-			if inl.Kind == parser.Link && inl.Auto {
-				autoEnd = inl.Next // a tag inside its <> renders literally
+			if inl.Kind == parser.Image || inl.Kind == parser.Link && inl.Auto {
+				skipUntil = inl.Next
 				continue
 			}
 			if inl.Kind == parser.Text {
 				texts = append(texts, inl)
+			} else if inl.Kind == parser.Code {
+				codes = append(codes, j)
 			}
 		}
 		codeHits := map[int][]codeHit{}
@@ -162,6 +168,24 @@ func sessionFindMarks(src, query string, cur [2]int) *findMarks {
 				}
 			}
 			if tight {
+				continue
+			}
+			for _, j := range codes {
+				inl := inlines[j]
+				if s >= inl.Start && e <= inl.End {
+					if _, ok := codeHits[j]; !ok {
+						codeOrder = append(codeOrder, j)
+					}
+					codeHits[j] = append(codeHits[j], codeHit{s, e, mark})
+					fm.covers = append(fm.covers, r)
+					done[k] = true
+					if mark {
+						fm.curBlock = i
+					}
+					break
+				}
+			}
+			if done[k] {
 				continue
 			}
 			lo := -1
@@ -189,23 +213,17 @@ func sessionFindMarks(src, query string, cur [2]int) *findMarks {
 			if mark {
 				fm.curBlock = i
 			}
-			if lo == hi && tops[lo].Kind == parser.Code {
-				if _, ok := codeHits[lo]; !ok {
-					codeOrder = append(codeOrder, lo)
-				}
-				codeHits[lo] = append(codeHits[lo], codeHit{s, e, mark})
-			} else {
-				fm.edits = append(fm.edits, wrap(runeOf(tops[lo].Start), runeOf(tops[hi].End), mark, b.Kind))
-			}
+			fm.edits = append(fm.edits, wrap(runeOf(tops[lo].Start), runeOf(tops[hi].End), mark, b.Kind))
 		}
 		for _, j := range codeOrder {
 			hits := codeHits[j]
-			e := markEdit{lo: runeOf(tops[j].Start), hi: runeOf(tops[j].End)}
-			e.repl = splitCodeSpan(src, tops[j], hits, b.Kind == parser.TableCell)
+			node := inlines[j]
+			e := markEdit{lo: runeOf(node.Start), hi: runeOf(node.End)}
+			e.repl = splitCodeSpan(src, node, hits, b.Kind == parser.TableCell)
 			for _, h := range hits {
 				if h.cur {
 					e.cur = true
-					e.ovr = splitCodeSpan(src, tops[j], []codeHit{h}, false)
+					e.ovr = splitCodeSpan(src, node, []codeHit{h}, false)
 				}
 			}
 			fm.edits = append(fm.edits, e)
@@ -338,11 +356,15 @@ func applyMarkEdits(src string, edits []markEdit) string {
 		return src
 	}
 	slices.SortFunc(edits, func(x, y markEdit) int { return x.lo - y.lo })
+	current := slices.IndexFunc(edits, func(edit markEdit) bool { return edit.cur })
 	runes := []rune(src)
 	var b strings.Builder
 	b.Grow(len(src) * 2)
 	pos, last := 0, -1
-	for _, e := range edits {
+	for index, e := range edits {
+		if current >= 0 && index != current && e.lo < edits[current].hi && e.hi > edits[current].lo {
+			continue
+		}
 		if e.lo < last {
 			continue // covered by an enclosing mark already emitted
 		}

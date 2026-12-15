@@ -252,6 +252,15 @@ func (s *ListState) AnchorRow(row int, inset float32) {
         "case st.o.OnLink != nil:",
         'case st.o.OnLink != nil && !strings.HasPrefix(dest, "#"):',
     ))
+    edits["ui/markdown/view.go"].extend([
+        ("\tReveal *Reveal\n", "\tReveal *Reveal\n\tOnRevealed func()\n"),
+        (
+            "\tif revealing || st.reveal.fading() {\n",
+            "\tif !streaming && !revealing && !st.reveal.fading() && o.OnRevealed != nil {\n"
+            "\t\to.OnRevealed()\n\t}\n"
+            "\tif revealing || st.reveal.fading() {\n",
+        ),
+    ])
     # Search marks split inline code into differently colored spans. Keep the
     # rounded padding at the outer ends, and join adjacent backgrounds at the
     # glyph boundary so their translucent fills never overlap.

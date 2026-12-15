@@ -28,6 +28,7 @@ type editorState struct {
 	activeTab, activeWorkspace, rightTab      string
 	files                                     map[string]*filePage
 	workspaces                                map[string]*workspacePage
+	workspaceRevision                         uint64
 	fileQuitPending                           bool
 	fileExitRequested                         bool
 	gitQuitPending                            bool

@@ -5,11 +5,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
@@ -17,25 +20,25 @@ func TestMessageFileLinkPaths(t *testing.T) {
 	root := t.TempDir()
 	for _, destination := range []string{"docs/实施 计划.md", "./docs/实施%20计划.md#当前接续点", filepath.Join(root, "docs/实施 计划.md"), (&url.URL{Scheme: "file", Path: filepath.Join(root, "docs/实施 计划.md")}).String()} {
 		t.Run(destination, func(t *testing.T) {
-			gotRoot, path, err := messageFileLink(root, destination)
+			gotRoot, path, _, err := messageFileLink(root, destination)
 			if err != nil || gotRoot != root || path != filepath.Join(root, "docs/实施 计划.md") {
 				t.Fatalf("root=%q path=%q err=%v", gotRoot, path, err)
 			}
 		})
 	}
 	outside := filepath.Join(t.TempDir(), "outside.md")
-	gotRoot, path, err := messageFileLink(root, outside)
+	gotRoot, path, _, err := messageFileLink(root, outside)
 	if err != nil || gotRoot != filepath.Dir(outside) || path != outside {
 		t.Fatalf("outside root=%q path=%q err=%v", gotRoot, path, err)
 	}
 	for _, destination := range []string{"javascript:alert(1)", "command:run", "#heading", ""} {
-		_, path, err := messageFileLink(root, destination)
+		_, path, _, err := messageFileLink(root, destination)
 		if err != nil || path != "" {
 			t.Fatalf("unexpected file for %q: %q %v", destination, path, err)
 		}
 	}
 	for _, destination := range []string{"file://server/path", "//server/path", "file:relative", "bad%zz", "bad%00.md"} {
-		if _, _, err := messageFileLink(root, destination); err == nil {
+		if _, _, _, err := messageFileLink(root, destination); err == nil {
 			t.Errorf("invalid link accepted: %q", destination)
 		}
 	}
@@ -63,6 +66,100 @@ func TestMessageLinkClickOpensEditor(t *testing.T) {
 	}
 }
 
+func TestMessageFileAutolinkOpensExistingEditor(t *testing.T) {
+	for _, done := range []bool{true, false} {
+		t.Run(fmt.Sprint(done), func(t *testing.T) {
+			a, queue, root := p4App(t)
+			reference := "src/views/main/certificate/components/confirmDialog.vue:9:3"
+			path := filepath.Join(root, strings.TrimSuffix(reference, ":9:3"))
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Repeat("sasa\n", 20)
+			if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+			a.openFile(root, path)
+			a.md.Reveal = &markdown.Reveal{Unit: markdown.AtOnce}
+			message := &app.Message{ID: "auto-file", Role: "assistant", Text: "检查 `" + reference + "`。", Done: done}
+			a.State.Messages = []*app.Message{message}
+			tt := native.NewTester(a.view, 1000, 760)
+			p4Wait(t, tt, queue, func() bool { return a.currentFile() != nil && a.currentFile().loaded })
+			file := a.currentFile()
+			file.buffer.Set(text + "未保存")
+			file.observe()
+			a.selectSession(a.session)
+			tt.Frame()
+			if !done {
+				_ = tt.Click(reference)
+				if a.currentFile() != nil {
+					t.Fatal("automatic link opened while the response was still streaming")
+				}
+				message.Done = true
+				tt.Frame()
+			}
+			if err := tt.Click(reference); err != nil {
+				t.Fatal(err)
+			}
+			p4Wait(t, tt, queue, func() bool { return file.pendingLocation == nil && file.caret == 42 })
+			if a.currentFile() != file || len(a.files) != 1 || file.buffer.String() != text+"未保存" || !file.dirty() {
+				t.Fatal("the referenced file did not reuse the open editor and its unsaved buffer")
+			}
+			if a.State.Messages[0].Text != "检查 `"+reference+"`。" || len(tt.OpenedURLs()) != 0 {
+				t.Fatal("the autolink changed the conversation source or opened an external URL")
+			}
+		})
+	}
+}
+
+func TestMessageFileAutolinkRecognizesExistingFiles(t *testing.T) {
+	root := t.TempDir()
+	name := "方案 (甲)&copy;.md"
+	path := filepath.Join(root, name)
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	address := (&url.URL{Scheme: "file", Path: path}).String()
+	source := "相对 `" + name + ":8`，绝对 `" + path + "#L9C2`，URL `" + address + ":10`。\n\n" +
+		"`missing.go:1` `.../README.md:3` `https://example.com` `" + root + "`\n\n" +
+		"[`" + name + "`](https://example.com)\n\n```\n`" + name + "`\n```"
+	links := messageFileAutolinks{}
+	rendered := links.render(root, source, 0)
+	doc := parser.Parse(rendered)
+	var destinations []string
+	for block := 0; block < doc.Len(); block++ {
+		for _, span := range doc.Inlines(block) {
+			if span.Kind == parser.Link {
+				destinations = append(destinations, span.Dest)
+			}
+		}
+	}
+	want := []string{address + "#L8C1", address + "#L9C2", address + "#L10C1", "https://example.com"}
+	if !slices.Equal(destinations, want) {
+		t.Fatalf("links = %q, want %q", destinations, want)
+	}
+	if got := links.render(t.TempDir(), "`"+name+"`", 0); got != "`"+name+"`" {
+		t.Fatalf("autolink resolved a relative file against another session: %q", got)
+	}
+}
+
+func TestMessageFileAutolinkKeepsSearchHighlight(t *testing.T) {
+	root := t.TempDir()
+	name := "方案.md"
+	if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := "打开 `" + name + ":9` 后继续。"
+	links := messageFileAutolinks{}
+	rendered := links.render(root, source, 0)
+	match := links.searchRange(sessionFindRanges(source, "方案")[0])
+	marks := sessionFindRangeMarks(rendered, [][2]int{match}, match)
+	marked := applyMarkEdits(rendered, marks.edits)
+	if !strings.Contains(marked, "[<mark>`方案`</mark>`.md:9`](<file:") || marks.curSrc != marked {
+		t.Fatalf("search highlight did not stay inside the file link: %q", marked)
+	}
+}
+
 func TestMessageFileLinksWithLocations(t *testing.T) {
 	root := t.TempDir()
 	for _, destination := range []string{
@@ -74,20 +171,20 @@ func TestMessageFileLinksWithLocations(t *testing.T) {
 		"src/pages/factoryWestDrug/westDrug.vue%3A5011",
 	} {
 		t.Run(destination, func(t *testing.T) {
-			gotRoot, path, err := messageFileLink(root, destination)
+			gotRoot, path, _, err := messageFileLink(root, destination)
 			if err != nil || gotRoot != root || path != filepath.Join(root, "src/pages/factoryWestDrug/westDrug.vue") {
 				t.Fatalf("root=%q path=%q err=%v", gotRoot, path, err)
 			}
 		})
 	}
 	for _, destination := range []string{"README.md:12", "README.md:12:3"} {
-		_, path, err := messageFileLink(root, destination)
+		_, path, _, err := messageFileLink(root, destination)
 		if err != nil || path != filepath.Join(root, "README.md") {
 			t.Fatalf("destination=%q path=%q err=%v", destination, path, err)
 		}
 	}
 	for _, destination := range []string{"https://example.com:8080", "command:run:12"} {
-		_, path, err := messageFileLink(root, destination)
+		_, path, _, err := messageFileLink(root, destination)
 		if err != nil || path != "" {
 			t.Fatalf("unexpected file for %q: %q %v", destination, path, err)
 		}
@@ -171,6 +268,7 @@ func TestMessageLinkLocatesLineAndPreservesBuffer(t *testing.T) {
 }
 
 func TestMessageLinkLocationFormats(t *testing.T) {
+	root := t.TempDir()
 	for _, test := range []struct {
 		link         string
 		line, column int
@@ -186,7 +284,10 @@ func TestMessageLinkLocationFormats(t *testing.T) {
 		{"code.go:99999999999999999999999", 0, 0},
 	} {
 		t.Run(test.link, func(t *testing.T) {
-			position := messageLinkLocation(test.link)
+			_, _, position, err := messageFileLink(root, test.link)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if test.line == 0 {
 				if position != nil {
 					t.Fatalf("unexpected position: %+v", position)
@@ -195,6 +296,240 @@ func TestMessageLinkLocationFormats(t *testing.T) {
 				t.Fatalf("position=%+v expected=%d:%d", position, test.line, test.column)
 			}
 		})
+	}
+}
+
+func TestMessageFileAutolinkKeepsExclamationAndSearchOffsets(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{`!`, `\!`, `\\!`} {
+		source := "注意" + marker + "`README.md`已更新"
+		links := messageFileAutolinks{}
+		rendered := links.render(root, source, 0)
+		doc := parser.Parse(rendered)
+		inlines := doc.Inlines(1)
+		if index := slices.IndexFunc(inlines, func(inline parser.Inline) bool { return inline.Kind == parser.Link }); index < 1 || !strings.HasSuffix(inlines[index-1].Text, "!") {
+			t.Fatalf("marker %q did not retain exclamation and link: %q", marker, rendered)
+		}
+		query := "README.md"
+		match := links.searchRange(sessionFindRanges(source, query)[0])
+		if got := string([]rune(rendered)[match[0]:match[1]]); got != query {
+			t.Fatalf("query %q maps to %q in %q", query, got, rendered)
+		}
+	}
+}
+
+func TestMessageFileAutolinkKeepsStreamingPace(t *testing.T) {
+	a, _, _ := p4App(t)
+	a.md.Reveal = &markdown.Reveal{Unit: markdown.ByWord, CatchUp: time.Second}
+	message := &app.Message{ID: "streamed-file", Text: "检查 `README"}
+	tester := native.NewTester(func(c *native.Context) { a.messageMarkdown(c, message) }, 800, 240)
+	tester.Advance(time.Second)
+	if !tester.HasText("README") {
+		t.Fatal("the beginning of the file reference never streamed")
+	}
+	message.Text += ".md` " + strings.Repeat("更多正文 ", 25) + "回复末尾"
+	tester.Frame()
+	if tester.HasText("回复末尾") {
+		t.Fatal("the rest of the response became visible as soon as the code span closed")
+	}
+	tester.Advance(2 * time.Second)
+	if !tester.HasText("回复末尾") {
+		t.Fatal("the remainder of the response did not stream")
+	}
+}
+
+func TestMessageFileAutolinkRefreshesMountedMessageOnWorkspaceChanges(t *testing.T) {
+	a, _, root := p4App(t)
+	page := a.workspace(root)
+	clear(page.expanded)
+	name := "new_file.go"
+	path := filepath.Join(root, name)
+	message := &app.Message{ID: "referenced-file", Text: "新增 `" + name + "`。", Done: true}
+	tester := native.NewTester(func(c *native.Context) { a.messageMarkdown(c, message) }, 600, 140)
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.applyWorkspaceChanges(page, map[string]bool{path: true})
+	tester.Frame()
+	if err := tester.Click(name); err != nil || a.currentFile() == nil || a.currentFile().path != path {
+		t.Fatalf("newly created file link did not open: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	a.selectSession(a.session)
+	a.applyWorkspaceChanges(page, map[string]bool{path: true})
+	tester.Frame()
+	_ = tester.Click(name)
+	if a.currentFile() != nil {
+		t.Fatal("removed file still had a clickable link")
+	}
+}
+
+func TestMessageFileAutolinkWaitsForCompletedReveal(t *testing.T) {
+	a, _, _ := p4App(t)
+	a.md.Reveal = &markdown.Reveal{Unit: markdown.ByWord, CatchUp: time.Second}
+	message := &app.Message{ID: "completed-reveal", Text: "检查 `README.md` "}
+	tester := native.NewTester(func(c *native.Context) { a.messageMarkdown(c, message) }, 800, 300)
+	tester.Advance(time.Second)
+	message.Text += strings.Repeat("继续输出正文 ", 30) + "待渐显末尾"
+	tester.Frame()
+	message.Done = true
+	tester.Frame()
+	if tester.HasText("待渐显末尾") {
+		t.Fatal("completing the response flushed the pending reveal")
+	}
+	tester.Advance(3 * time.Second)
+	if !tester.HasText("待渐显末尾") {
+		t.Fatal("completed response did not finish revealing")
+	}
+	if err := tester.Click("README.md"); err != nil || a.currentFile() == nil {
+		t.Fatalf("finished reveal did not enable the file link: %v", err)
+	}
+}
+
+func TestMessageFileAutolinkWatchesUnexpandedReferenceDirectory(t *testing.T) {
+	a, queue, root := p4App(t)
+	parent := filepath.Join(root, "internal", "ui")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := "internal/ui/future.go"
+	path := filepath.Join(root, name)
+	message := &app.Message{ID: "nested-reference", Role: "assistant", Text: "计划新增 `" + name + "`", Done: true}
+	a.State.Messages = []*app.Message{message}
+	tester := native.NewTester(a.view, 1000, 760)
+	tester.Frame()
+	page := a.workspace(root)
+	if page.expanded[parent] || page.watcher == nil || !slices.Contains(page.watcher.WatchList(), parent) {
+		t.Fatal("unexpanded reference directory was not watched")
+	}
+	if err := os.WriteFile(path, []byte("package ui\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := a.workspaceRevision
+	p4Wait(t, tester, queue, func() bool { return a.workspaceRevision > before })
+	if err := tester.Click(name); err != nil || a.currentFile() == nil || a.currentFile().path != path {
+		t.Fatalf("new file was not linked after its filesystem event: %v", err)
+	}
+	a.selectSession(a.session)
+	tester.Frame()
+	before = a.workspaceRevision
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool { return a.workspaceRevision > before })
+	_ = tester.Click(name)
+	if a.currentFile() != nil {
+		t.Fatal("removed file retained its link")
+	}
+}
+
+func TestMessageFileAutolinkPreservesLiteralPathAndLocation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "C#"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"C#/Program.cs", "backup%3A10", "log:10", "log", "README.md", "report#L4"} {
+		if err := os.WriteFile(filepath.Join(root, file), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		reference, path string
+		location        *fileLocation
+	}{
+		{"C#/Program.cs:42", "C#/Program.cs", &fileLocation{42, 1}},
+		{"C#/Program.cs#L42C2", "C#/Program.cs", &fileLocation{42, 2}},
+		{"backup%3A10", "backup%3A10", nil},
+		{"log:10", "log:10", nil},
+		{"log:10#L2", "log:10", &fileLocation{2, 1}},
+		{"report#L4", "report#L4", nil},
+		{"README.md:0", "", nil},
+		{"README.md:12:0", "", nil},
+		{"README.md#L0", "", nil},
+		{"README.md:99999999999999999999999999", "", nil},
+	} {
+		t.Run(test.reference, func(t *testing.T) {
+			destination := existingMessageFile(root, test.reference)
+			if test.path == "" {
+				if destination != "" {
+					t.Fatalf("invalid location produced a link: %q", destination)
+				}
+				return
+			}
+			_, path, location, err := messageFileLink(root, destination)
+			if err != nil || path != filepath.Join(root, test.path) {
+				t.Fatalf("destination %q opened %q: %v", destination, path, err)
+			}
+			if test.location == nil && location != nil || test.location != nil && (location == nil || *location != *test.location) {
+				t.Fatalf("destination %q resolved location %+v, want %+v", destination, location, test.location)
+			}
+		})
+	}
+}
+
+func TestMessageFileAutolinkWatchesNewReferenceDirectories(t *testing.T) {
+	a, queue, root := p4App(t)
+	name := "internal/new/deep/future.go"
+	path := filepath.Join(root, name)
+	parent := filepath.Dir(path)
+	a.State.Messages = []*app.Message{{ID: "future-directory", Role: "assistant", Text: "计划新增 `" + name + "`", Done: true}}
+	tester := native.NewTester(a.view, 1000, 760)
+	tester.Frame()
+	page := a.workspace(root)
+	if page.watcher == nil || !slices.Contains(page.watcher.WatchList(), filepath.Join(root, "internal")) {
+		t.Fatal("existing ancestor was not watched")
+	}
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool { return slices.Contains(page.watcher.WatchList(), parent) })
+	before := a.workspaceRevision
+	if err := os.WriteFile(path, []byte("package ui\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool { return a.workspaceRevision > before })
+	if err := tester.Click(name); err != nil || a.currentFile() == nil || a.currentFile().path != path {
+		t.Fatalf("file in new directory did not become clickable: %v", err)
+	}
+}
+
+func TestMessageFileAutolinkLocatesExternalFile(t *testing.T) {
+	a, queue, _ := p4App(t)
+	path := filepath.Join(t.TempDir(), "定位 #示例%.txt")
+	if err := os.WriteFile(path, []byte(strings.Repeat("原生验收内容\n", 40)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reference := path + ":12:3"
+	a.State.Messages = []*app.Message{{ID: "outside-location", Role: "assistant", Text: "外部 `" + reference + "`", Done: true}}
+	tester := native.NewTester(a.view, 1000, 760)
+	if err := tester.Click(reference); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool {
+		return a.currentFile() != nil && a.currentFile().loaded && a.currentFile().pendingLocation == nil
+	})
+	if file := a.currentFile(); file.path != path || file.caret != 11*7+2 {
+		t.Fatalf("external file path=%q caret=%d", file.path, file.caret)
+	}
+}
+
+func TestMessageFileAutolinkOpensEscapedImages(t *testing.T) {
+	a, _, root := p4App(t)
+	for _, name := range []string{"shot #1.png", "img%201.png", "question?.png"} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		message := &app.Message{ID: name, Text: "图片 `" + name + "`。", Done: true}
+		tester := native.NewTester(func(c *native.Context) { a.messageMarkdown(c, message) }, 600, 140)
+		if err := tester.Click(name); err != nil || !a.viewerOpen || a.viewerImage.Path != path || a.currentFile() != nil {
+			t.Fatalf("image %q opened %q: %v", name, a.viewerImage.Path, err)
+		}
 	}
 }
 

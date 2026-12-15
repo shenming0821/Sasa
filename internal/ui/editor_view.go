@@ -885,7 +885,12 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 			a.focusPressedPane(area)
 			if d.pendingSelection != nil {
 				area.SetTextSelection(d.pendingSelection[0], d.pendingSelection[1])
-				d.pendingSelection = nil
+				anchor, caret := area.TextAnchorCaret()
+				if anchor == d.pendingSelection[0] && caret == d.pendingSelection[1] {
+					d.pendingSelection = nil
+				} else {
+					c.AnimationFrame()
+				}
 				d.resync = false
 			} else if d.resync {
 				area.SetTextSelection(d.anchor, d.caret)
