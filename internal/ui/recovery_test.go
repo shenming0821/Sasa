@@ -414,10 +414,16 @@ func TestScrollToTopLoadsOlderHistoryWithoutButton(t *testing.T) {
 	if !a.historyLoading {
 		t.Fatal("scrolling to top did not load older history")
 	}
-	before := a.rows["0"].Bounds(a.readingContext)
+	before, found := tt.Find("Message 0")
+	if !found {
+		t.Fatal("missing reading anchor text")
+	}
 	pumpUpdate(t, queue)
 	tt.Frame()
-	after := a.rows["0"].Bounds(a.readingContext)
+	after, found := tt.Find("Message 0")
+	if !found {
+		t.Fatal("pagination removed the reading anchor text")
+	}
 	if a.conversationMessages()[0].ID != "older-reply" || a.State.Draft != "keep draft" || a.hasOlderHistory() {
 		t.Fatal("pagination lost history or draft")
 	}

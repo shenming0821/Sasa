@@ -3,13 +3,84 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/codex"
 )
+
+func TestHistoryPrependPreservesWheelGlide(t *testing.T) {
+	a := New(stubBackend{}, "test", "/first", nil)
+	a.State.Messages = []*app.Message{{ID: "reply", Role: "assistant", Done: true, Text: strings.Repeat("Reading the existing response.\n\n", 100)}}
+	tt := native.NewTester(a.view, 1000, 760)
+	list := a.list.Handle.Bounds(a.readingContext)
+	x, y := list.X+list.W/2, list.Y+list.H/2
+	tt.Scroll(x, y, 0, -300)
+	tt.Wheel(x, y, 0, -100)
+	tt.Advance(time.Second / 60)
+	before := a.rows["reply"].Bounds(a.readingContext)
+	a.installHistoryBatch([]historyRecord{{message: &app.Message{ID: "older", Role: "assistant", Done: true, Text: "Earlier history."}}}, true, true)
+	tt.Frame()
+	anchored := a.rows["reply"].Bounds(a.readingContext)
+	if math.Abs(float64(anchored.Y+conversationSpacing(a.projectedRows, 1)-before.Y)) > .5 {
+		t.Fatalf("page moved the response during a wheel glide: before=%+v after=%+v", before, anchored)
+	}
+	tt.Advance(time.Second / 60)
+	after := a.rows["reply"].Bounds(a.readingContext)
+	if after.Y <= anchored.Y || after.Y-anchored.Y > 100 {
+		t.Fatalf("page stopped or jumped the wheel glide: anchored=%+v after=%+v", anchored, after)
+	}
+}
+
+func TestHistoryPrependKeepsReadingPositionAcrossGroupMerge(t *testing.T) {
+	for _, inset := range []float32{0, 15.5} {
+		for _, wheel := range []float32{0, -7.25} {
+			t.Run(fmt.Sprintf("inset=%g/wheel=%g", inset, wheel), func(t *testing.T) {
+				a := New(stubBackend{}, "test", "/first", nil)
+				command := func(id string) *app.Message {
+					return &app.Message{ID: id, Role: "tool", TurnID: "turn", Done: true,
+						Tool: &app.Tool{Kind: "commandExecution", Status: "completed", Command: "pwd"}}
+				}
+				for index := range app.MaxMessages - 1 {
+					a.State.Messages = append(a.State.Messages, command(fmt.Sprintf("command-%d", index)))
+				}
+				a.State.Messages = append(a.State.Messages, &app.Message{ID: "final", Role: "assistant", TurnID: "turn", Done: true,
+					Text: strings.Repeat("Backend is ready for local testing.\n\n", 70)})
+				tt := native.NewTester(a.view, 1000, 760)
+				a.list.ScrollTo(0, native.Start)
+				tt.Frame()
+				list := a.list.Handle.Bounds(a.readingContext)
+				tt.Scroll(list.X+list.W/2, list.Y+list.H/2, 0, inset)
+				before := a.rows["final"].Bounds(a.readingContext)
+				expectedWheel := max(-a.scroll.Y, wheel)
+				records := []historyRecord{
+					{message: &app.Message{ID: "question", Role: "user", TurnID: "turn", Done: true, Text: "Review the backend."}},
+					{message: &app.Message{ID: "progress", Role: "assistant", TurnID: "turn", Done: true, Text: "Checking the configuration."}},
+					{message: command("older-command")},
+				}
+				a.installHistoryBatch(records, true, true)
+				if wheel == 0 {
+					tt.Frame()
+				} else {
+					// Input may arrive after the async page callback and before
+					// its layout. Anchoring must include that movement too.
+					tt.Scroll(list.X+list.W/2, list.Y+list.H/2, 0, wheel)
+				}
+				for frame := range 3 {
+					after := a.rows["final"].Bounds(a.readingContext)
+					if math.Abs(float64(after.Y-(before.Y-expectedWheel))) > .5 {
+						t.Fatalf("page shifted the reading position at frame %d: before=%+v after=%+v wheel=%g", frame, before, after, wheel)
+					}
+					tt.Frame()
+				}
+			})
+		}
+	}
+}
 
 func TestHistoryPagingKeepsGroupedToolTailVisible(t *testing.T) {
 	for _, width := range []int{1000, 2560} {

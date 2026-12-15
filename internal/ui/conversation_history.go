@@ -394,11 +394,21 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 	seeking := s.restoreOffset && !s.hasSavedAnchor()
 	if len(records) > 0 {
 		anchor := ""
+		var anchorOffset, anchorGap float32
+		anchorPlaced := false
 		if seeking {
 			anchor = s.saved.Anchor
 		} else if first, last := s.list.Visible(); last >= first {
 			if rows := s.displayMessages(); first < len(rows) {
 				anchor = historyIdentity(rows[first])
+				if handle := s.rows[rows[first].ID]; handle != nil && s.readingContext != nil {
+					list, row := s.list.Handle.Bounds(s.readingContext), handle.Bounds(s.readingContext)
+					if list.H > 0 && row.H > 0 {
+						anchorOffset = list.Y - row.Y
+						anchorGap = conversationSpacing(s.projectedRows, first)
+						anchorPlaced = true
+					}
+				}
 			}
 		}
 		merged := append(slices.Clone(current), records...)
@@ -447,12 +457,17 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 				} else {
 					s.list.ScrollTo(0, native.Start)
 				}
-			} else if older && dropNewer && s.scroll.Y <= 1 {
-				// At the physical top, the old scroll offset is clamped to
-				// zero. Reposition the reading row when prepending and
-				// removing rows from the other end in the same frame.
-				if index := historyIndex(s.displayMessages(), anchor); index > 0 {
-					s.list.ScrollTo(index, native.Start)
+			} else if anchorPlaced {
+				// A prepended tool can change a group's first ID. Resolve the
+				// old anchor through the group's members and place it in this
+				// layout, including any change to its leading spacing.
+				rows := s.conversationRows()
+				for index, row := range rows {
+					if historyIdentity(row.message) == anchor || row.message.ID == anchor ||
+						historyIndex(row.commands, anchor) >= 0 || historyIndex(row.changes, anchor) >= 0 {
+						s.list.AnchorRow(index, anchorOffset+conversationSpacing(rows, index)-anchorGap)
+						break
+					}
 				}
 			}
 		}

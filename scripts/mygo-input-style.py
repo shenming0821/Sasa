@@ -185,6 +185,32 @@ func (k TextKey) InsertTab() bool {
     ]
     edits["ui/list.go"] = [
         (
+            "set, end, near, offset, hint bool",
+            "set, end, near, offset, hint bool\n\tanchor bool",
+        ),
+        (
+            "// ScrollIntoView scrolls the list as little as shows row whole, as",
+            """// AnchorRow keeps row's top inset DIPs above the viewport's top in the
+// next layout. Unlike navigation it preserves an in-flight wheel gesture.
+func (s *ListState) AnchorRow(row int, inset float32) {
+	s.req = listRequest{set: true, anchor: true, row: row, y: float64(inset)}
+}
+
+// ScrollIntoView scrolls the list as little as shows row whole, as""",
+        ),
+        (
+            "\tcase st.scrollY != s.wroteY && !s.req.set && s.following",
+            "\tcase st.scrollY != s.wroteY && s.req.anchor:\n"
+            "\t\t// Include wheel input delivered after the anchor was captured.\n"
+            "\t\ts.req.y += st.scrollY - s.wroteY\n"
+            "\t\ts.following = false\n"
+            "\tcase st.scrollY != s.wroteY && !s.req.set && s.following",
+        ),
+        (
+            "\t\tcase req.near:\n",
+            "\t\tcase req.anchor:\n\t\t\tya = -req.y\n\t\tcase req.near:\n",
+        ),
+        (
             "\t\t\ts.req = listRequest{set: true, offset: true, y: max(0, st.scrollY)}\n"
             "\t\t}\n\t\tst.list = s",
             "\t\t\ts.req = listRequest{set: true, offset: true, y: max(0, st.scrollY)}\n"
