@@ -409,7 +409,7 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 		if older {
 			incoming = len(records) - 1
 		}
-		kept, dropOlder, dropNewer := limitHistoryWindow(merged, anchor, incoming, older)
+		kept, dropOlder, dropNewer := limitHistoryWindow(merged, s.historyWindowRows(merged), anchor, incoming, older)
 		for _, entry := range merged {
 			if tool := entry.message.Tool; tool != nil {
 				if tool.Expanded {
@@ -473,15 +473,53 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 	}
 }
 
-func limitHistoryWindow(records []historyRecord, anchorID string, incoming int, older bool) (kept []historyRecord, dropOlder, dropNewer bool) {
+func (s *session) historyWindowRows(records []historyRecord) []conversationRow {
+	// Use an independent projection: calculating the merged window must not
+	// replace the current list's rows or its saved reading anchor.
+	window := session{expandedProcesses: s.expandedProcesses, processProgress: s.processProgress}
+	for _, entry := range records {
+		window.State.Messages = append(window.State.Messages, entry.message)
+	}
+	return window.conversationRows()
+}
+
+func limitHistoryWindow(records []historyRecord, rows []conversationRow, anchorID string, incoming int, older bool) (kept []historyRecord, dropOlder, dropNewer bool) {
 	start, end, size, anchor := 0, len(records), 0, -1
+	// Tool groups can contain hundreds of raw records while occupying one
+	// row. Budget the rows the reader sees, keeping the byte limit on every
+	// retained record so collapsed tools cannot grow memory without bound.
+	rowIDs := make(map[string]int, len(records))
+	rowSizes := make([]int, len(rows))
+	for index, row := range rows {
+		members := row.commands
+		if len(members) == 0 {
+			members = row.changes
+		}
+		if len(members) == 0 {
+			members = []*app.Message{row.message}
+		}
+		for _, message := range members {
+			rowIDs[historyIdentity(message)] = index
+			rowSizes[index]++
+		}
+	}
+	rowCount := len(rows)
+	drop := func(message *app.Message) {
+		size -= message.DisplayBytes()
+		if row, ok := rowIDs[historyIdentity(message)]; ok {
+			rowSizes[row]--
+			if rowSizes[row] == 0 {
+				rowCount--
+			}
+		}
+	}
 	for index, entry := range records {
 		size += entry.message.DisplayBytes()
 		if entry.message.ID == anchorID || historyIdentity(entry.message) == anchorID {
 			anchor = index
 		}
 	}
-	for end-start > 1 && (end-start > app.MaxMessages || size > app.MaxDisplayBytes) {
+	for end-start > 1 && (rowCount > app.MaxMessages || size > app.MaxDisplayBytes) {
 		dropEnd := older && end-1 != anchor || start == anchor
 		if end-1 == incoming {
 			dropEnd = false
@@ -491,10 +529,10 @@ func limitHistoryWindow(records []historyRecord, anchorID string, incoming int, 
 		}
 		if dropEnd {
 			end--
-			size -= records[end].message.DisplayBytes()
+			drop(records[end].message)
 			dropNewer = true
 		} else {
-			size -= records[start].message.DisplayBytes()
+			drop(records[start].message)
 			start++
 			dropOlder = true
 		}

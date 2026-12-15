@@ -569,8 +569,9 @@ func TestHistoryWindowMakesProgressAcrossLargeAdjacentMessages(t *testing.T) {
 		{message: &app.Message{ID: "older", Text: text}},
 		{message: &app.Message{ID: "newer", Text: text}},
 	}
-	older, _, droppedNewer := limitHistoryWindow(records, "newer", 0, true)
-	newer, droppedOlder, _ := limitHistoryWindow(records, "older", 1, false)
+	rows := (&session{}).historyWindowRows(records)
+	older, _, droppedNewer := limitHistoryWindow(records, rows, "newer", 0, true)
+	newer, droppedOlder, _ := limitHistoryWindow(records, rows, "older", 1, false)
 	if len(older) != 1 || older[0].message.ID != "older" || !droppedNewer ||
 		len(newer) != 1 || newer[0].message.ID != "newer" || !droppedOlder {
 		t.Fatal("keeping the reading anchor prevented reaching the adjacent message")
