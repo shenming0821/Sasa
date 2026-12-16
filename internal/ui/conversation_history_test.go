@@ -102,6 +102,12 @@ func TestHistoryPagingKeepsGroupedToolTailVisible(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if state.DisplayTrimmed || len(state.Messages) != len(items) {
+				t.Fatal("the live window counted grouped commands as separate rows")
+			}
+			// Simulate a partial window after an earlier byte-limit eviction.
+			state.Messages = state.Messages[len(state.Messages)-app.MaxMessages:]
+			state.DisplayTrimmed = true
 			a.State = state
 			a.State.Draft = "keep this draft"
 			queue := make(chan func(), 4)

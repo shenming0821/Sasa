@@ -249,12 +249,24 @@ func (a *App) sessionView(c *native.Context) {
 
 func (a *App) conversation(c *native.Context) {
 	t := c.Theme()
+	if a.returnLatest {
+		a.scrollToLatest()
+	}
+	if id := a.destination; id != "" {
+		a.destination = ""
+		if i := navigationIndex(a.navigationEntries, id); i >= 0 {
+			a.jumpToMessage(id, a.navigationEntries[i].page, native.Start)
+		}
+	}
 	processMotions := a.session.animateProcesses(c)
+	a.refreshConversationIndex(c)
 	a.session.restoreRowOffset(c)
 	rows := a.session.conversationRows()
 	messages := a.session.projectedMessages
 	if a.find.open {
 		a.sessionFindRescan(messages)
+		// A search jump may expand a process or switch to the live window.
+		rows, messages = a.projectedRows, a.projectedMessages
 	}
 	entries := a.session.navigationEntries
 	padding := float32(24)
@@ -307,8 +319,8 @@ func (a *App) conversation(c *native.Context) {
 						}
 						if timings[i] != nil {
 							readingColumn(c, func() {
-								native.Column(c).FillWidth().Padding(16, 0, 0, 0).Children(func() {
-									a.session.turnTiming(c.Key(messages[i].ID), messages[i], processMotions[messages[i].ID])
+								native.Column(c.Key(messages[i].ID)).FillWidth().Padding(16, 0, 0, 0).Children(func() {
+									a.session.turnTiming(c, messages[i], processMotions[messages[i].ID])
 								})
 							})
 						}
@@ -360,7 +372,8 @@ func (a *App) conversation(c *native.Context) {
 				buttonFace(c, b, t.Background, t.SurfaceHover, t.SurfacePressed, returnButtonSize/2, 0)
 				b.Children(func() { native.Icon(c, downIcon).Size(18, 18) })
 				if b.Clicked() {
-					a.scrollToLatest()
+					a.returnLatest = true
+					c.Invalidate()
 				}
 			})
 		}

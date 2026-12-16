@@ -151,14 +151,19 @@ func (s *State) limitDisplayBytes(total int) {
 	if total <= MaxDisplayBytes && len(s.Messages) <= MaxMessages {
 		return
 	}
-	kept, count := s.Messages[:0], len(s.Messages)
+	rows := GroupMessages(s.Messages)
+	if total <= MaxDisplayBytes && len(rows) <= MaxMessages {
+		return
+	}
+	budget := NewRowBudget(rows)
+	kept := s.Messages[:0]
 	for _, message := range s.Messages {
 		protected := message.Interaction != nil && message.Interaction.Active() ||
 			message.Delivery == "pending" || message.Delivery == "queued" || message.Delivery == "unsent" ||
 			message.TaskList != nil && s.Busy && message.TurnID == s.TurnID
-		if !protected && (total > MaxDisplayBytes || count > MaxMessages) {
+		if !protected && (total > MaxDisplayBytes || budget.Count > MaxMessages) {
 			total -= message.DisplayBytes()
-			count--
+			budget.Drop(message)
 			continue
 		}
 		kept = append(kept, message)

@@ -700,6 +700,10 @@ func (a *App) applyBatch(batch []agent.Event) {
 
 func (a *App) applySessionBatch(batch []agent.Event) {
 	previousReplyID, previousReply := a.session.latestReply()
+	var leading *app.Message
+	if len(a.State.Messages) > 0 {
+		leading = a.State.Messages[0]
+	}
 	updates := a.State.EventBatch()
 	useIndexedUpdates := len(batch) >= 8
 	follow := false
@@ -742,6 +746,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		if e.Method == "sasa/disconnected" {
 			a.pauseInputs()
 			a.cancelHistoryLoad()
+			a.resetConversationIndex()
 			a.recoveryEpoch++
 			a.recovering, a.recoveryBlocked = false, true
 			a.recoveryEvents, a.recoveryBytes = nil, 0
@@ -766,6 +771,9 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		}
 		a.finishMessageEdit()
 		if e.Method == "turn/completed" && wasBusy && !a.State.Busy && !a.State.Disconnected {
+			if a.State.DisplayTrimmed {
+				a.index.invalidate()
+			}
 			if a.State.Phase != "本轮已完成" {
 				a.pauseInputs()
 			}
@@ -785,6 +793,9 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 				follow = true
 			}
 		}
+	}
+	if len(a.State.Messages) > 0 && a.State.Messages[0] != leading {
+		a.preserveReadingWindow(leading)
 	}
 	if !a.State.Busy || a.State.Disconnected {
 		clear(a.followResponses)

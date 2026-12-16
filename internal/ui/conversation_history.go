@@ -28,13 +28,23 @@ type historyRecord struct {
 }
 
 type conversationHistory struct {
-	records  []historyRecord
-	messages []*app.Message
-	olderEnd bool
-	newerEnd bool
-	atBottom bool
-	request  uint64
-	cancel   context.CancelFunc
+	records    []historyRecord
+	messages   []*app.Message
+	olderEnd   bool
+	newerEnd   bool
+	atBottom   bool
+	jumping    bool
+	positioned bool
+	request    uint64
+	cancel     context.CancelFunc
+}
+
+func (h *conversationHistory) setRecords(records []historyRecord) {
+	h.records = slices.Clone(records)
+	h.messages = make([]*app.Message, len(records))
+	for i, entry := range records {
+		h.messages[i] = entry.message
+	}
 }
 
 func (s *session) conversationMessages() []*app.Message {
@@ -50,8 +60,38 @@ func (s *session) conversationMessages() []*app.Message {
 	return s.State.Messages
 }
 
+// The last rendered projection still owns the old leading messages when
+// streaming trims the live tail. Pin that window only for a reader above
+// the bottom. Returning to the tail resumes the ordinary live projection.
+func (s *session) preserveReadingWindow(leading *app.Message) {
+	if !s.State.DisplayTrimmed || s.history.messages != nil || s.readingContext == nil || s.restoreOffset || s.list.AtEnd() || len(s.projectionKeys) == 0 {
+		return
+	}
+	if s.projectionKeys[0].message != leading {
+		return
+	}
+	records := make([]historyRecord, len(s.projectionKeys))
+	for i, key := range s.projectionKeys {
+		records[i].message = key.message
+	}
+	first, _ := s.list.Visible()
+	if first < 0 || first >= len(s.projectedRows) {
+		return
+	}
+	anchor := historyIdentity(s.projectedRows[first].message)
+	target := slices.IndexFunc(records, func(entry historyRecord) bool { return historyIdentity(entry.message) == anchor })
+	if target < 0 {
+		return
+	}
+	kept, _, _ := limitHistoryWindow(records, s.historyWindowRows(records), anchor, target, true)
+	s.history.setRecords(kept)
+}
+
 func (s *session) clearConversationHistory() {
 	s.cancelHistoryLoad()
+	if s.history.messages != nil {
+		s.projectionKeys = nil
+	}
 	s.history = conversationHistory{request: s.history.request}
 	s.historyAtTop = false
 }
@@ -62,17 +102,26 @@ func (s *session) cancelHistoryLoad() {
 		s.history.cancel = nil
 	}
 	s.historyLoading = false
+	s.history.jumping = false
 	s.history.request++
 }
 
 func (s *session) scrollToLatest() {
 	s.clearConversationHistory()
+	// Visible still describes the previous window until the next layout.
+	// Its top edge must not restart an older-page request on the live tail.
+	s.history.positioned = true
+	s.returnLatest = false
+	s.destination = ""
 	s.restoreOffset = false
 	s.list.ScrollToEnd()
-	s.readingContext.Invalidate()
+	if s.readingContext != nil {
+		s.readingContext.Invalidate()
+	}
 }
 
 func (s *session) scrollToInteraction(request *app.Interaction) {
+	s.cancelHistoryLoad()
 	if s.history.messages != nil {
 		s.scrollToLatest()
 	}
@@ -110,6 +159,10 @@ func (a *App) scrollHistory(event native.InputEvent) bool {
 		return false
 	}
 	s := a.session
+	if s.history.jumping {
+		s.cancelHistoryLoad()
+	}
+	s.history.positioned = false
 	first, last := s.list.Visible()
 	if event.DY < 0 {
 		atTop := s.scroll.Y <= 1
@@ -137,6 +190,14 @@ func (a *App) loadHistoryAtEdges(rowCount int) {
 		return
 	}
 	atEnd := s.list.AtEnd()
+	// A short destination page may already fit the viewport. Only user
+	// scrolling should advance past a just-requested destination.
+	if s.history.positioned {
+		if !atEnd || s.history.messages == nil {
+			s.history.positioned = false
+		}
+		return
+	}
 	nearTop := first <= 2 && !atEnd
 	nearBottom := last >= rowCount-3
 	loadOlder := nearTop && !s.historyAtTop
@@ -323,24 +384,32 @@ func (a *App) loadConversationHistory(older bool) {
 			return
 		}
 	}
-	s.historyLoading = true
+	bound := a.forSession(s)
+	bound.requestHistory(backend, false, func(reader historyReader) (func(), error) {
+		records, end, err := reader.adjacent(edge, hint, direct, older)
+		return func() { bound.installHistoryBatch(records, end, older) }, err
+	})
+}
+
+// Paging and direct jumps share a single cancellable request per session.
+// The worker returns an installation closure that runs only on the UI thread.
+func (a *App) requestHistory(backend historyBackend, jump bool, read func(historyReader) (func(), error)) {
+	s := a.session
 	s.history.request++
 	ctx, cancel := agent.RequestContext()
-	s.history.cancel = cancel
-	request, epoch, threadID, cwd := s.history.request, s.recoveryEpoch, s.State.ThreadID, s.State.Cwd
+	s.historyLoading, s.history.cancel, s.history.jumping = true, cancel, jump
+	request, epoch := s.history.request, s.recoveryEpoch
 	bound := a.forSession(s)
-	backend = continuedHistory{backend, slices.Clone(s.saved.HistorySources)}
+	reader := historyReader{ctx: ctx, backend: continuedHistory{backend, slices.Clone(s.saved.HistorySources)}, thread: s.State.ThreadID, cwd: s.State.Cwd, prepare: bound.prepareHistoryPage}
 	go func() {
 		defer cancel()
-		reader := historyReader{ctx: ctx, backend: backend, thread: threadID, cwd: cwd, prepare: bound.prepareHistoryPage}
-		records, end, err := reader.adjacent(edge, hint, direct, older)
+		install, err := read(reader)
 		bound.update(func() {
 			if s.history.request != request {
 				return
 			}
-			s.historyLoading = false
-			s.history.cancel = nil
-			if s.recoveryEpoch != epoch || s.State.ThreadID != threadID {
+			s.historyLoading, s.history.cancel, s.history.jumping = false, nil, false
+			if s.recoveryEpoch != epoch || s.State.ThreadID != reader.thread {
 				return
 			}
 			if err != nil {
@@ -348,16 +417,16 @@ func (a *App) loadConversationHistory(older bool) {
 				s.restoreOffset = false
 				return
 			}
-			bound.installHistoryBatch(records, end, older)
+			if strings.HasPrefix(s.State.Error, historyLoadError) {
+				s.State.Error = ""
+			}
+			install()
 		})
 	}()
 }
 
 func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 	s := a.session
-	if strings.HasPrefix(s.State.Error, historyLoadError) {
-		s.State.Error = ""
-	}
 	current := s.history.records
 	if current == nil {
 		for _, message := range s.State.Messages {
@@ -393,23 +462,10 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 	}
 	seeking := s.restoreOffset && !s.hasSavedAnchor()
 	if len(records) > 0 {
-		anchor := ""
-		var anchorOffset, anchorGap float32
-		anchorPlaced := false
+		position := s.readingPosition()
+		anchor := position.id
 		if seeking {
 			anchor = s.saved.Anchor
-		} else if first, last := s.list.Visible(); last >= first {
-			if rows := s.displayMessages(); first < len(rows) {
-				anchor = historyIdentity(rows[first])
-				if handle := s.rows[rows[first].ID]; handle != nil && s.readingContext != nil {
-					list, row := s.list.Handle.Bounds(s.readingContext), handle.Bounds(s.readingContext)
-					if list.H > 0 && row.H > 0 {
-						anchorOffset = list.Y - row.Y
-						anchorGap = conversationSpacing(s.projectedRows, first)
-						anchorPlaced = true
-					}
-				}
-			}
 		}
 		merged := append(slices.Clone(current), records...)
 		if older {
@@ -432,11 +488,7 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 				}
 			}
 		}
-		s.history.records = slices.Clone(kept)
-		s.history.messages = make([]*app.Message, len(kept))
-		for index, entry := range kept {
-			s.history.messages[index] = entry.message
-		}
+		s.history.setRecords(kept)
 		if dropOlder {
 			s.history.olderEnd = false
 		}
@@ -457,17 +509,13 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 				} else {
 					s.list.ScrollTo(0, native.Start)
 				}
-			} else if anchorPlaced {
+			} else if position.measured {
 				// A prepended tool can change a group's first ID. Resolve the
 				// old anchor through the group's members and place it in this
 				// layout, including any change to its leading spacing.
 				rows := s.conversationRows()
-				for index, row := range rows {
-					if historyIdentity(row.message) == anchor || row.message.ID == anchor ||
-						historyIndex(row.commands, anchor) >= 0 || historyIndex(row.changes, anchor) >= 0 {
-						s.list.AnchorRow(index, anchorOffset+conversationSpacing(rows, index)-anchorGap)
-						break
-					}
+				if index := conversationRowIndex(rows, anchor); index >= 0 {
+					s.list.AnchorRow(index, position.inset+conversationSpacing(rows, index)-position.gap)
 				}
 			}
 		}
@@ -481,52 +529,32 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 			s.restoreOffset = false
 		}
 	}
-	if len(records) > 0 {
+	if len(records) > 0 && s.readingContext != nil {
 		// The viewport can be clamped at an edge while a page arrives.
 		// Schedule layout even if the next wheel event cannot move it.
 		s.readingContext.Invalidate()
 	}
 }
 
-func (s *session) historyWindowRows(records []historyRecord) []conversationRow {
+func (s *session) historyWindowRows(records []historyRecord) []app.DisplayRow {
 	// Use an independent projection: calculating the merged window must not
 	// replace the current list's rows or its saved reading anchor.
 	window := session{expandedProcesses: s.expandedProcesses, processProgress: s.processProgress}
 	for _, entry := range records {
 		window.State.Messages = append(window.State.Messages, entry.message)
 	}
-	return window.conversationRows()
+	return app.GroupMessages(window.visibleConversationMessages())
 }
 
-func limitHistoryWindow(records []historyRecord, rows []conversationRow, anchorID string, incoming int, older bool) (kept []historyRecord, dropOlder, dropNewer bool) {
+func limitHistoryWindow(records []historyRecord, rows []app.DisplayRow, anchorID string, incoming int, older bool) (kept []historyRecord, dropOlder, dropNewer bool) {
 	start, end, size, anchor := 0, len(records), 0, -1
 	// Tool groups can contain hundreds of raw records while occupying one
 	// row. Budget the rows the reader sees, keeping the byte limit on every
 	// retained record so collapsed tools cannot grow memory without bound.
-	rowIDs := make(map[string]int, len(records))
-	rowSizes := make([]int, len(rows))
-	for index, row := range rows {
-		members := row.commands
-		if len(members) == 0 {
-			members = row.changes
-		}
-		if len(members) == 0 {
-			members = []*app.Message{row.message}
-		}
-		for _, message := range members {
-			rowIDs[historyIdentity(message)] = index
-			rowSizes[index]++
-		}
-	}
-	rowCount := len(rows)
+	budget := app.NewRowBudget(rows)
 	drop := func(message *app.Message) {
 		size -= message.DisplayBytes()
-		if row, ok := rowIDs[historyIdentity(message)]; ok {
-			rowSizes[row]--
-			if rowSizes[row] == 0 {
-				rowCount--
-			}
-		}
+		budget.Drop(message)
 	}
 	for index, entry := range records {
 		size += entry.message.DisplayBytes()
@@ -534,7 +562,7 @@ func limitHistoryWindow(records []historyRecord, rows []conversationRow, anchorI
 			anchor = index
 		}
 	}
-	for end-start > 1 && (rowCount > app.MaxMessages || size > app.MaxDisplayBytes) {
+	for end-start > 1 && (budget.Count > app.MaxMessages || size > app.MaxDisplayBytes) {
 		dropEnd := older && end-1 != anchor || start == anchor
 		if end-1 == incoming {
 			dropEnd = false

@@ -45,6 +45,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	bound := a.forSession(s)
 	s.recovering, s.recoveryBlocked = true, true
 	s.cancelHistoryLoad()
+	s.resetConversationIndex()
 	s.historyOverflow = false
 	s.State.Phase, s.State.Error = "正在核验原生历史", ""
 	s.recoveryEpoch++
@@ -284,16 +285,15 @@ func (s *session) restoreReading() {
 			break
 		}
 	}
-	for i, row := range s.conversationRows() {
-		anchorIsRow := row.message.ID == s.saved.Anchor || historyIdentity(row.message) == s.saved.Anchor
-		if anchorIsRow || historyIndex(row.commands, s.saved.Anchor) >= 0 || historyIndex(row.changes, s.saved.Anchor) >= 0 {
-			if !anchorIsRow {
-				s.saved.Anchor, s.saved.AnchorOffset = historyIdentity(row.message), 0
-			}
-			s.list.ScrollTo(i, native.Start)
-			s.restoreOffset = true
-			return
+	rows := s.conversationRows()
+	if i := conversationRowIndex(rows, s.saved.Anchor); i >= 0 {
+		message := rows[i].message
+		if message.ID != s.saved.Anchor && historyIdentity(message) != s.saved.Anchor {
+			s.saved.Anchor, s.saved.AnchorOffset = historyIdentity(message), 0
 		}
+		s.list.ScrollTo(i, native.Start)
+		s.restoreOffset = true
+		return
 	}
 	// A saved anchor can be on an older native page. Keep its identity while
 	// paging backwards, so recovery never silently substitutes the latest row.

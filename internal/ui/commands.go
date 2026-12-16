@@ -53,57 +53,11 @@ func (s *session) conversationRows() []conversationRow {
 	if s.conversationUnchanged() {
 		return s.projectedRows
 	}
-	var rows []conversationRow
-	var pendingChanges []*app.Message
-	var turnQuestion *app.Message
-	commandRow := -1
-	turn, parent := "", ""
-	flushChanges := func(final bool) {
-		if len(pendingChanges) == 0 {
-			return
-		}
-		// The summary stays hidden until its turn finishes streaming; reaching
-		// the next question also proves the turn is over.
-		if !final || turnQuestion == nil || turnQuestion.Timing == nil || !turnQuestion.Timing.Finished.IsZero() {
-			rows = append(rows, conversationRow{message: pendingChanges[0], changes: pendingChanges})
-		}
-		pendingChanges = nil
+	groups := app.GroupMessages(s.visibleConversationMessages())
+	rows := make([]conversationRow, len(groups))
+	for i, group := range groups {
+		rows[i] = conversationRow{message: group.Message, commands: group.Commands, changes: group.Changes}
 	}
-	for _, m := range s.visibleConversationMessages() {
-		if hiddenConversationMessage(m) {
-			continue
-		}
-		if m.Role == "user" && (turnQuestion == nil || m.TurnID == "" || m.TurnID != turnQuestion.TurnID) {
-			flushChanges(false)
-			turnQuestion = m
-		}
-		command := groupableTool(m)
-		change := changeRecord(m)
-		owner := ""
-		if m.Tool != nil {
-			owner = m.Tool.ParentToolID
-		}
-		if !command && !change || m.TurnID != turn || owner != parent {
-			commandRow = -1
-		}
-		turn, parent = m.TurnID, owner
-		// Between body messages, interleaved commands update their own row,
-		// while successful edits collect into one card at the end of the turn.
-		// Keep each row's first ID for saved anchors.
-		switch {
-		case command:
-			if commandRow < 0 {
-				commandRow = len(rows)
-				rows = append(rows, conversationRow{message: m})
-			}
-			rows[commandRow].commands = append(rows[commandRow].commands, m)
-		case change:
-			pendingChanges = append(pendingChanges, m)
-		default:
-			rows = append(rows, conversationRow{message: m})
-		}
-	}
-	flushChanges(true)
 	question, questionTurn, result := "", "", -1
 	for index := range rows {
 		message := rows[index].message
@@ -134,28 +88,12 @@ func (s *session) conversationRows() []conversationRow {
 		rows[result].processID = ""
 	}
 	s.projectedRows = rows
-	s.navigationEntries = conversationEntries(rows)
+	s.navigationEntries = s.indexedEntries(rows)
 	s.projectedMessages = make([]*app.Message, len(rows))
 	for index, row := range rows {
 		s.projectedMessages[index] = row.message
 	}
 	return rows
-}
-
-func changeRecord(message *app.Message) bool {
-	return message.Role == "tool" && message.Interaction == nil && message.Tool != nil &&
-		message.Tool.Kind == "fileChange" && message.Tool.Status == "completed" && len(message.Tool.Changes) > 0
-}
-
-func groupableTool(message *app.Message) bool {
-	if message.Role != "tool" || message.Interaction != nil || message.Tool == nil {
-		return false
-	}
-	switch message.Tool.Kind {
-	case "commandExecution", "mcpToolCall", "dynamicToolCall", "webSearch":
-		return true
-	}
-	return false
 }
 
 func (s *session) commandGroupOpen(id string) *bool {

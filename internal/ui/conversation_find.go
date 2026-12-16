@@ -16,19 +16,28 @@ import (
 // conversationFind is the session's Cmd+F find bar over message text: the
 // query, its matches across conversation rows and the current match.
 type conversationFind struct {
-	open    bool
-	focus   bool
-	query   string
-	scanned string // query the matches were computed for
-	matches []sessionMatch
-	index   int
-	scroll  bool // scroll to matches[index] during this frame
+	open        bool
+	focus       bool
+	query       string
+	scanned     string // query the matches were computed for
+	matches     []sessionMatch
+	index       int
+	scroll      bool // scroll to matches[index] during this frame
+	cachedQuery string
+	cachedRows  []findRow
+	cachedIndex []sessionMatch
+}
+
+type findRow struct {
+	id, role, text string
 }
 
 // sessionMatch is one query hit in a row's rendered text. start/end are
 // rune offsets of the hit: its source range for text hits, an
 // approximate source position for code-block hits.
 type sessionMatch struct {
+	id         string
+	page       *historyPageRef
 	row        int
 	start, end int
 }
@@ -702,6 +711,8 @@ func findSeed(parts []native.SelectedText) string {
 
 func (a *App) closeSessionFind() {
 	a.find.open = false
+	a.find.cachedRows, a.find.cachedIndex, a.find.matches = nil, nil, nil
+	a.find.scanned = ""
 	a.composerFocus = true
 }
 
@@ -722,6 +733,10 @@ func (a *App) sessionFindResult() string {
 	switch {
 	case a.find.query == "":
 		return ""
+	case !a.index.retry.IsZero():
+		return fmt.Sprintf("部分结果 · %d", len(a.find.matches))
+	case a.index.pending != nil && len(a.find.matches) == 0:
+		return "搜索中…"
 	case len(a.find.matches) == 0:
 		return "没有匹配"
 	default:
@@ -739,9 +754,21 @@ func (a *App) sessionFindRescan(messages []*app.Message) {
 	if hadPrevious {
 		previous = f.matches[f.index]
 	}
-	f.matches = sessionFindMatches(messages, f.query)
+	var indexed []sessionMatch
+	if a.index.query == f.query {
+		indexed = a.index.matches
+	}
+	if f.resultsChanged(messages, indexed) {
+		f.matches = sessionFindMatches(messages, f.query)
+		if len(indexed) > 0 {
+			f.matches = mergeSessionMatches(indexed, f.matches, messages)
+		}
+	} else if !f.scroll {
+		return
+	}
 	switch {
 	case len(f.matches) == 0:
+		f.scanned = ""
 		f.index = 0
 	case f.query != f.scanned:
 		f.scanned = f.query
@@ -757,7 +784,7 @@ func (a *App) sessionFindRescan(messages []*app.Message) {
 	case hadPrevious:
 		f.index = min(f.index, len(f.matches)-1)
 		for i, m := range f.matches {
-			if m == previous {
+			if m.id == previous.id && m.start == previous.start && m.end == previous.end {
 				f.index = i
 				break
 			}
@@ -768,29 +795,82 @@ func (a *App) sessionFindRescan(messages []*app.Message) {
 	if f.scroll {
 		f.scroll = false
 		if len(f.matches) > 0 {
-			a.restoreOffset = false
-			a.list.ScrollTo(f.matches[f.index].row, native.Center)
+			hit := f.matches[f.index]
+			a.jumpToMessage(hit.id, hit.page, native.Center)
 		}
 	}
+}
+
+// Scrolling alone changes neither the markdown nor the remote hits.
+func (f *conversationFind) resultsChanged(messages []*app.Message, indexed []sessionMatch) bool {
+	changed := f.cachedQuery != f.query || len(f.cachedRows) != len(messages) || !sameMatches(f.cachedIndex, indexed)
+	f.cachedQuery, f.cachedIndex = f.query, indexed
+	if len(f.cachedRows) != len(messages) {
+		f.cachedRows = make([]findRow, len(messages))
+	}
+	for i, m := range messages {
+		row := findRow{historyIdentity(m), m.Role, m.Text}
+		if row != f.cachedRows[i] {
+			changed = true
+			f.cachedRows[i] = row
+		}
+	}
+	return changed
+}
+
+// Published index slices are immutable until the next scan replaces them.
+func sameMatches(a, b []sessionMatch) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// Live text takes precedence over indexed hits. Resolve row numbers again
+// after each window change without changing a match's native identity.
+func mergeSessionMatches(indexed, local []sessionMatch, messages []*app.Message) []sessionMatch {
+	visible := make(map[string][]sessionMatch, len(messages))
+	for _, m := range messages {
+		visible[historyIdentity(m)] = nil
+	}
+	for _, hit := range local {
+		visible[hit.id] = append(visible[hit.id], hit)
+	}
+	merged := make([]sessionMatch, 0, len(indexed))
+	for _, hit := range indexed {
+		if hits, ok := visible[hit.id]; ok {
+			merged = append(merged, hits...)
+			visible[hit.id] = nil
+		} else {
+			merged = append(merged, hit)
+		}
+	}
+	for _, m := range messages {
+		merged = append(merged, visible[historyIdentity(m)]...)
+	}
+	return merged
 }
 
 // sessionFindMatches counts a row's occurrences where its rendered text
 // takes them: literal rows match anywhere, while markdown-rendered
 // assistant replies count markable inline hits plus code-block hits.
 func sessionFindMatches(messages []*app.Message, query string) []sessionMatch {
+	if query == "" {
+		return nil
+	}
 	var matches []sessionMatch
 	for row, m := range messages {
-		if m == nil {
+		// A grouped tool stores its command in Text, but the conversation
+		// renders a disclosure instead of searchable text. Match the same
+		// user and assistant bodies as the cross-page index.
+		if m == nil || m.Text == "" || m.Role != "user" && m.Role != "assistant" || m.ContextCompaction {
 			continue
 		}
 		text := m.Text
 		ranges := sessionFindRanges(text, query)
 		if m.Role == "assistant" {
-			ranges = append(sessionFindMarkRanges(m.Text, query), sessionFindCodeRanges(m.Text, query)...)
+			ranges = append(sessionFindRangeMarks(m.Text, ranges, [2]int{-1, -1}).covers, sessionFindCodeRanges(m.Text, query)...)
 			slices.SortFunc(ranges, func(x, y [2]int) int { return x[0] - y[0] })
 		}
 		for _, r := range ranges {
-			matches = append(matches, sessionMatch{row: row, start: r[0], end: r[1]})
+			matches = append(matches, sessionMatch{id: historyIdentity(m), row: row, start: r[0], end: r[1]})
 		}
 	}
 	return matches

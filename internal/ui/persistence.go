@@ -312,15 +312,11 @@ func (a *App) snapshot() storage.Snapshot {
 			}
 			if first, last := s.list.Visible(); last >= first && !s.restoreOffset {
 				item.AtEnd, item.ScrollY = s.list.AtEnd() && s.history.messages == nil, s.scroll.Y
-				messages := s.displayMessages()
-				if first < len(messages) {
-					message := messages[first]
-					item.Anchor = historyIdentity(message)
-					if handle := s.rows[message.ID]; handle != nil && s.readingContext != nil {
-						list, row := s.list.Handle.Bounds(s.readingContext), handle.Bounds(s.readingContext)
-						if row.H > 0 {
-							item.AnchorOffset = list.Y - row.Y
-						}
+				position := s.readingPosition()
+				if position.id != "" {
+					item.Anchor = position.id
+					if position.measured {
+						item.AnchorOffset = position.inset
 					}
 				}
 			}

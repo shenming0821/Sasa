@@ -7,10 +7,6 @@ import (
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
-func hiddenConversationMessage(m *app.Message) bool {
-	return m.Role == "assistant" && m.Text == "" || m.TaskList != nil && len(m.TaskList.Steps) == 0
-}
-
 func (a *App) taskList(c *native.Context, m *app.Message) {
 	t := c.Theme()
 	list := m.TaskList

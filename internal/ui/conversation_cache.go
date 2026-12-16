@@ -12,6 +12,7 @@ type conversationCache struct {
 type conversationKey struct {
 	message                     *app.Message
 	role, turn, kind, status    string
+	nativeID                    string
 	parent                      string
 	empty, interaction, changes bool
 	finished, expanded, compact bool
@@ -19,8 +20,8 @@ type conversationKey struct {
 
 func messageConversationKey(message *app.Message) conversationKey {
 	key := conversationKey{
-		message: message, role: message.Role, turn: message.TurnID,
-		empty: hiddenConversationMessage(message), interaction: message.Interaction != nil, compact: message.ContextCompaction,
+		message: message, nativeID: message.NativeID, role: message.Role, turn: message.TurnID,
+		empty: app.HiddenConversationMessage(message), interaction: message.Interaction != nil, compact: message.ContextCompaction,
 	}
 	if message.Tool != nil {
 		key.kind, key.status = message.Tool.Kind, message.Tool.Status

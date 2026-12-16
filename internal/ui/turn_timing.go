@@ -77,7 +77,7 @@ func (s *session) turnProcess(question *app.Message) (bool, string) {
 			break
 		}
 		if message.Role != "assistant" {
-			hasProcess = hasProcess || !changeRecord(message)
+			hasProcess = hasProcess || !app.ChangeRecord(message)
 			if message.Tool != nil && message.Interaction == nil {
 				summary.add(message.Tool)
 			}
@@ -203,7 +203,7 @@ func (s *session) visibleConversationMessages() []*app.Message {
 				result = candidate
 				continue
 			}
-			if !folded || candidate.ContextCompaction || changeRecord(candidate) || candidate.Role == "user" || candidate.TaskList != nil {
+			if !folded || candidate.ContextCompaction || app.ChangeRecord(candidate) || candidate.Role == "user" || candidate.TaskList != nil {
 				visible = append(visible, candidate)
 			}
 		}

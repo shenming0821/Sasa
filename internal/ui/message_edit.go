@@ -257,6 +257,7 @@ func (a *App) switchEditedHistory(result agent.HistoryEdit, restoring bool) erro
 	}
 	a.historyCursor = nil
 	a.clearConversationHistory()
+	a.resetConversationIndex()
 	a.generation = 0
 	a.historyAtTop, a.historyOverflow, a.reviewRequired = false, false, false
 	a.recoveryEpoch++

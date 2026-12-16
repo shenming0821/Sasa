@@ -136,6 +136,7 @@ func (s *session) discardReleasedHistory() {
 	s.loaded, s.recoveryBlocked = false, true
 	s.State.Messages = nil
 	s.clearConversationHistory()
+	s.resetConversationIndex()
 	s.conversationCache = conversationCache{}
 	s.conversationNavigation = conversationNavigation{}
 	s.rows, s.commandGroups, s.changeSummaries = nil, nil, nil

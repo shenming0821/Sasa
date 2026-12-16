@@ -9,6 +9,7 @@ type EventBatch struct {
 	state        *State
 	items        map[string]*Message
 	displayBytes int
+	rowsChanged  bool
 }
 
 func (s *State) EventBatch() EventBatch {
@@ -32,8 +33,9 @@ func (b *EventBatch) Apply(event agent.Event) {
 			b.displayBytes += message.DisplayBytes()
 		}
 	}
+	b.rowsChanged = false
 	s.apply(event, b)
-	if b.displayBytes > MaxDisplayBytes || len(s.Messages) > MaxMessages {
+	if b.displayBytes > MaxDisplayBytes || b.rowsChanged && len(s.Messages) > MaxMessages {
 		length := len(s.Messages)
 		s.limitDisplayBytes(b.displayBytes)
 		if len(s.Messages) != length {
@@ -55,8 +57,10 @@ func (s *State) streamItem(id, role string, batch *EventBatch) *Message {
 		return s.item(id, role)
 	}
 	if message := batch.items[id]; message != nil {
+		batch.rowsChanged = HiddenConversationMessage(message) || message.Role == "tool" && message.Tool == nil
 		return message
 	}
+	batch.rowsChanged = true
 	message := &Message{ID: id, Role: role}
 	s.Messages = append(s.Messages, message)
 	batch.items[id] = message

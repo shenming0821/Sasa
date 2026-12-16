@@ -23,6 +23,7 @@ type session struct {
 	messageEditing
 	conversationCache
 	conversationNavigation
+	index               conversationIndex
 	history             conversationHistory
 	backgroundTerminals backgroundTerminalDrawer
 
@@ -236,6 +237,7 @@ func (a *App) closeSessionTab(s *session) {
 	}
 	id := sessionTabID(s.id)
 	a.removeWorkspaceTab(id)
+	s.resetConversationIndex()
 	s.open = false
 	s.completion.focus = false
 }

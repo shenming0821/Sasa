@@ -11,6 +11,8 @@ import (
 )
 
 type conversationNavigation struct {
+	returnLatest       bool
+	destination        string
 	navigationID       string
 	navigationPointer  float32
 	navigationHovering bool
@@ -18,6 +20,7 @@ type conversationNavigation struct {
 }
 
 type conversationEntry struct {
+	page  *historyPageRef
 	row   int
 	user  *app.Message
 	reply *app.Message
@@ -25,15 +28,11 @@ type conversationEntry struct {
 
 func conversationEntries(rows []conversationRow) []conversationEntry {
 	var entries []conversationEntry
-	hasUser := false
 	for index, row := range rows {
 		message := row.message
 		if message.Role == "user" {
-			hasUser = true
-			if hasUser {
-				entries = append(entries, conversationEntry{row: index, user: message})
-			}
-		} else if hasUser && message.Role == "assistant" && !message.ContextCompaction {
+			entries = append(entries, conversationEntry{row: index, user: message})
+		} else if len(entries) > 0 && message.Role == "assistant" && !message.ContextCompaction {
 			entry := &entries[len(entries)-1]
 			if message.TurnID == "" || message.TurnID == entry.user.TurnID {
 				entry.reply = message
@@ -76,7 +75,7 @@ func navigationGeometry(height float32, count int) (float32, float32) {
 
 func navigationIndex(entries []conversationEntry, id string) int {
 	for index, entry := range entries {
-		if entry.user.ID == id {
+		if historyIdentity(entry.user) == id {
 			return index
 		}
 	}
@@ -96,18 +95,25 @@ func (a *App) conversationNavigator(c *native.Context, entries []conversationEnt
 	start, step := navigationGeometry(bounds.H, len(entries))
 	first, _ := a.list.Visible()
 	current := 0
-	for index, entry := range entries {
-		if entry.row <= first {
-			current = index
+	// A window can start in the middle of a turn, before any local question.
+	if first >= 0 && first < len(a.projectedMessages) {
+		turn := a.projectedMessages[first].TurnID
+		for i, entry := range entries {
+			if entry.row >= 0 && entry.row <= first {
+				current = i
+			}
+			if turn != "" && entry.user.TurnID == turn && entry.row < 0 {
+				current = i
+			}
 		}
 	}
-	if a.list.AtEnd() {
+	if a.history.messages == nil && a.list.AtEnd() {
 		current = len(entries) - 1
 	}
 	selected := navigationIndex(entries, a.navigationID)
 	move := func(index int) {
 		selected = max(0, min(len(entries)-1, index))
-		a.navigationID = entries[selected].user.ID
+		a.navigationID = historyIdentity(entries[selected].user)
 		a.navigationKeyboard = true
 		c.Announce(fmt.Sprintf("第 %d 轮：%s", selected+1, entries[selected].title()))
 	}
@@ -136,7 +142,7 @@ func (a *App) conversationNavigator(c *native.Context, entries []conversationEnt
 	if over && step > 0 && pointer >= start-8 && pointer <= bounds.H-start+8 {
 		if !a.navigationHovering || pointer != a.navigationPointer {
 			selected = max(0, min(len(entries)-1, int((pointer-start)/step)))
-			a.navigationID = entries[selected].user.ID
+			a.navigationID = historyIdentity(entries[selected].user)
 			a.navigationKeyboard = false
 		}
 		a.navigationHovering, a.navigationPointer = true, pointer
@@ -153,8 +159,11 @@ func (a *App) conversationNavigator(c *native.Context, entries []conversationEnt
 		if selected < 0 {
 			selected = current
 		}
-		a.restoreOffset = false
-		a.list.ScrollTo(entries[selected].row, native.Start)
+		// This frame's list already owns its row keys. Apply the destination
+		// before building the next list, when its window and indices agree.
+		a.cancelHistoryLoad()
+		a.destination = historyIdentity(entries[selected].user)
+		c.Invalidate()
 	}
 	widths := make([]float32, len(entries))
 	for index, entry := range entries {
@@ -167,7 +176,7 @@ func (a *App) conversationNavigator(c *native.Context, entries []conversationEnt
 			width += 2
 		}
 		if !c.Preferences().ReduceMotion {
-			width = area.Animate(entry.user.ID, width, 100*time.Millisecond)
+			width = area.Animate(historyIdentity(entry.user), width, 100*time.Millisecond)
 		}
 		widths[index] = width
 	}
