@@ -135,7 +135,7 @@ func (r *execution) refreshIdleDigest() {
 	}
 	if current, err := c.transcriptDigest(s.ID); err == nil && current != s.Digest {
 		if projection != r.projectionDigest {
-			_ = c.recoverBackgroundDigest(s, current)
+			_, _ = c.recoverBackgroundDigest(s, current)
 			return
 		}
 		s.Digest = current

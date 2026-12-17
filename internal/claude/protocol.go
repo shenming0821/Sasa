@@ -622,7 +622,7 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 			}
 		}
 		if err == nil && digest != s.Digest {
-			err = c.recoverBackgroundDigest(s, digest)
+			_, err = c.recoverBackgroundDigest(s, digest)
 		}
 		if err != nil || digest != s.Digest {
 			c.mu.Unlock()

@@ -10,25 +10,29 @@ import (
 
 // The caller holds c.mu. Only adopt the exact snapshot that was read by
 // history or checked before sending. Keep the original user checkpoint.
-func (c *Client) recoverBackgroundDigest(s *session, current string) error {
+func (c *Client) recoverBackgroundDigest(s *session, current string) (bool, error) {
 	if s.run != nil || s.ResumeSource != "" || len(s.Turns) == 0 || current == s.Digest || s.Digest == "" {
-		return nil
+		return false, nil
 	}
 	last := s.Turns[len(s.Turns)-1]
 	if last.Status != "completed" || last.LastUUID == "" {
-		return nil
+		return false, nil
 	}
 	raw, err := c.transcript(s.ID)
-	if err != nil || digest(raw) != current || !verifiedBackgroundAppend(raw, s.Digest, s.ID, last) {
-		return nil
+	if err != nil || digest(raw) != current {
+		return false, nil
+	}
+	background := verifiedBackgroundAppend(raw, s.Digest, s.ID, last)
+	if !background && !verifiedBookkeepingAppend(raw, s.Digest, s.ID, last) {
+		return false, nil
 	}
 	next := *s
 	next.Digest = current
 	if err := c.save(&next); err != nil {
-		return err
+		return false, err
 	}
 	s.Digest = current
-	return nil
+	return background, nil
 }
 
 // Older checkpoints store only a hash. Locate the original JSONL boundary
@@ -49,6 +53,32 @@ func checkpointOffset(raw []byte, previous string) int {
 		}
 	}
 	return 0
+}
+
+// The CLI can append session bookkeeping after a completed turn without
+// changing the reconstructed conversation.
+func verifiedBookkeepingAppend(raw []byte, previous, id string, last checkpoint) bool {
+	offset := checkpointOffset(raw, previous)
+	if offset == 0 || offset >= len(raw) {
+		return false
+	}
+	before, err := conversation(raw[:offset], id)
+	if err != nil || len(before) == 0 || checkpointTurnTail(before, last.UserUUID).UUID != last.LastUUID {
+		return false
+	}
+	after, err := conversation(raw, id)
+	if err != nil || len(after) != len(before) {
+		return false
+	}
+	first, err := json.Marshal(before)
+	if err != nil {
+		return false
+	}
+	second, err := json.Marshal(after)
+	if err != nil {
+		return false
+	}
+	return digest(first) == digest(second)
 }
 
 func verifiedBackgroundAppend(raw []byte, previous, id string, last checkpoint) bool {

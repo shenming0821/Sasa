@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,73 @@ func TestCompactionReconnectsPreservedSegmentAndLocalCommand(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), `"type":"contextCompaction"`) {
 		t.Fatal("compaction marker was missing from history", string(encoded))
+	}
+}
+
+func TestCompactionSummaryAfterAttachmentsReconnectsPreservedSegment(t *testing.T) {
+	client := fixtureClient(t)
+	thread, err := client.StartThread(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"type":"user","uuid":"old-user","parentUuid":null,"message":{"content":"superseded"}}
+{"type":"assistant","uuid":"preserved-head","parentUuid":"old-user","message":{"id":"response-old","content":[{"type":"text","text":"preserved answer"}]}}
+{"type":"attachment","uuid":"preserved-tail","parentUuid":"preserved-head"}
+{"type":"system","subtype":"compact_boundary","uuid":"boundary","parentUuid":null,"compactMetadata":{"preservedSegment":{"headUuid":"preserved-head","anchorUuid":"summary","tailUuid":"preserved-tail"},"preservedMessages":{"anchorUuid":"summary","uuids":["preserved-head","preserved-tail"],"allUuids":["preserved-head","preserved-tail"]}}}
+{"type":"attachment","uuid":"context-1","parentUuid":"boundary"}
+{"type":"attachment","uuid":"context-2","parentUuid":"context-1"}
+{"type":"user","uuid":"summary","parentUuid":"context-2","isCompactSummary":true,"message":{"content":"summary text"}}
+{"type":"attachment","uuid":"after-compact","parentUuid":"summary"}
+{"type":"assistant","uuid":"new-answer","parentUuid":"after-compact","message":{"id":"response-new","content":[{"type":"text","text":"next answer"}]}}
+`)
+	chain, err := conversation(raw, thread.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, entry := range chain {
+		ids = append(ids, entry.UUID)
+	}
+	want := []string{"boundary", "context-1", "context-2", "summary", "preserved-head", "preserved-tail", "after-compact", "new-answer"}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("chain=%v want=%v", ids, want)
+	}
+	dir := filepath.Join(client.home, "projects", "fixture")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, thread.Thread.ID+".jsonl"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := session{ID: thread.Thread.ID, Cwd: "/project", Turns: []checkpoint{{ID: "compact-turn", UserUUID: "summary", Status: "completed"}}}
+	turns, _, err := client.history(s)
+	if err != nil || len(turns) != 1 || turns[0].ID != "compact-summary" || turns[0].Status != "completed" {
+		t.Fatalf("compact history=%+v err=%v", turns, err)
+	}
+	encoded, _ := json.Marshal(turns)
+	if !strings.Contains(string(encoded), "preserved answer") || !strings.Contains(string(encoded), "next answer") || strings.Contains(string(encoded), "superseded") {
+		t.Fatal("compacted history lost preserved or continued content", string(encoded))
+	}
+	bookkeeping := append(slices.Clone(raw), []byte("{\"type\":\"last-prompt\"}\n{\"type\":\"cost-state\"}\n")...)
+	last := checkpoint{ID: "compact-turn", UserUUID: "old-user", LastUUID: "new-answer", Status: "completed"}
+	if !verifiedBookkeepingAppend(bookkeeping, digest(raw), thread.Thread.ID, last) {
+		t.Fatal("bookkeeping after compacted turn was not recognized")
+	}
+	for name, broken := range map[string][]byte{
+		"message before summary": []byte(`{"type":"user","uuid":"old-user","parentUuid":null,"message":{"content":"superseded"}}
+{"type":"assistant","uuid":"preserved-head","parentUuid":"old-user","message":{"id":"response-old","content":[{"type":"text","text":"preserved answer"}]}}
+{"type":"user","uuid":"interloper","parentUuid":"preserved-head","message":{"content":"unrelated turn"}}
+{"type":"system","subtype":"compact_boundary","uuid":"boundary","parentUuid":null,"compactMetadata":{"preservedSegment":{"headUuid":"preserved-head","anchorUuid":"summary","tailUuid":"preserved-head"},"preservedMessages":{"anchorUuid":"summary","uuids":["preserved-head"],"allUuids":["preserved-head"]}}}
+{"type":"user","uuid":"summary","parentUuid":"interloper","isCompactSummary":true,"message":{"content":"summary text"}}
+`),
+		"summary flag missing": []byte(`{"type":"assistant","uuid":"preserved","parentUuid":null,"message":{"id":"response","content":[{"type":"text","text":"preserved answer"}]}}
+{"type":"system","subtype":"compact_boundary","uuid":"boundary","parentUuid":null,"compactMetadata":{"preservedSegment":{"headUuid":"preserved","anchorUuid":"summary","tailUuid":"preserved"},"preservedMessages":{"anchorUuid":"summary","uuids":["preserved"],"allUuids":["preserved"]}}}
+{"type":"user","uuid":"summary","parentUuid":"boundary","message":{"content":"summary text"}}
+`),
+	} {
+		if _, err := conversation(broken, thread.Thread.ID); err == nil || !strings.Contains(err.Error(), "缺少主链或摘要") {
+			t.Errorf("%s: err=%v", name, err)
+		}
 	}
 }
 

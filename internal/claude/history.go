@@ -198,6 +198,39 @@ func (c *Client) transcriptDigest(id string) (string, error) {
 	return digest(raw), nil
 }
 
+func summaryAnchoredToBoundary(nodes map[string]transcriptEntry, anchor transcriptEntry, boundary string) bool {
+	parent := anchor.Parent
+	seen := map[string]bool{}
+	for parent != boundary {
+		if parent == "" || seen[parent] {
+			return false
+		}
+		seen[parent] = true
+		entry, exists := nodes[parent]
+		if !exists || entry.Meta || entry.Type != "attachment" && entry.Type != "progress" {
+			return false
+		}
+		parent = entry.Parent
+	}
+	return true
+}
+
+func preservedTailFollowsHead(nodes map[string]transcriptEntry, head, tail string) bool {
+	seen := map[string]bool{}
+	for id := tail; id != "" && !seen[id]; {
+		if id == head {
+			return true
+		}
+		seen[id] = true
+		entry, exists := nodes[id]
+		if !exists {
+			return false
+		}
+		id = entry.Parent
+	}
+	return false
+}
+
 func conversation(raw []byte, id string) ([]transcriptEntry, error) {
 	nodes := map[string]transcriptEntry{}
 	order := []string{}
@@ -243,7 +276,7 @@ func conversation(raw []byte, id string) ([]transcriptEntry, error) {
 		}
 		head, headExists := nodes[segment.Head]
 		anchor, anchorExists := nodes[segment.Anchor]
-		if !headExists || !anchorExists || !anchor.Summary || anchor.Parent != key {
+		if !headExists || !anchorExists || !anchor.Summary || !summaryAnchoredToBoundary(nodes, anchor, key) {
 			return nil, fmt.Errorf("Claude compact 保留片段缺少主链或摘要")
 		}
 		head.Parent = segment.Anchor
@@ -271,6 +304,16 @@ func conversation(raw []byte, id string) ([]transcriptEntry, error) {
 			}
 			moving[id] = true
 			available = append(available, id)
+		}
+		if moving[segment.Tail] && segment.Tail != segment.Head && preservedTailFollowsHead(nodes, segment.Head, segment.Tail) {
+			for _, id := range order {
+				entry := nodes[id]
+				if entry.Parent != segment.Anchor || id == segment.Head || moving[id] {
+					continue
+				}
+				entry.Parent = segment.Tail
+				nodes[id] = entry
+			}
 		}
 		var reordered []string
 		for _, id := range order {
@@ -559,9 +602,10 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 		c.mu.Lock()
 		live := c.sessions[id]
 		if live != nil && live.Generation == s.Generation && live.Digest == s.Digest {
-			err = c.recoverBackgroundDigest(live, currentDigest)
+			var background bool
+			background, err = c.recoverBackgroundDigest(live, currentDigest)
 			s.Digest = live.Digest
-			if err == nil && s.Digest == currentDigest {
+			if err == nil && s.Digest == currentDigest && background {
 				backgroundParent = s.Turns[len(s.Turns)-1].ID
 			}
 		}
