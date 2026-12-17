@@ -426,6 +426,9 @@ func TestModelMenuEffortAndSpeedOptionsSendAndPersist(t *testing.T) {
 	if !tt.HasText("推理强度选项 medium") {
 		t.Fatal("effort picker did not open")
 	}
+	if tt.HasText("Model One high default") {
+		t.Fatal("non-fast speed was shown on the model button")
+	}
 	if err := tt.Click("速度 default"); err != nil {
 		t.Fatal(err)
 	}

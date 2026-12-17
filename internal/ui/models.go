@@ -413,7 +413,7 @@ func (a *App) modelPicker(c *native.Context) {
 	if effort != "" {
 		label += " " + effortLabel(effort)
 	}
-	if tier != "" {
+	if tier == "Fast" {
 		label += " " + tier
 	}
 	trigger := quietButton(c, "选择模型").Gap(5).MinWidth(0).Shrink(1)
