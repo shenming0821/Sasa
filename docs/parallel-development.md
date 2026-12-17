@@ -9,13 +9,13 @@
 ./scripts/task-worktree list
 ```
 
-任务目录位于主目录同级的 `Sasa.worktrees/<任务名>`，分支为 `task/<任务名>`。同一需求的反馈继续在原任务目录处理；独立需求新建目录。普通开发保留工作区修改，不自动暂存或提交。
+任务目录位于主目录同级的 `Sasa.worktrees/<任务名>`，分支为 `task/<任务名>`。同一需求的反馈继续在原任务目录处理；独立需求新建目录。交付范围遵循 [Agent 工作指南](../AGENTS.md)。
 
 `scripts/build`、`scripts/run-preview` 和 `scripts/promote` 检查调用目录；开发 worktree 不能替换公共应用。
 
 ## 集成验收
 
-用户说「验证」或「验收」时，在主目录运行：
+开发测试通过后自动启动验收。用户单独要求「验证」或「验收」时，完成本节后停止。在主目录运行：
 
 ```sh
 ./scripts/preview-task <任务名>
@@ -25,14 +25,15 @@
 
 ## 更新本地与发布
 
-用户说「更新本地」时，在授权范围内提交并线性合入任务分支，再登记、验证和安装：
+默认流程在验收通过后自动更新本地。提交本任务改动，将任务分支变基到最新 main，再从主目录快进合入。登记集成后构建并启动候选版本：
 
 ```sh
 ./scripts/task-worktree integrated <任务名>
 ./scripts/build preview
 ./scripts/run-preview <构建ID>
-./scripts/promote <构建ID>
 ```
+
+核对候选版本的提交与 main 一致。若源码摘要与验收版本不同，先在新候选上重新验收。通过后执行 `./scripts/promote <构建ID>`，核对安装回执、源码身份、文件清单和签名。
 
 用户说「发布」时，以 `/Applications/Sasa.app` 已安装构建为准公开发布；`git push` 只在这一步进行。
 
