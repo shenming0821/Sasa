@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 
+from delivery import Queue
+
 DEFAULT_APP = Path('/Applications/Sasa.app')
 DEFAULT_DATA = Path.home() / 'Library/Application Support/Sasa'
 
@@ -98,7 +100,7 @@ class Tasks:
         if git(self.main, 'status', '--porcelain').stdout:
             print('集成目录存在未提交修改；新 worktree 从上述提交创建，未复制这些修改。')
 
-    def integrated(self, name):
+    def integrated(self, name, *, merge=False):
         self.require_main()
         with self.locked() as records:
             task = records[name]
@@ -110,6 +112,15 @@ class Tasks:
             head = text(path, 'rev-parse', 'HEAD')
             if head == task['base']:
                 raise RuntimeError('任务尚无独立提交。')
+            if merge:
+                if path != self.parent / name or text(path, 'branch', '--show-current') != 'task/' + name:
+                    raise RuntimeError('请核对任务目录与分支。')
+                if text(self.main, 'branch', '--show-current') != 'main' or text(self.main, 'status', '--porcelain'):
+                    raise RuntimeError('集成目录须位于干净的 main 分支。')
+                if git(self.main, 'merge-base', '--is-ancestor', head, 'HEAD', check=False).returncode:
+                    git(path, 'rebase', 'main')
+                    head = text(path, 'rev-parse', 'HEAD')
+                    git(self.main, 'merge', '--ff-only', head)
             commit = text(self.main, 'rev-parse', 'HEAD')
             if git(self.main, 'merge-base', '--is-ancestor', head, commit, check=False).returncode:
                 raise RuntimeError('任务提交尚未合入集成目录 HEAD；请先将任务分支 rebase 到主分支并快进合入。')
@@ -290,9 +301,9 @@ class Tasks:
 def main():
     parser = argparse.ArgumentParser(description='Sasa 开发 worktree 登记与发布后回收')
     commands = parser.add_subparsers(dest='command', required=True)
-    for command in ('create', 'integrated'):
+    for command in ('create', 'integrate', 'integrated', 'renew', 'finish'):
         commands.add_parser(command).add_argument('name')
-    for command in ('list', 'cleanup', 'require-main'):
+    for command in ('list', 'queue', 'cleanup', 'require-main'):
         commands.add_parser(command)
     abandon = commands.add_parser('abandon')
     abandon.add_argument('name')
@@ -306,10 +317,18 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     tasks = Tasks(root)
+    queue = Queue(tasks.main / 'bin')
     if args.command == 'create':
         tasks.create(args.name)
-    elif args.command == 'integrated':
-        tasks.integrated(args.name)
+    elif args.command in ('integrate', 'integrated'):
+        with queue.acquire(args.name, args.command):
+            tasks.integrated(args.name, merge=args.command == 'integrate')
+    elif args.command == 'queue':
+        queue.status()
+    elif args.command in ('finish', 'renew'):
+        tasks.require_main()
+        with queue.acquire(args.name, args.command):
+            print('已释放交付队列' if args.command == 'finish' else '已续期', args.name)
     elif args.command == 'abandon':
         tasks.abandon(args.name, force=args.force)
     elif args.command == 'list':

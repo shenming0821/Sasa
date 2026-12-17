@@ -21,14 +21,18 @@
 ./scripts/preview-task <任务名>
 ```
 
-唯一的公共验收入口是主目录的 `bin/Sasa Preview.app`。实际操作本次功能，报告构建 ID、结果和未验证项。
+任务按入队顺序等待，输出当前任务和等待位置，可用 `./scripts/task-worktree queue` 查看。轮到本任务后，脚本基于最新 main 叠加任务改动并启动唯一的公共 `bin/Sasa Preview.app`。核对窗口构建 ID，实际操作本次功能，报告结果和未验证项。
+
+保存启动成功时输出的 `SASA_DELIVERY_TOKEN`，仅为本次交付后续各条命令传入该环境变量。交付命令运行期间持续持锁，命令间空闲 15 分钟后凭据失效。长时间验收时每 5 分钟执行 `./scripts/task-worktree renew <任务名>`。若凭据失效，停止操作该窗口，重新排队验收。
+
+仅验收结束、需要返工或等待用户决定、安装核验完成时，立即带凭据执行 `./scripts/task-worktree finish <任务名>`，让下一任务接手。交付命令执行失败自动释放，修复后重新排队。
 
 ## 更新本地与发布
 
-默认流程在验收通过后自动更新本地。提交本任务改动，将任务分支变基到最新 main，再从主目录快进合入。登记集成后构建并启动候选版本：
+默认流程在验收通过后自动更新本地。在任务目录提交本任务改动，回到主目录，带凭据执行以下命令。第一条负责变基、快进合入和登记：
 
 ```sh
-./scripts/task-worktree integrated <任务名>
+./scripts/task-worktree integrate <任务名>
 ./scripts/build preview
 ./scripts/run-preview <构建ID>
 ```
@@ -52,4 +56,4 @@
 ./scripts/task-worktree abandon <任务名> --force
 ```
 
-脚本行为的权威回归是 `scripts/test_task_worktree.py` 与 `scripts/test_preview_task.py`。
+脚本行为的权威回归是 `scripts/test_delivery.py`、`scripts/test_task_worktree.py` 与 `scripts/test_preview_task.py`。

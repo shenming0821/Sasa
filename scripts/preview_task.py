@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import release
+from delivery import Queue
 from task_worktree import Tasks, git, text
 
 
@@ -79,6 +80,10 @@ if __name__ == '__main__':
     parser.add_argument('name', metavar='任务名')
     args = parser.parse_args()
     try:
-        preview(Tasks(Path.cwd()), args.name)
+        tasks = Tasks(Path.cwd())
+        tasks.require_main()
+        task_directory(tasks, args.name)
+        with Queue(tasks.main / 'bin').acquire(args.name, 'preview'):
+            preview(tasks, args.name)
     except (KeyError, OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f'任务验收失败：{error}')

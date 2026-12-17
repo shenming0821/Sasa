@@ -83,6 +83,16 @@ class TaskWorktreeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             Tasks(self.task).require_main()
 
+    def test_integrate_rebases_onto_previous_delivery_and_fast_forwards(self):
+        (self.root / 'previous.txt').write_text('previous delivery')
+        previous = self.commit(self.root, 'previous')
+        (self.task / 'file.txt').write_text('task')
+        self.commit(self.task, 'task')
+        self.tasks.integrated('example', merge=True)
+        self.assertEqual(text(self.root, 'rev-parse', 'HEAD^'), previous)
+        self.assertEqual(text(self.task, 'rev-parse', 'HEAD'), self.records()['example']['integratedCommit'])
+        self.assertEqual((self.root / 'file.txt').read_text(), 'task')
+
     def test_integration_requires_clean_committed_task(self):
         with self.assertRaises(RuntimeError):
             self.tasks.integrated('example')

@@ -650,6 +650,12 @@ def main():
     args = parser.parse_args()
     if getattr(args, 'timeout', 1) <= 0:
         parser.error('--timeout 必须大于 0。')
+    from delivery import Queue
+    with Queue(BIN).acquire(args.command):
+        execute(args)
+
+
+def execute(args):
     if args.command == 'rollback':
         rollback(args.app.expanduser().absolute(), args.data_dir.expanduser().absolute(), args.timeout, args.restore_data)
         return

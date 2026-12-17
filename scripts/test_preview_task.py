@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -68,7 +69,11 @@ def run_preview(build_id, timeout):
         (self.main / 'main.txt').write_text('main working')
         (self.main / 'private.txt').touch()
         before = [self.state(root) for root in (self.main, self.task)]
-        subprocess.run([Path(__file__).with_name('preview-task').resolve(), 'sample'], cwd=self.main, check=True)
+        result = subprocess.run([Path(__file__).with_name('preview-task').resolve(), 'sample'],
+                                cwd=self.main, check=True, capture_output=True, text=True,
+                                env=dict(os.environ, SASA_DELIVERY_TOKEN=''))
+        ticket, = (self.main / 'bin/delivery').glob('*.ticket')
+        self.assertIn('SASA_DELIVERY_TOKEN=' + ticket.read_text(), result.stdout)
         snapshot, app, build_id = json.loads((self.main / 'bin/launch.json').read_text())
         self.assertFalse(Path(snapshot).exists())
         self.assertEqual((Path(app), build_id), (self.main / 'bin/Sasa Preview.app', 'fixture-build'))
