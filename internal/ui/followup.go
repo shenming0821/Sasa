@@ -201,11 +201,17 @@ func (a *App) drainInputs() {
 	if a.edit != nil || a.followupSending {
 		return
 	}
-	index := 0
-	for index < len(a.pendingInputs) && a.pendingInputs[index].Status == "accepted" {
-		index++
+	index := -1
+	for candidate, input := range a.pendingInputs {
+		if input.Status == "accepted" || input.Status == "paused" || input.Status == "failed" {
+			continue
+		}
+		if input.Status == "queued" {
+			index = candidate
+		}
+		break
 	}
-	if index >= len(a.pendingInputs) || a.pendingInputs[index].Status != "queued" {
+	if index < 0 {
 		return
 	}
 	pending := a.pendingInputs[index]

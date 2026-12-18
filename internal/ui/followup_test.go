@@ -280,6 +280,52 @@ func TestInterruptedFollowupQueueRemainsPaused(t *testing.T) {
 	}
 }
 
+func TestNewFollowupsSendPastPausedOrFailedMessages(t *testing.T) {
+	for _, status := range []string{"paused", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			backend := &queuedFollowupBackend{sent: make(chan string, 4)}
+			desktop := activeFollowupApp(backend)
+			desktop.State.Busy = false
+			desktop.pendingInputs = []storage.PendingInput{{ID: "unsent", Text: "earlier message", Status: status}}
+			desktop.restorePendingMessages()
+			updates := make(chan func(), 8)
+			desktop.dispatch = func(update func()) { updates <- update }
+			desktop.State.Draft = "continue"
+			desktop.send()
+			select {
+			case text := <-backend.sent:
+				if text != "continue" {
+					t.Fatal(text)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("new message waited behind " + status + " input")
+			}
+			pumpUpdate(t, updates)
+			if len(desktop.pendingInputs) != 1 || desktop.pendingInputs[0].ID != "unsent" || desktop.pendingInputs[0].Status != status {
+				t.Fatal("new send replayed or lost the earlier input", desktop.pendingInputs)
+			}
+		})
+	}
+}
+
+func TestQueuedFollowupsWaitForUncertainInputVerification(t *testing.T) {
+	backend := &queuedFollowupBackend{sent: make(chan string, 4)}
+	desktop := activeFollowupApp(backend)
+	desktop.State.Busy = false
+	desktop.pendingInputs = []storage.PendingInput{{ID: "maybe", Text: "maybe sent", TurnID: "turn", Status: "uncertain"}}
+	desktop.restorePendingMessages()
+	desktop.State.Draft = "next question"
+	desktop.send()
+	select {
+	case text := <-backend.sent:
+		t.Fatal("new message bypassed unverified delivery", text)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if len(desktop.pendingInputs) != 2 || desktop.pendingInputs[1].Status != "queued" {
+		t.Fatal("queued input lost while waiting for verification", desktop.pendingInputs)
+	}
+}
+
 func TestInterruptedUnconsumedFollowupSettlesWithoutButtonFlicker(t *testing.T) {
 	backend := &deliveryBackend{reads: make(chan struct{}, 8)}
 	desktop := activeFollowupApp(backend)
