@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 
 	native "github.com/egoist/mygo/ui"
@@ -94,6 +95,9 @@ func (a *App) jumpToMessage(id string, hint *historyPageRef, align native.Align)
 	}
 	a.requestHistory(backend, true, func(reader historyReader) (func(), error) {
 		ref, messages, next, index, err := reader.locate(id, hint)
+		if errors.Is(err, errHistoryBoundary) {
+			return func() { s.State.Notice = "该消息已不在当前原生历史中，保留当前阅读位置" }, nil
+		}
 		return func() { s.installJumpWindow(messages, ref, next, index, align) }, err
 	})
 }

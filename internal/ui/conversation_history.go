@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,8 @@ import (
 const historyBatchMessages = app.MaxMessages / 4
 const historyBatchBytes = app.MaxDisplayBytes / 4
 const historyLoadError = "加载会话历史失败："
+
+var errHistoryBoundary = errors.New("原生历史中未找到当前阅读边界")
 
 // The native API pages backwards. Keep the request cursors and their links
 // toward the head so either edge can be reloaded after dropping its messages.
@@ -267,7 +270,7 @@ func (r historyReader) locate(id string, hint *historyPageRef) (*historyPageRef,
 		}
 		ref = next
 	}
-	return nil, nil, nil, 0, fmt.Errorf("原生历史中未找到当前阅读边界")
+	return nil, nil, nil, 0, errHistoryBoundary
 }
 
 func historyBatch(messages []*app.Message, ref *historyPageRef, older bool) []historyRecord {
@@ -387,6 +390,17 @@ func (a *App) loadConversationHistory(older bool) {
 	bound := a.forSession(s)
 	bound.requestHistory(backend, false, func(reader historyReader) (func(), error) {
 		records, end, err := reader.adjacent(edge, hint, direct, older)
+		if errors.Is(err, errHistoryBoundary) {
+			return func() {
+				s.restoreOffset = false
+				if older {
+					s.history.olderEnd = true
+				} else {
+					s.history.newerEnd = true
+				}
+				s.historyAtTop, s.history.atBottom = older, !older
+			}, nil
+		}
 		return func() { bound.installHistoryBatch(records, end, older) }, err
 	})
 }

@@ -13,6 +13,70 @@ import (
 	"github.com/shenming0821/Sasa/internal/codex"
 )
 
+func TestOlderHistoryBoundaryMissingKeepsCurrentWindow(t *testing.T) {
+	b := recoveredBackend("completed")
+	cursor := "older"
+	b.pages[0].NextCursor = &cursor
+	b.pages = append(b.pages, codex.TurnsPage{Data: []codex.HistoryTurn{{
+		ID: "earlier", Status: "completed",
+		Items: []json.RawMessage{json.RawMessage(`{"id":"older-reply","type":"agentMessage","text":"earlier result"}`)},
+	}}})
+	a := New(b, "test", "/first", nil)
+	a.State.ThreadID = "native"
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.recoverSession(a.session)
+	pumpUpdate(t, queue)
+	a.State.DisplayTrimmed = true
+	a.State.Draft = "keep draft"
+	// A native compaction dropped the messages that anchored the live window.
+	b.pages[0] = codex.TurnsPage{Data: []codex.HistoryTurn{{
+		ID: "compact", Status: "completed",
+		Items: []json.RawMessage{
+			json.RawMessage(`{"id":"summary","type":"userMessage","content":[{"type":"text","text":"summary"}]}`),
+			json.RawMessage(`{"id":"recent","type":"agentMessage","text":"recent result"}`),
+		},
+	}}}
+	a.loadOlder()
+	if !a.historyLoading {
+		t.Fatal("expected an older history request")
+	}
+	pumpUpdate(t, queue)
+	if a.State.Error != "" || a.State.Draft != "keep draft" || a.hasOlderHistory() || !a.history.olderEnd {
+		t.Fatalf("missing native boundary broke the live window: error=%q draft=%q older=%v end=%v",
+			a.State.Error, a.State.Draft, a.hasOlderHistory(), a.history.olderEnd)
+	}
+	if messages := a.conversationMessages(); len(messages) != 3 || messages[0].ID != "u" || messages[2].ID != "reply" {
+		t.Fatalf("existing messages changed after the boundary ended older paging: %+v", messages)
+	}
+	a.loadOlder()
+	if a.historyLoading {
+		t.Fatal("an exhausted native boundary restarted older paging")
+	}
+}
+
+func TestJumpMissingHistoryTargetKeepsCurrentWindow(t *testing.T) {
+	b := recoveredBackend("completed")
+	a := New(b, "test", "/first", nil)
+	a.State.ThreadID = "native"
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.recoverSession(a.session)
+	pumpUpdate(t, queue)
+	a.jumpToMessage("missing", nil, native.Start)
+	if !a.historyLoading {
+		t.Fatal("expected a history jump request")
+	}
+	pumpUpdate(t, queue)
+	if a.State.Error != "" || a.State.Notice != "该消息已不在当前原生历史中，保留当前阅读位置" || a.historyLoading || a.history.jumping {
+		t.Fatalf("missing jump target interrupted the current view: error=%q notice=%q loading=%v jumping=%v",
+			a.State.Error, a.State.Notice, a.historyLoading, a.history.jumping)
+	}
+	if messages := a.conversationMessages(); len(messages) != 3 || messages[0].ID != "u" || messages[2].ID != "reply" {
+		t.Fatalf("missing jump target replaced the current messages: %+v", messages)
+	}
+}
+
 func TestHistoryPrependPreservesWheelGlide(t *testing.T) {
 	a := New(stubBackend{}, "test", "/first", nil)
 	a.State.Messages = []*app.Message{{ID: "reply", Role: "assistant", Done: true, Text: strings.Repeat("Reading the existing response.\n\n", 100)}}
