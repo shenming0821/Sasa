@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -81,21 +82,163 @@ func TestQuestionFormMapsOptionsAndValidatesBeforeSending(t *testing.T) {
 		}
 	}
 	tt := native.NewTester(func(c *native.Context) { a.interactionCard(c, r) }, 640, 600)
-	if err := tt.Click("提交回答"); err != nil {
+	if err := tt.Click("提交"); err != nil {
 		t.Fatal(err)
 	}
 	if sent != nil || r.Error == "" {
 		t.Fatal("empty form sent")
 	}
+	tt.Frame()
+	if !tt.Focused("紧凑") || r.FocusInvalid {
+		t.Fatalf("invalid single choice did not focus the first option: focus=%v invalid=%v", tt.Focused("紧凑"), r.FocusInvalid)
+	}
 	if err := tt.Click("宽松"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("提交回答"); err != nil {
+	if err := tt.Click("提交"); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(sent)
 	if string(raw) != `{"answers":{"design":{"answers":["宽松"]}}}` {
 		t.Fatal(string(raw))
+	}
+}
+
+func TestQuestionCardKeepsWholeOptionClickableAndActionsAtBottomRight(t *testing.T) {
+	a := New(stubBackend{}, "test", "/tmp", nil)
+	r := &app.Interaction{Status: "待处理", Answers: make([]string, 1), Request: codex.Interaction{
+		Method: "item/tool/requestUserInput", IsBlocking: true, Cwd: "/tmp/project",
+		Questions: []codex.Question{{
+			ID: "report", Header: "报告处理", Question: "如何处理当前报告？",
+			Options: []codex.Option{
+				{Label: "补全预期", Description: "只追加缺失的第六项"},
+				{Label: "停止处理", Description: "保持报告内容不变"},
+			},
+		}},
+	}}
+	tt := native.NewTester(func(c *native.Context) { a.interactionCard(c, r) }, 800, 520)
+	if _, ok := tt.Find("工作目录路径"); !ok {
+		t.Fatal("working directory context is missing")
+	}
+	if err := tt.Click("复制工作目录"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Clipboard() != "/tmp/project" {
+		t.Fatalf("working directory copy = %q", tt.Clipboard())
+	}
+	if err := tt.Click("只追加缺失的第六项"); err != nil {
+		t.Fatal(err)
+	}
+	if r.Answers[0] != "补全预期" {
+		t.Fatalf("clicking the description did not select its option: %q", r.Answers[0])
+	}
+
+	cancel, ok := tt.Find("取消")
+	if !ok {
+		t.Fatal("cancel action is missing")
+	}
+	submit, ok := tt.Find("提交")
+	if !ok {
+		t.Fatal("submit action is missing")
+	}
+	if cancel.X < 600 || submit.X+submit.W < 760 {
+		t.Fatalf("actions are not grouped at the bottom right: cancel=%+v submit=%+v", cancel, submit)
+	}
+	if math.Abs(float64(cancel.Y+cancel.H/2)-float64(submit.Y+submit.H/2)) > 1 {
+		t.Fatalf("actions do not share one row: cancel=%+v submit=%+v", cancel, submit)
+	}
+}
+
+func TestQuestionCardFocusesFreeAnswerAfterEmptySubmit(t *testing.T) {
+	a := New(stubBackend{}, "test", "/tmp", nil)
+	r := &app.Interaction{Status: "待处理", Answers: make([]string, 1), Request: codex.Interaction{
+		Method: "item/tool/requestUserInput",
+		Questions: []codex.Question{{
+			ID: "note", Header: "补充说明", Question: "请输入处理说明", IsOther: true, Options: []codex.Option{},
+		}},
+	}}
+	a.respond = func(prompt *app.Interaction, value any) {
+		_, _ = prompt.Submit(value)
+	}
+	tt := native.NewTester(func(c *native.Context) { a.interactionCard(c, r) }, 640, 420)
+	if err := tt.Click("提交"); err != nil {
+		t.Fatal(err)
+	}
+	if r.Error == "" {
+		t.Fatal("empty free answer was accepted")
+	}
+	tt.Type("我已改为五条")
+	if r.Answers[0] != "我已改为五条" || r.Error != "" {
+		t.Fatalf("invalid submit did not focus the free answer: answer=%q error=%q", r.Answers[0], r.Error)
+	}
+}
+
+func TestQuestionCardSupportsMultiSelectAndBlocksDuplicateSubmit(t *testing.T) {
+	a := New(stubBackend{}, "test", "/tmp", nil)
+	r := &app.Interaction{Status: "待处理", Answers: make([]string, 1), Request: codex.Interaction{
+		Method: "item/tool/requestUserInput",
+		Questions: []codex.Question{{
+			ID: "scope", Header: "范围", Question: "选择范围", MultiSelect: true, IsOther: true,
+			Options: []codex.Option{{Label: "界面"}, {Label: "交互"}},
+		}},
+	}}
+	sent := 0
+	a.respond = func(prompt *app.Interaction, value any) {
+		if _, err := prompt.Submit(value); err == nil {
+			sent++
+		}
+	}
+	tt := native.NewTester(func(c *native.Context) { a.interactionCard(c, r) }, 640, 520)
+	for _, label := range []string{"界面", "交互", "交互"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !r.AnswerSelected(r.Request.Questions[0], "界面") ||
+		r.AnswerSelected(r.Request.Questions[0], "交互") {
+		t.Fatal("multi-select did not toggle each choice independently")
+	}
+	if err := tt.Click("提交"); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 1 || r.Status != "提交中" {
+		t.Fatalf("submit count=%d status=%q", sent, r.Status)
+	}
+	tt.Frame()
+	if err := tt.Click("界面"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("提交"); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 1 || len(r.Selections) != 0 {
+		t.Fatal("submitting form accepted another change or click")
+	}
+}
+
+func TestResolvedQuestionCardStaysReadOnlyWithoutAnswers(t *testing.T) {
+	a := New(stubBackend{}, "test", "/tmp", nil)
+	r := &app.Interaction{
+		Status: "已解决", Outcome: "回答已发送", Answers: []string{"secret-never-display"},
+		Request: codex.Interaction{
+			Method: "item/tool/requestUserInput",
+			Questions: []codex.Question{{
+				ID: "q", Header: "方案", Question: "选择方案",
+				Options: []codex.Option{{Label: "机密选项"}},
+			}},
+		},
+	}
+	tt := native.NewTester(func(c *native.Context) { a.interactionCard(c, r) }, 640, 360)
+	if tt.HasText("secret-never-display") || tt.HasText("机密选项") {
+		t.Fatal("resolved question exposed its answer or option")
+	}
+	for _, label := range []string{"提交", "取消", "自定义回答"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("resolved question kept editable control %q", label)
+		}
+	}
+	if !tt.HasText("回答已发送") {
+		t.Fatal("resolved outcome is missing")
 	}
 }
 
