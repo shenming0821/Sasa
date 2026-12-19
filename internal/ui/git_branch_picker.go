@@ -25,6 +25,8 @@ type gitBranchPicker struct {
 	checked   time.Time
 	current   string
 	choices   []gitBranchChoice
+	pinned    int
+	list      native.ListState
 }
 
 type gitBranchChoice struct {
@@ -33,6 +35,20 @@ type gitBranchChoice struct {
 	create    string
 	positions []int
 	score     int
+}
+
+type gitBranchDefaults struct {
+	choices []gitBranchChoice
+	local   map[string]int
+}
+
+func prepareGitBranchDefaults(branches []gitview.Branch) gitBranchDefaults {
+	choices, _ := gitBranchChoices(branches, "", "", true)
+	local := make(map[string]int)
+	for i := 1; i < len(choices) && !choices[i].branch.Remote; i++ {
+		local[choices[i].branch.Name] = i
+	}
+	return gitBranchDefaults{choices: choices, local: local}
 }
 
 type gitBranchPalette struct {
@@ -105,32 +121,42 @@ func (a *App) gitBranchPickerView(c *native.Context) {
 						moved = true
 					}
 					if input.Submitted() && picker.selected < len(choices) {
-						a.chooseGitBranch(picker, choices[picker.selected])
+						a.chooseGitBranch(picker, picker.choice(picker.selected))
 					}
 				})
 			})
 			switch {
 			case len(choices) > 0:
 				_, height := c.Size()
-				native.Scroll(c.Key("results")).MaxHeight(min(380, max(80, height-132))).Padding(6).Children(func() {
-					group := ""
-					for index, choice := range choices {
-						if query == "" && choice.branch.Name != "" {
-							nextGroup := "本地分支"
-							if choice.branch.Remote {
-								nextGroup = "远程分支"
-							}
-							if nextGroup != group {
-								native.Text(c, nextGroup).FontSize(11.5).TextColor(p.faint).Padding(6, 10, 2, 10)
-								group = nextGroup
-							}
+				maxHeight := min(380, max(80, height-132))
+				// Short lists size to their content. Longer lists fill the viewport.
+				virtual := len(choices) > 9
+				row := func(index int) {
+					choice := picker.choice(index)
+					if query == "" && choice.branch.Name != "" && picker.startsGroup(index) {
+						group := "本地分支"
+						if choice.branch.Remote {
+							group = "远程分支"
 						}
-						a.gitBranchRow(c, p, picker, choice, index == picker.selected, moved)
-						if index == 0 && choice.branch.Name == "" && len(choices) > 1 {
-							native.Box(c).Height(1).Background(p.border).Margin(4, 6)
-						}
+						native.Text(c, group).FontSize(11.5).TextColor(p.faint).Padding(6, 10, 2, 10)
 					}
-				})
+					a.gitBranchRow(c, p, picker, choice, index == picker.selected, moved && !virtual)
+					if index == 0 && choice.branch.Name == "" && len(choices) > 1 {
+						native.Box(c).Height(1).Background(p.border).Margin(4, 6)
+					}
+				}
+				if virtual {
+					if moved {
+						picker.list.ScrollIntoView(picker.selected)
+					}
+					native.List(c.Key("results-list"), &picker.list, len(choices), row).FillWidth().Height(maxHeight).Padding(6)
+				} else {
+					native.Scroll(c.Key("results")).MaxHeight(maxHeight).Padding(6).Children(func() {
+						for index := range choices {
+							row(index)
+						}
+					})
+				}
 			case loading:
 				native.Text(c, "正在读取分支…").FontSize(13).TextColor(p.muted).Padding(12, 16)
 			case catalog.err != nil:
@@ -139,7 +165,7 @@ func (a *App) gitBranchPickerView(c *native.Context) {
 				native.Text(c, "没有匹配的分支").FontSize(13).TextColor(p.muted).Padding(12, 16)
 			}
 			action := "切换"
-			if picker.selected < len(choices) && choices[picker.selected].branch.Name == "" {
+			if picker.selected < len(choices) && picker.choice(picker.selected).branch.Name == "" {
 				action = "创建"
 			}
 			gitBranchFooter(c, p, action)
@@ -152,8 +178,48 @@ func (picker *gitBranchPicker) updateChoices(catalog *branchCatalog, query strin
 	if picker.catalog == catalog && picker.checked == catalog.checked && picker.shown == query && picker.current == current {
 		return
 	}
+	if picker.shown != query {
+		picker.list.ScrollTo(0, native.Start)
+	}
 	picker.catalog, picker.checked, picker.shown, picker.current = catalog, catalog.checked, query, current
+	picker.pinned = 0
+	if query == "" && catalog.loaded {
+		picker.choices = catalog.defaults.choices
+		picker.pinned = catalog.defaults.local[current]
+		picker.selected = min(1, len(picker.choices)-1)
+		if catalog.err != nil {
+			picker.choices = picker.choices[1:] // Omit creation while the catalog is stale.
+			picker.pinned--
+			picker.selected = 0
+		}
+		return
+	}
 	picker.choices, picker.selected = gitBranchChoices(catalog.branches, current, query, catalog.loaded && catalog.err == nil)
+}
+
+// Worktrees share the sorted catalog but each puts its own current branch first.
+func (picker *gitBranchPicker) choice(index int) gitBranchChoice {
+	if picker.pinned > 0 && index <= picker.pinned {
+		first := 0
+		if picker.choices[0].prompt {
+			first = 1
+		}
+		if index == first {
+			return picker.choices[picker.pinned]
+		}
+		if index > first {
+			index--
+		}
+	}
+	return picker.choices[index]
+}
+
+func (picker *gitBranchPicker) startsGroup(index int) bool {
+	if index == 0 {
+		return true
+	}
+	previous := picker.choice(index - 1)
+	return previous.prompt || previous.branch.Remote != picker.choice(index).branch.Remote
 }
 
 func (a *App) gitBranchOverlay(c *native.Context, width float32, label string, build func(native.Element)) {

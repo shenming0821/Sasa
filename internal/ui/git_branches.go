@@ -18,6 +18,7 @@ type branchCatalogState struct {
 
 type branchCatalog struct {
 	branches               []gitview.Branch
+	defaults               gitBranchDefaults
 	sources                []gitview.WorktreeSource
 	loaded, loading, dirty bool
 	version                uint64
@@ -98,6 +99,19 @@ func (a *App) refreshBranchCatalog(root string) {
 		ctx, cancel := a.projectContext(10 * time.Second)
 		defer cancel()
 		branches, err := read(ctx, root)
+		var defaults gitBranchDefaults
+		var sources []gitview.WorktreeSource
+		if err == nil {
+			defaults = prepareGitBranchDefaults(branches)
+			sources = make([]gitview.WorktreeSource, 0, len(branches))
+			for _, branch := range branches {
+				label := branch.Name
+				if branch.Remote {
+					label += "（远程）"
+				}
+				sources = append(sources, gitview.WorktreeSource{Ref: branch.Ref, Label: label})
+			}
+		}
 		a.update(func() {
 			entry.loading = false
 			if a.branchCatalog(root) != entry {
@@ -110,14 +124,7 @@ func (a *App) refreshBranchCatalog(root string) {
 			}
 			entry.checked, entry.err = time.Now(), err
 			if err == nil {
-				sources := make([]gitview.WorktreeSource, 0, len(branches))
-				for _, branch := range branches {
-					label := branch.Name
-					if branch.Remote {
-						label += "（远程）"
-					}
-					sources = append(sources, gitview.WorktreeSource{Ref: branch.Ref, Label: label})
-				}
+				entry.defaults = defaults
 				if !entry.loaded || !slices.Equal(entry.sources, sources) {
 					entry.sources = sources
 					entry.sourcesVersion++
@@ -150,11 +157,16 @@ func (a *App) publishBranchCatalog(root string, entry *branchCatalog) {
 	}
 }
 
-func (a *App) branchMetadataChanged(root string, paths map[string]bool) bool {
+func (a *App) branchMetadataDir(root string) string {
 	common := a.branchCatalogKey(root)
 	if common == project.Canonical(root) {
-		common = filepath.Join(common, ".git")
+		return filepath.Join(common, ".git")
 	}
+	return common
+}
+
+func (a *App) branchMetadataChanged(root string, paths map[string]bool) bool {
+	common := a.branchMetadataDir(root)
 	for path := range paths {
 		if path == "" {
 			return true

@@ -51,9 +51,10 @@ func TestGitBranchCatalogSharedByPanelWorktreesAndCreateDialog(t *testing.T) {
 		t.Fatal("local and remote projections were mixed")
 	}
 	for _, state := range []*workspacePage{main, linked} {
-		choices, selected := gitBranchChoices(catalog.branches, state.git.Branch, "", true)
-		if selected != 1 || choices[selected].branch.Name != state.git.Branch {
-			t.Fatal("current branch leaked between worktrees", state.root, state.git.Branch, choices)
+		picker := gitBranchPicker{workspace: state}
+		picker.updateChoices(catalog, "")
+		if picker.selected != 1 || picker.choice(1).branch.Name != state.git.Branch {
+			t.Fatal("current branch leaked between worktrees", state.root, state.git.Branch, picker.choices)
 		}
 	}
 	a.beginWorktreeCreate(repo)
@@ -123,6 +124,12 @@ func TestGitBranchCatalogFailureKeepsCacheAndDraft(t *testing.T) {
 	p4Wait(t, tester, queue, func() bool { return !a.branchCatalog(repo.Path).loading })
 	if draft.loading || len(draft.sources) != 3 || draft.errors["base"] == "" || draft.base != "refs/remotes/origin/main" || draft.branch != "keep-branch" || draft.folder != "keep-folder" || draft.query != "origin" {
 		t.Fatal("refresh failure cleared usable data or draft", draft)
+	}
+	picker := gitBranchPicker{workspace: a.workspace(repo.Path)}
+	picker.workspace.git.Branch = "feature/chat"
+	picker.updateChoices(a.branchCatalog(repo.Path), "")
+	if len(picker.choices) != 2 || picker.selected != 0 || picker.choice(0).branch.Name != "feature/chat" || picker.choice(1).branch.Name != "main" {
+		t.Fatal("failed refresh should retain branch order without the create row")
 	}
 	if err := tester.Click("重试读取分支"); err != nil {
 		t.Fatal(err)

@@ -954,6 +954,7 @@ func (a *App) startWatcher(w *workspacePage) {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	_ = watcher.Add(w.root)
+	packedRefs := filepath.Join(a.branchMetadataDir(w.root), "packed-refs")
 	a.runGitTaskContext(ctx, func() {
 		if ctx.Err() != nil {
 			return
@@ -979,6 +980,11 @@ func (a *App) startWatcher(w *workspacePage) {
 			case ev, ok := <-watcher.Events:
 				if !ok {
 					return
+				}
+				// macOS can report an attribute change when Git reads packed-refs.
+				// Invalidating on that read would keep restarting the same catalog load.
+				if ev.Op == fsnotify.Chmod && ev.Name == packedRefs {
+					continue
 				}
 				if len(pending) < 4096 {
 					pending[ev.Name] = true

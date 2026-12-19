@@ -13,6 +13,65 @@ import (
 	gitview "github.com/shenming0821/Sasa/internal/git"
 )
 
+func largeBranchPicker(count int) (*App, *workspacePage, *native.Tester) {
+	a := New(stubBackend{}, "test", "/repo", nil)
+	w := a.workspace("/repo")
+	w.git.Branch = "feature/00001"
+	catalog := a.branchCatalog(w.root)
+	catalog.loaded, catalog.checked = true, time.Now()
+	for i := range count {
+		name := fmt.Sprintf("feature/%05d", i)
+		catalog.branches = append(catalog.branches, gitview.Branch{Name: name, Ref: "refs/heads/" + name})
+	}
+	catalog.defaults = prepareGitBranchDefaults(catalog.branches)
+	tester := native.NewTester(a.gitBranchPickerView, 1000, 700)
+	tester.SetPreferences(native.Preferences{ReduceMotion: true, TextScale: 1})
+	return a, w, tester
+}
+
+func BenchmarkGitBranchPickerOpen(b *testing.B) {
+	for _, count := range []int{100, 10000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			a, w, tester := largeBranchPicker(count)
+			b.ReportAllocs()
+			for b.Loop() {
+				a.openGitBranchPicker(w)
+				tester.Frame()
+				a.branchPicker = nil
+				tester.Frame()
+			}
+		})
+	}
+}
+
+func TestGitBranchPickerLargeRepository(t *testing.T) {
+	a, w, tester := largeBranchPicker(10000)
+	a.openGitBranchPicker(w)
+	tester.Frame()
+	picker := a.branchPicker
+	if picker.choice(picker.selected).branch.Name != w.git.Branch || picker.choice(2).branch.Name != "feature/00000" {
+		t.Fatal("expected current branch first, followed by the rest in order")
+	}
+	if _, found := tester.Find("切换分支 feature/09999"); found {
+		t.Fatal("built a distant row before scrolling")
+	}
+	picker.list.ScrollTo(10000, native.End)
+	tester.Frame()
+	if _, found := tester.Find("切换分支 feature/09999"); !found {
+		t.Fatal("last branch is unreachable")
+	}
+	tester.Key(0, native.KeyDown)
+	tester.Frame()
+	if _, found := tester.Find("切换分支 feature/00000"); !found || picker.selected != 2 {
+		t.Fatal("keyboard navigation did not reveal the selection")
+	}
+	tester.Type("feature/09998")
+	tester.Frame()
+	if _, found := tester.Find("切换分支 feature/09998"); !found || picker.choice(picker.selected).branch.Name != "feature/09998" {
+		t.Fatal("search did not reveal a distant branch")
+	}
+}
+
 func TestGitBranchPickerOverlayLayout(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{240, 520, 1000} {
@@ -31,6 +90,7 @@ func TestGitBranchPickerOverlayLayout(t *testing.T) {
 					{Name: "origin/main", Remote: true},
 					{Name: "origin/remote-only", Remote: true},
 				}
+				catalog.defaults = prepareGitBranchDefaults(catalog.branches)
 				tester := native.NewTester(func(c *native.Context) {
 					native.Column(c).Fill().Background(c.Theme().Surface).Children(func() { a.gitPanel(c, w) })
 					a.gitBranchPickerView(c)
