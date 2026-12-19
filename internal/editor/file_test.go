@@ -5,8 +5,33 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestSaveRejectsReadOnlyDimensionsBeforeReplacingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source.js")
+	if err := os.WriteFile(path, []byte("original\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{strings.Repeat("x", 256<<10) + "y", strings.Repeat("\n", 100000)} {
+		if _, err := Save(context.Background(), base, text, false); err == nil {
+			t.Error("saved content that would reopen read-only")
+		}
+		if current, err := Read(path); err != nil || current.Changed(base) {
+			t.Fatalf("rejected save replaced the original: %v", err)
+		}
+	}
+	limit := strings.Repeat("x", 256<<10) + strings.Repeat("\n", 99999)
+	saved, err := Save(context.Background(), base, limit, false)
+	if err != nil || saved.Reason != "" || saved.Text != limit {
+		t.Fatalf("valid CRLF boundary failed: %v %s", err, saved.Reason)
+	}
+}
 
 func TestSavePreservesBytesAndDetectsExternalChange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "中文 file.txt")

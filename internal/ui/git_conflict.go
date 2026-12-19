@@ -50,7 +50,7 @@ func (a *App) gitConflictToolbar(c *native.Context, d *filePage) {
 	}
 	w := a.workspace(d.root)
 	state := d.gitConflict
-	blocks := gitview.ConflictBlocks(d.buffer.String())
+	blocks, marked := gitview.ParseConflicts(d.buffer.String(), state.sides.MarkerSize)
 	state.selected = min(max(0, state.selected), max(0, len(blocks)-1))
 	native.Column(c).FillWidth().Padding(4, 12).Gap(4).Children(func() {
 		native.Row(c).FillWidth().Gap(5).AlignItems(native.Center).Children(func() {
@@ -58,7 +58,7 @@ func (a *App) gitConflictToolbar(c *native.Context, d *filePage) {
 			if actionButton(c, "三方版本").Height(26).Clicked() {
 				state.showSides = !state.showSides
 			}
-			if actionButton(c, "保存并标记已解决").Height(26).Disabled(w.gitBusy != "" || gitview.HasConflictMarkers(d.buffer.String())).Clicked() {
+			if actionButton(c, "保存并标记已解决").Height(26).Disabled(w.gitBusy != "" || marked).Clicked() {
 				a.saveFile(d, false, false, func(ok bool) {
 					if !ok || d.dirty() {
 						return

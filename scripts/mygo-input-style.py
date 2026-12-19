@@ -26,6 +26,25 @@ def main():
     root = pathlib.Path(__file__).resolve().parent.parent
     source = pathlib.Path(module["Dir"])
     edits = {
+        # Repeatedly scanning every stop for each grapheme stalls native input
+        # on long lines. Index existing stops without changing their order.
+        "internal/text/caret.go": [
+            (
+                "// Keep trimmed spaces and empty lines navigable too.\n\tcarets := line.lineCarets()",
+                """// Keep trimmed spaces and empty lines navigable too.
+	carets := line.lineCarets()
+	covered := make([]bool, len(carets))
+	for _, stop := range stops {
+		if i := stop.position.Index - line.Start; i >= 0 && i < len(covered) {
+			covered[i] = true
+		}
+	}""",
+            ),
+            (
+                "if !slices.ContainsFunc(stops, func(s caretStop) bool { return s.position.Index == at }) {",
+                "if !covered[at-line.Start] {",
+            ),
+        ],
         "ui/theme.go": [
             ("	TextMuted Color\n", "	TextMuted Color\n	Caret     Color\n"),
         ],

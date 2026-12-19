@@ -251,13 +251,21 @@ func Discard(ctx context.Context, root string, entries []Entry, recovery string)
 	return err
 }
 
-type ConflictSides struct{ Base, Current, Incoming string }
+type ConflictSides struct {
+	Base, Current, Incoming string
+	MarkerSize              int
+}
 
 func ConflictText(ctx context.Context, root, path string) (ConflictSides, error) {
 	if err := validPaths([]string{path}); err != nil {
 		return ConflictSides{}, err
 	}
 	var result ConflictSides
+	size, err := conflictMarkerSize(ctx, root, path)
+	if err != nil {
+		return result, err
+	}
+	result.MarkerSize = size
 	for i, target := range []*string{&result.Base, &result.Current, &result.Incoming} {
 		stage := fmt.Sprintf(":%d:%s", i+1, filepath.ToSlash(path))
 		out, err := run(ctx, root, "show", stage)

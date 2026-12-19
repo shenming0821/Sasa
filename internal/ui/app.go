@@ -70,6 +70,7 @@ type App struct {
 	projectOrder       []string
 	hiddenProjects     map[string]bool
 	projectsLoading    bool
+	projectsRevision   uint64
 	projectsError      string
 	projectErrors      map[string]string
 	projectsRefreshed  time.Time

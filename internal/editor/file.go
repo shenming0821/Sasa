@@ -22,6 +22,17 @@ import (
 const MaxBytes = 16 << 20
 const EditBytes = 4 << 20
 const LargeFileReadOnly = "大文件只读模式"
+const maxLineBytes = 256 << 10
+const maxEditLines = 100000
+
+func hasLongLine(text string) bool {
+	for line := range strings.SplitSeq(text, "\n") {
+		if len(line) > maxLineBytes {
+			return true
+		}
+	}
+	return false
+}
 
 var ErrConflict = errors.New("文件已在外部更改")
 var recoveryMu sync.Mutex
@@ -114,15 +125,12 @@ func Read(path string) (File, error) {
 	if st, ok := now.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 		f.Reason = "硬链接，当前只读"
 	}
-	if len(raw) > EditBytes || strings.Count(f.Text, "\n") >= 100000 {
+	if len(raw) > EditBytes || strings.Count(f.Text, "\n") >= maxEditLines {
 		f.Reason = LargeFileReadOnly
 	}
-	for _, line := range strings.Split(f.Text, "\n") {
-		if len(line) > 256<<10 {
-			f.Text = ""
-			f.Reason = "单行超过 256 KiB，请在外部打开"
-			break
-		}
+	if hasLongLine(f.Text) {
+		f.Text = ""
+		f.Reason = "单行超过 256 KiB，请在外部打开"
 	}
 	return f, nil
 }
@@ -185,6 +193,12 @@ func saveWith(ctx context.Context, base File, text string, recreate bool, ops sa
 	raw := base.Bytes(text)
 	if len(raw) > EditBytes {
 		return base, fmt.Errorf("编辑内容超过 4 MiB")
+	}
+	if strings.Count(text, "\n") >= maxEditLines {
+		return base, errors.New("文件超过 100,000 行，请拆分后再保存")
+	}
+	if hasLongLine(text) {
+		return base, errors.New("单行超过 256 KiB，请换行后再保存")
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(base.Path), ".sasa-save-*")
 	if err != nil {

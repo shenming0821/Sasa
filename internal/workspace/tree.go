@@ -182,49 +182,35 @@ var searchSkipDirs = map[string]bool{"node_modules": true, ".next": true, ".cach
 
 var errSearchLimit = errors.New("workspace search result limit")
 
-// ignoreSet marks entries ignored by Git: dirs are matched exactly or as a
-// prefix of a deeper ignored path, files only by exact path.
-type ignoreSet struct {
-	dirs  map[string]bool
-	files map[string]bool
-}
-
-func (s *ignoreSet) ignored(v Entry) bool {
-	if v.Dir {
-		return s.dirs[v.Path]
-	}
-	return s.files[v.Path]
-}
-
-// snapshotIgnored collects every ignored file and collapsed ignored directory
-// in one git ls-files call. When git fails or reports no deeper ignored paths,
-// dir coverage falls back to per-directory git check-ignore.
-func snapshotIgnored(ctx context.Context, root string) (*ignoreSet, bool) {
-	s := &ignoreSet{dirs: map[string]bool{}, files: map[string]bool{}}
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--cached", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory").Output()
+// Git may list a directory merely because all its children are ignored.
+// Check directory candidates in one batch before pruning their subtrees.
+func snapshotIgnored(ctx context.Context, root string) (map[string]bool, bool) {
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").Output()
 	if err != nil {
-		return s, true
+		return nil, true
 	}
-	deep := false
+	ignored := make(map[string]bool)
+	var dirs []Entry
 	for _, raw := range bytes.Split(out, []byte{0}) {
 		if len(raw) == 0 {
 			continue
 		}
 		p := filepath.Join(root, filepath.FromSlash(string(raw)))
 		if raw[len(raw)-1] == '/' {
-			s.dirs[p] = true
-			continue
-		}
-		s.files[p] = true
-		for parent := filepath.Dir(p); parent != root && Contains(root, parent); parent = filepath.Dir(parent) {
-			if s.dirs[parent] {
-				break
-			}
-			s.dirs[parent] = true
-			deep = true
+			dirs = append(dirs, Entry{Path: p, Dir: true})
+		} else {
+			ignored[p] = true
 		}
 	}
-	return s, !deep
+	if len(dirs) > 0 {
+		MarkIgnored(ctx, root, dirs)
+		for _, dir := range dirs {
+			if dir.Ignored {
+				ignored[dir.Path] = true
+			}
+		}
+	}
+	return ignored, false
 }
 
 // walkEntries visits the entries under dir in tree order, applying the shared
@@ -233,7 +219,7 @@ func snapshotIgnored(ctx context.Context, root string) (*ignoreSet, bool) {
 // be descended into; returning errSearchLimit stops the walk and marks the
 // result truncated.
 func walkEntries(ctx context.Context, root, dir string, respectIgnore bool, visit func(Entry) (bool, error)) (bool, error) {
-	var snapshot *ignoreSet
+	var snapshot map[string]bool
 	fallback := false
 	if respectIgnore {
 		snapshot, fallback = snapshotIgnored(ctx, root)
@@ -256,11 +242,7 @@ func walkEntries(ctx context.Context, root, dir string, respectIgnore bool, visi
 				truncated = true
 				return nil
 			}
-			ignored := v.Ignored
-			if !fallback && snapshot != nil && snapshot.ignored(v) {
-				ignored = true
-			}
-			if ignored || v.Link {
+			if v.Ignored || snapshot[v.Path] || v.Link {
 				continue
 			}
 			descend, err := visit(v)

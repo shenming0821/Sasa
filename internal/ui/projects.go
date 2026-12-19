@@ -128,6 +128,7 @@ func (a *App) refreshProjects() {
 	}
 	a.projectsLoading = true
 	a.projectsRefreshed = time.Now()
+	revision := a.projectsRevision
 	repos := append([]project.Repository(nil), a.repositories...)
 	hidden := maps.Clone(a.hiddenProjects)
 	// Upgrade existing directory sessions to repository groups without starting a thread.
@@ -181,6 +182,12 @@ func (a *App) refreshProjects() {
 			}
 		}
 		a.update(func() {
+			// A worktree was registered while we were scanning an older list.
+			if revision != a.projectsRevision {
+				a.projectsLoading = false
+				a.refreshProjects()
+				return
+			}
 			for path, repo := range promotions {
 				a.promoteDirectoryProject(path, repo)
 			}

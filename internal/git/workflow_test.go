@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,6 +131,31 @@ func TestRenameUnstagePreservesMovedFile(t *testing.T) {
 	}
 }
 
+func TestMalformedConflictDoesNotConsumeFollowingBlock(t *testing.T) {
+	good := "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch"
+	for _, bad := range []string{
+		"<<<<<<< HEAD\nours\n=======\n||||||| base\ntheirs\n>>>>>>> branch\n",
+		"<<<<<<< HEAD\n=======\n=======\n>>>>>>> branch\n",
+		"<<<<<<< HEAD\nours\n========\ntheirs\n>>>>>>> branch\n",
+	} {
+		blocks := ConflictBlocks(bad + good)
+		if len(blocks) != 1 || blocks[0].Start != len(bad) || blocks[0].Incoming != "theirs\n" {
+			t.Fatalf("parsed malformed conflict %q: %+v", bad, blocks)
+		}
+	}
+}
+
+func TestConflictUsesConfiguredWidthAndPreservesShorterText(t *testing.T) {
+	text := "<<<<<<<<<<<< HEAD\n=======\n|||||||||||| base\nold\n============\nnew\n>>>>>>>>>>>> other"
+	blocks, marked := ParseConflicts(text, 12)
+	if !marked || len(blocks) != 1 || blocks[0].Current != "=======\n" || blocks[0].Base != "old\n" || blocks[0].Incoming != "new\n" {
+		t.Fatal(blocks, marked)
+	}
+	if _, marked := ParseConflicts(blocks[0].Current, 12); marked {
+		t.Fatal("ordinary text mistaken for a custom conflict marker")
+	}
+}
+
 func TestConflictBlocksAndResolutionContinuation(t *testing.T) {
 	text := "before\r\n<<<<<<< HEAD\r\n当前\r\n||||||| base\r\n祖先\r\n=======\r\n传入\r\n>>>>>>> other\r\nafter"
 	blocks := ConflictBlocks(text)
@@ -142,6 +168,13 @@ func TestConflictBlocksAndResolutionContinuation(t *testing.T) {
 			root, git := actionRepo(t)
 			ctx := context.Background()
 			path := filepath.Join(root, "file")
+			width := map[string]int{"merge": 12, "rebase": 5, "cherry-pick": 7}[op]
+			if width != 7 {
+				attrs := fmt.Sprintf("file conflict-marker-size=%d\n", width)
+				if err := os.WriteFile(filepath.Join(root, ".gitattributes"), []byte(attrs), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			os.WriteFile(path, []byte("base\n"), 0600)
 			git("add", ".")
 			git("commit", "-m", "base")
@@ -162,10 +195,14 @@ func TestConflictBlocksAndResolutionContinuation(t *testing.T) {
 			if InProgress(ctx, root) != op {
 				t.Fatal("wrong operation", InProgress(ctx, root))
 			}
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.HasPrefix(string(data), strings.Repeat("<", width)+" ") || !HasConflictMarkers(string(data)) || len(ConflictBlocks(string(data))) != 1 {
+				t.Fatalf("missed %d-character conflict: %q %v", width, data, err)
+			}
 			if err := MarkResolved(ctx, root, "file"); err == nil {
 				t.Fatal("unresolved markers accepted")
 			}
-			os.WriteFile(path, []byte("<<<<<<< incomplete\nmanual\n"), 0600)
+			os.WriteFile(path, []byte(strings.Repeat("<", width)+" incomplete\nmanual\n"), 0600)
 			if err := MarkResolved(ctx, root, "file"); err == nil {
 				t.Fatal("incomplete markers accepted")
 			}

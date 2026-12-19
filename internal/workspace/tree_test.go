@@ -11,6 +11,56 @@ import (
 	"testing"
 )
 
+func TestIgnoredLeafKeepsVisibleSiblings(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	git("init", "-q")
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".gitignore", "*.tmp\nbuild/\n")
+	write("src/lib/visible.go", "visible")
+	write("src/lib/tracked.tmp", "tracked")
+	git("add", "-f", "src/lib/visible.go", "src/lib/tracked.tmp")
+	write("src/lib/cache.tmp", "ignored")
+	write("other/deep/cache.tmp", "ignored")
+	write("other/deep/visible.go", "visible")
+	write("logs/only.tmp", "ignored")
+	write("logs/build/result", "ignored")
+	write("src/build/output.go", "ignored")
+	ctx := context.Background()
+	index, err := Index(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, entry := range index.Entries {
+		rel, _ := filepath.Rel(root, entry.Path)
+		paths = append(paths, rel)
+	}
+	want := []string{"logs", "other", "other/deep", "other/deep/visible.go", "src", "src/lib", "src/lib/tracked.tmp", "src/lib/visible.go", ".gitignore"}
+	if !slices.Equal(paths, want) {
+		t.Fatal("unexpected index", paths)
+	}
+	if result, err := Search(ctx, root, "visible.go"); err != nil || len(result.Entries) != 2 {
+		t.Fatal("missing search matches", result, err)
+	}
+}
+
 func TestLazyTreeSearchAndRootBoundary(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "sub"), 0700)

@@ -160,6 +160,7 @@ func (a *App) finishWorktreeCreate(draft *worktreeCreation) {
 				draft.errors["action"] = fmt.Sprintf("已创建，列表刷新失败：%v\n路径：%s", err, draft.target)
 				return
 			}
+			a.projectsRevision++
 			a.repositories = mergeRepository(a.repositories, repo)
 			a.restoreProject(repositoryProjectID(repo.CommonDir))
 			delete(a.collapsedProjects, repo.CommonDir)

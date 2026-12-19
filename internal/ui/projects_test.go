@@ -101,6 +101,39 @@ func TestRepositoryImportGroupsBranchesAndSessions(t *testing.T) {
 	}
 }
 
+func TestDelayedRefreshKeepsNewWorktree(t *testing.T) {
+	a, queue, repo := worktreeCreateFixture(t)
+	a.refreshProjects()
+	var stale func()
+	select {
+	case stale = <-queue:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing initial refresh")
+	}
+	path := filepath.Join(filepath.Dir(repo.Path), "new-worktree")
+	cmd := exec.Command("git", "-C", repo.Path, "worktree", "add", "-b", "new-branch", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	draft := &worktreeCreation{created: true, target: path, errors: make(map[string]string)}
+	a.worktreeCreate = draft
+	a.finishWorktreeCreate(draft)
+	pumpUpdate(t, queue)
+	if a.findWorktree(path) == nil {
+		t.Fatal("creation did not register worktree", draft.errors)
+	}
+	stale()
+	if a.findWorktree(path) == nil {
+		t.Fatal("old refresh removed the newly created worktree")
+	}
+	for a.projectsLoading {
+		pumpUpdate(t, queue)
+	}
+	if a.findWorktree(path) == nil || a.activeWorkspace != path {
+		t.Fatal("lost new worktree or selection after refresh")
+	}
+}
+
 func TestProjectRefreshPersistenceAndScanFailure(t *testing.T) {
 	repo := projectFixture(t)
 	a := New(nil, "test", repo.Path, nil)
@@ -272,7 +305,9 @@ func TestLiveProjectWorktreesReadOnly(t *testing.T) {
 		if err := tt.Click("打开工作区 " + w.Path); err != nil {
 			t.Fatal(err)
 		}
-		a.newSession(w.Path)
+		if a.activeTab != sessionTabID(a.session.id) || a.State.Cwd != w.Path {
+			a.newSession(w.Path)
+		}
 		if a.State.Cwd != w.Path {
 			t.Fatalf("wrong cwd: %s want %s", a.State.Cwd, w.Path)
 		}

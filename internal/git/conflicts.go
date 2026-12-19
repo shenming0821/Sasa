@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -13,42 +14,87 @@ type ConflictBlock struct {
 	Base, Current, Incoming string
 }
 
-// ConflictBlocks retains byte ranges so accepting a block leaves other text
-// byte-for-byte intact, including CRLF and missing final newlines.
-func ConflictBlocks(text string) []ConflictBlock {
-	var blocks []ConflictBlock
-	lines := strings.SplitAfter(text, "\n")
-	offset, start, body, base, separator := 0, -1, -1, -1, -1
-	for _, line := range lines {
-		switch {
-		case strings.HasPrefix(line, "<<<<<<< "):
-			start, body, base, separator = offset, offset+len(line), -1, -1
-		case start >= 0 && strings.HasPrefix(line, "||||||| "):
-			base = offset
-		case start >= 0 && strings.TrimRight(line, "\r\n") == "=======":
-			separator = offset
-		case start >= 0 && separator >= 0 && strings.HasPrefix(line, ">>>>>>> "):
-			middleEnd := strings.IndexByte(text[separator:], '\n')
-			if middleEnd < 0 {
-				continue
-			}
-			currentEnd := separator
-			baseText := ""
-			if base >= 0 {
-				currentEnd = base
-				if end := strings.IndexByte(text[base:], '\n'); end >= 0 {
-					baseText = text[base+end+1 : separator]
-				}
-			}
-			blocks = append(blocks, ConflictBlock{
-				Start: start, End: offset + len(line),
-				Current: text[body:currentEnd], Base: baseText,
-				Incoming: text[separator+middleEnd+1 : offset],
-			})
-			start = -1
-		}
-		offset += len(line)
+func conflictMarkerSize(ctx context.Context, root, path string) (int, error) {
+	out, err := run(ctx, root, "check-attr", "-z", "conflict-marker-size", "--", path)
+	if err != nil {
+		return 0, err
 	}
+	fields := strings.Split(string(out), "\x00")
+	if len(fields) != 4 {
+		return 0, errors.New("无法读取冲突标记长度")
+	}
+	size, err := strconv.Atoi(fields[2])
+	if err != nil || size <= 0 {
+		return 7, nil
+	}
+	return size, nil
+}
+
+func conflictMarker(line string, size int) (byte, int) {
+	line = strings.TrimRight(line, "\r\n")
+	if line == "" || !strings.ContainsRune("<|=>", rune(line[0])) {
+		return 0, 0
+	}
+	width := 1
+	for width < len(line) && line[width] == line[0] {
+		width++
+	}
+	if (size > 0 && width != size) || (size == 0 && width < 3) {
+		return 0, 0
+	}
+	if width < len(line) && (line[0] == '=' || line[width] != ' ') {
+		return 0, 0
+	}
+	return line[0], width
+}
+
+// ParseConflicts uses the file's Git marker size, or infers it for standalone
+// text when markerSize is zero. It reports incomplete markers even
+// when a malformed block cannot be safely offered for one-click resolution.
+func ParseConflicts(text string, markerSize int) (blocks []ConflictBlock, marked bool) {
+	var block ConflictBlock
+	var offset, width, body, base, incoming int
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		start := offset
+		offset += len(line)
+		kind, size := conflictMarker(line, markerSize)
+		if kind == 0 {
+			continue
+		}
+		marked = true
+		if kind == '<' {
+			block = ConflictBlock{Start: start}
+			width, body, base, incoming = size, offset, 0, 0
+			continue
+		}
+		if width != size {
+			continue
+		}
+		switch {
+		case kind == '|' && base == 0 && incoming == 0:
+			block.Current = text[body:start]
+			base = offset
+		case kind == '=' && incoming == 0:
+			if base != 0 {
+				block.Base = text[base:start]
+			} else {
+				block.Current = text[body:start]
+			}
+			incoming = offset
+		case kind == '>' && incoming != 0:
+			block.Incoming = text[incoming:start]
+			block.End = offset
+			blocks = append(blocks, block)
+			width = 0
+		default:
+			width = 0
+		}
+	}
+	return blocks, marked
+}
+
+func ConflictBlocks(text string) []ConflictBlock {
+	blocks, _ := ParseConflicts(text, 0)
 	return blocks
 }
 
@@ -65,7 +111,11 @@ func MarkResolved(ctx context.Context, root, path string) error {
 		if readErr != nil {
 			return readErr
 		}
-		if HasConflictMarkers(string(data)) {
+		size, err := conflictMarkerSize(ctx, root, path)
+		if err != nil {
+			return err
+		}
+		if _, marked := ParseConflicts(string(data), size); marked {
 			return errors.New("文件仍包含冲突标记，请先解决并保存")
 		}
 	} else if !os.IsNotExist(err) {
@@ -76,12 +126,6 @@ func MarkResolved(ctx context.Context, root, path string) error {
 
 // Incomplete markers also block resolution after manual editing.
 func HasConflictMarkers(text string) bool {
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") ||
-			strings.HasPrefix(line, "||||||| ") || line == "=======" {
-			return true
-		}
-	}
-	return false
+	_, marked := ParseConflicts(text, 0)
+	return marked
 }
