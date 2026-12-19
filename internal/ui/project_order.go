@@ -174,14 +174,17 @@ func (a *App) projectHeadingActions(c *native.Context, row, header native.Elemen
 	menu := func(m *native.Menu) {
 		if path, plain := strings.CutPrefix(id, "dir:"); plain {
 			a.projectFinderMenu(m, path)
+			projectCopyPathMenu(c, m, path)
 		} else if common, ok := strings.CutPrefix(id, "repo:"); ok {
-			if m.Item("新建 Worktree").Chosen() {
-				for _, repo := range a.repositories {
-					if repo.CommonDir == common {
-						a.beginWorktreeCreate(repo)
-						break
-					}
+			for _, repo := range a.repositories {
+				if repo.CommonDir != common {
+					continue
 				}
+				if m.Item("新建 Worktree").Chosen() {
+					a.beginWorktreeCreate(repo)
+				}
+				projectCopyPathMenu(c, m, repo.Path)
+				break
 			}
 		}
 		if m.Item("移除项目").Chosen() {
@@ -189,6 +192,12 @@ func (a *App) projectHeadingActions(c *native.Context, row, header native.Elemen
 		}
 	}
 	header.ContextMenu(menu)
+}
+
+func projectCopyPathMenu(c *native.Context, menu *native.Menu, path string) {
+	if menu.Item("复制路径").Chosen() {
+		c.WriteClipboard(path)
+	}
 }
 
 func (a *App) projectFinderMenu(menu *native.Menu, path string) {

@@ -95,7 +95,7 @@ func TestWorktreeCreationMenuFormAndNavigation(t *testing.T) {
 	if err := tester.RightClick("展开仓库 " + repo.CommonDir); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(tester.Menu(), []string{"新建 Worktree", "移除项目"}) {
+	if !slices.Equal(tester.Menu(), []string{"新建 Worktree", "复制路径", "移除项目"}) {
 		t.Fatal(tester.Menu())
 	}
 	if err := tester.ChooseMenuItem("新建 Worktree"); err != nil {

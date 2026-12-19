@@ -79,7 +79,7 @@ func TestProjectMenuAndOrder(t *testing.T) {
 	if err := tt.RightClick("展开项目 /alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if got := tt.Menu(); !slices.Equal(got, []string{"在Finder中打开", "移除项目"}) {
+	if got := tt.Menu(); !slices.Equal(got, []string{"在Finder中打开", "复制路径", "移除项目"}) {
 		t.Fatalf("project context menu = %v", got)
 	}
 	tt.Key(0, native.KeyEscape)
@@ -102,6 +102,28 @@ func TestProjectMenuAndOrder(t *testing.T) {
 	}
 	if len(a.sessions) != 3 || len(a.repositories) != 1 {
 		t.Fatal("removal deleted catalog or sessions")
+	}
+}
+
+func TestProjectMenuCopiesClickedPath(t *testing.T) {
+	a := projectOrderFixture()
+	a.repositories[0].Worktrees = append(a.repositories[0].Worktrees, project.Worktree{Path: "/功能 分支", Branch: "feature"})
+	tt := native.NewTester(a.view, 1000, 760)
+	for _, target := range []struct{ label, path string }{
+		{"展开项目 /alpha", "/alpha"},
+		{"展开仓库 /repo/.git", "/repo"},
+		{"打开工作区 /功能 分支", "/功能 分支"},
+		{"打开工作区 /repo", "/repo"},
+	} {
+		if err := tt.RightClick(target.label); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("复制路径"); err != nil {
+			t.Fatal(err)
+		}
+		if got := tt.Clipboard(); got != target.path {
+			t.Fatalf("%s copied %q, want %q", target.label, got, target.path)
+		}
 	}
 }
 
@@ -265,9 +287,9 @@ func TestProjectHeadingUsesOneHoverBackground(t *testing.T) {
 			if err := tt.RightClick(pair[0]); err != nil {
 				t.Fatal(err)
 			}
-			want := []string{"新建 Worktree", "移除项目"}
+			want := []string{"新建 Worktree", "复制路径", "移除项目"}
 			if pair[0] == "展开项目 /alpha" {
-				want = []string{"在Finder中打开", "移除项目"}
+				want = []string{"在Finder中打开", "复制路径", "移除项目"}
 			}
 			if got := tt.Menu(); !slices.Equal(got, want) {
 				t.Fatalf("project context menu = %v", got)
