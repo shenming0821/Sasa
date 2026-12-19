@@ -114,6 +114,20 @@ func TestCommitFilesUsesFirstParentForMerge(t *testing.T) {
 	}
 }
 
+func TestParsePatchBinaryMarkers(t *testing.T) {
+	for _, marker := range []string{"Binary files a/x and b/x differ", "GIT binary patch"} {
+		header := "diff --git a/x b/x\n"
+		if !ParsePatch(header + marker + "\n").Binary {
+			t.Fatalf("missed binary header %q", marker)
+		}
+		patch := header + "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n " + marker + "\n-" + marker + "\n+" + marker + "\n"
+		review := ParsePatch(patch)
+		if review.Binary || len(review.Hunks) != 1 || review.Added != 1 || review.Deleted != 1 {
+			t.Fatalf("lost text diff containing %q: %+v", marker, review)
+		}
+	}
+}
+
 func TestHunkStageUnstageAndStaleReview(t *testing.T) {
 	root, git := actionRepo(t)
 	ctx := context.Background()

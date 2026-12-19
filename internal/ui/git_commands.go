@@ -138,15 +138,16 @@ func (a *App) gitDiscard(w *workspacePage, entries []gitview.Entry) {
 var gitDiscardArmDelay = 4 * time.Second
 
 func (a *App) gitDiscardButton(w *workspacePage, key string, entries []gitview.Entry) {
-	if w.gitArmed != nil && w.gitArmed.key == key && len(w.gitArmed.reviews) > 0 {
-		a.gitDiscardConfirm(w, w.gitArmed)
+	if w.gitBusy != "" {
 		return
 	}
-	a.gitDiscardArm(w, key, entries)
-}
-
-func (a *App) gitDiscardArm(w *workspacePage, key string, entries []gitview.Entry) {
-	if len(entries) == 0 || w.gitBusy != "" || !a.gitDiscardGuard(w, entries) {
+	previous := w.gitArmed
+	w.gitArmed = nil
+	if len(entries) == 0 || !a.gitDiscardGuard(w, entries) {
+		return
+	}
+	if previous.matches(key, entries) {
+		a.gitDiscardExec(w, entries, previous.reviews)
 		return
 	}
 	armed := &gitArm{key: key}
@@ -163,21 +164,6 @@ func (a *App) gitDiscardArm(w *workspacePage, key string, entries []gitview.Entr
 			}
 		})
 	})
-}
-
-func (a *App) gitDiscardConfirm(w *workspacePage, armed *gitArm) {
-	if w.gitBusy != "" || w.gitArmed != armed {
-		return
-	}
-	w.gitArmed = nil
-	var entries []gitview.Entry
-	for _, review := range armed.reviews {
-		entries = append(entries, review.Entry)
-	}
-	if !a.gitDiscardGuard(w, entries) {
-		return
-	}
-	a.gitDiscardExec(w, entries, armed.reviews)
 }
 
 func (a *App) gitAbort(w *workspacePage) {

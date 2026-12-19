@@ -358,12 +358,8 @@ func (a *App) gitGroupHeading(c *native.Context, w *workspacePage, group string,
 			if len(entries) > 0 && group != "冲突" && (shown || header.FocusVisible()) {
 				if group == "更改" {
 					key := gitKey(group, "")
-					if w.gitArmed != nil && w.gitArmed.key == key {
-						n := len(w.gitArmed.reviews)
-						if n == 0 {
-							n = len(entries)
-						}
-						if gitDangerIconButton(c.Key("discard-all"), fmt.Sprintf("确认撤销 %d 个文件", n), gitUndoIcon, busy).Clicked() {
+					if w.gitArmed.matches(key, entries) {
+						if gitDangerIconButton(c.Key("discard-all"), fmt.Sprintf("确认撤销 %d 个文件", len(entries)), gitUndoIcon, busy).Clicked() {
 							a.gitDiscardButton(w, key, entries)
 						}
 					} else if gitIconButton(c.Key("discard-all"), "撤销全部改动", gitUndoIcon, busy).Clicked() {
@@ -477,7 +473,8 @@ func (a *App) gitFileRow(c *native.Context, w *workspacePage, group string, entr
 	row.Children(func() {
 		b := native.ButtonBase(c.Key("open")).Label("Git "+group+" "+entry.Path).Grow(1).FillHeight().MinWidth(0).Padding(0, 2, 0, 8)
 		var dragPaths []string
-		for _, chosen := range a.gitChosen(w, group, entry) {
+		entries := a.gitChosen(w, group, entry)
+		for _, chosen := range entries {
 			dragPaths = append(dragPaths, filepath.Join(w.root, chosen.Path))
 		}
 		dragFiles(b, dragPaths)
@@ -523,17 +520,17 @@ func (a *App) gitFileRow(c *native.Context, w *workspacePage, group string, entr
 					}
 					if group == "更改" {
 						key := gitKey(group, entry.Path)
-						if w.gitArmed != nil && w.gitArmed.key == key {
+						if w.gitArmed.matches(key, entries) {
 							label := "确认撤销改动 " + entry.Path
-							if n := len(w.gitArmed.reviews); n > 1 {
+							if n := len(entries); n > 1 {
 								label = fmt.Sprintf("确认撤销 %d 个文件", n)
 							}
 							if gitDangerIconButton(c.Key("discard"), label, gitUndoIcon, busy).Clicked() {
-								a.gitDiscardButton(w, key, a.gitChosen(w, group, entry))
+								a.gitDiscardButton(w, key, entries)
 							}
 						} else {
 							if gitIconButton(c.Key("discard"), "撤销改动 "+entry.Path, gitUndoIcon, busy, "撤销改动").Clicked() {
-								a.gitDiscardButton(w, key, a.gitChosen(w, group, entry))
+								a.gitDiscardButton(w, key, entries)
 							}
 						}
 					}

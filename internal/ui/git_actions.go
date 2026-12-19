@@ -25,6 +25,15 @@ type gitArm struct {
 	reviews []gitview.Review
 }
 
+func (armed *gitArm) matches(key string, entries []gitview.Entry) bool {
+	if armed == nil || armed.key != key || len(entries) == 0 {
+		return false
+	}
+	return slices.EqualFunc(armed.reviews, entries, func(review gitview.Review, entry gitview.Entry) bool {
+		return review.Entry == entry
+	})
+}
+
 type gitCommitTree struct {
 	expanded, loaded, loading bool
 	entries                   []gitview.Entry
@@ -201,7 +210,10 @@ func (a *App) gitAction(w *workspacePage, label string, fn func(context.Context)
 				if !indexOnly && !isGitCheckAction(label) {
 					w.gitNotice = label + "完成"
 				}
-				w.gitSelection = nil
+				if !isGitCheckAction(label) {
+					w.gitSelection = nil
+					w.gitArmed = nil
+				}
 				if done != nil {
 					done()
 				}
@@ -256,8 +268,18 @@ func (a *App) gitWithSavedFiles(w *workspacePage, paths []string, next func()) {
 			w.gitAfterSave = false
 			return
 		}
-		a.saveFile(dirty[i], false, false, func(ok bool) {
-			if ok && !dirty[i].dirty() {
+		d := dirty[i]
+		if a.files[d.id] != d {
+			w.gitPreparing = false
+			w.gitActionError = names[i] + " 已关闭，请重新执行 Git 操作"
+			return
+		}
+		if !d.dirty() {
+			saveNext(i + 1)
+			return
+		}
+		a.saveFile(d, false, false, func(ok bool) {
+			if ok && !d.dirty() {
 				saveNext(i + 1)
 			} else {
 				w.gitPreparing = false

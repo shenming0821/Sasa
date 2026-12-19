@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	native "github.com/egoist/mygo/ui"
 	gitview "github.com/shenming0821/Sasa/internal/git"
 	"github.com/shenming0821/Sasa/internal/storage"
@@ -232,6 +233,39 @@ func TestGitSelectionAndDraftsAreSeparatedByWorkspaceAndIndexSide(t *testing.T) 
 	}
 	if b.workspace("/one").gitMessage != "feat: one" || b.workspace("/two").gitMessage != "fix: two" {
 		t.Fatal("workspace commit drafts did not restore")
+	}
+}
+
+func TestGitSavePromptRejectsClosedFile(t *testing.T) {
+	a, q, root, git := gitWorkflowApp(t)
+	path := filepath.Join(root, "README.md")
+	if err := os.WriteFile(path, []byte("on disk\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tt := native.NewTester(a.view, 1280, 800)
+	w := a.workspace(root)
+	a.openFile(root, path)
+	p4Wait(t, tt, q, func() bool { return a.currentFile() != nil && a.currentFile().loaded })
+	d := a.currentFile()
+	d.buffer.Set("discarded\n")
+	a.observeFile(d)
+	a.gitStage(w, []gitview.Entry{{Path: "README.md", XY: ".M"}}, false)
+	a.quitPrompt = func(mygo.MessageOptions) (mygo.MessageResult, error) {
+		return mygo.MessageResult{Button: 1}, nil
+	}
+	a.closeFile(d)
+	p4Wait(t, tt, q, func() bool { return a.files[d.id] == nil })
+	a.openFile(root, path)
+	p4Wait(t, tt, q, func() bool { return a.currentFile() != nil && a.currentFile().loaded })
+	if err := tt.Click("保存后继续"); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tt, q, func() bool { return !w.gitPreparing && w.gitBusy == "" })
+	if data, err := os.ReadFile(path); err != nil || string(data) != "on disk\n" {
+		t.Fatalf("closed editor wrote back %q: %v", data, err)
+	}
+	if w.gitActionError == "" || git("diff", "--cached") != "" {
+		t.Fatal("stale save prompt should stop the Git action")
 	}
 }
 
@@ -494,6 +528,46 @@ func TestDiffRevertSingleRunIntoEditor(t *testing.T) {
 	p4Wait(t, tester, queue, func() bool { return doc.dirty() })
 	if got := doc.buffer.String(); got != "新一\n旧一\n间隔\n新二" {
 		t.Fatal(got)
+	}
+}
+
+func TestGitDiscardRechecksSelectedFiles(t *testing.T) {
+	a, q, root, git := gitWorkflowApp(t)
+	store, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	a.store = store
+	for _, path := range []string{"README.md", "internal/main.go", "extra.txt"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("changed\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := a.workspace(root)
+	tt := native.NewTester(a.view, 1280, 800)
+	p4Wait(t, tt, q, func() bool { return len(gitEntries(w, "更改")) == 3 })
+	entries := gitEntries(w, "更改")
+	first, second, third := entries[0], entries[1], entries[2]
+	key := gitKey("更改", first.Path)
+	a.gitSelect(w, "更改", first, native.Cmd)
+	a.gitSelect(w, "更改", second, native.Cmd)
+	a.gitDiscardButton(w, key, a.gitChosen(w, "更改", first))
+	p4Wait(t, tt, q, func() bool { return w.gitArmed != nil && len(w.gitArmed.reviews) == 2 })
+	if len(a.gitChosen(w, "更改", first)) != 2 {
+		t.Fatal("review cleared selection")
+	}
+	a.gitSelect(w, "更改", second, native.Cmd)
+	a.gitSelect(w, "更改", third, native.Cmd)
+	a.gitDiscardButton(w, key, a.gitChosen(w, "更改", first))
+	p4Wait(t, tt, q, func() bool { return w.gitBusy == "" })
+	if w.gitArmed == nil || len(w.gitArmed.reviews) != 2 || w.gitArmed.reviews[1].Entry != third {
+		t.Fatal("changed selection needs a new confirmation")
+	}
+	a.gitDiscardButton(w, key, a.gitChosen(w, "更改", first))
+	p4Wait(t, tt, q, func() bool { return w.gitBusy == "" && len(gitEntries(w, "更改")) == 1 })
+	if gitEntries(w, "更改")[0] != second {
+		t.Fatal("discarded wrong files", git("status", "--porcelain"))
 	}
 }
 

@@ -32,10 +32,17 @@ type Review struct {
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 func ParsePatch(patch string) Review {
-	review := Review{Patch: patch, Binary: strings.Contains(patch, "GIT binary patch") || strings.Contains(patch, "Binary files ")}
+	review := Review{Patch: patch}
 	lines := strings.SplitAfter(patch, "\n")
 	headerEnd := 0
 	for line, text := range lines {
+		if len(review.Hunks) == 0 {
+			header := strings.TrimRight(text, "\r\n")
+			if header == "GIT binary patch" || strings.HasPrefix(header, "Binary files ") && strings.HasSuffix(header, " differ") {
+				review.Binary = true
+				return review
+			}
+		}
 		match := hunkHeader.FindStringSubmatch(text)
 		if match != nil {
 			count := func(s string) int {
