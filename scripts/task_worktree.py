@@ -20,6 +20,15 @@ DEFAULT_APP = Path('/Applications/Sasa.app')
 DEFAULT_DATA = Path.home() / 'Library/Application Support/Sasa'
 
 
+def close_validation_preview():
+    import release
+
+    if not release.PREVIEW_APP.exists():
+        return
+    release.MacOS().stop(release.PREVIEW_APP, timeout=30)
+    print(f'已关闭公共 Preview：{release.PREVIEW_APP}')
+
+
 def git(root, *args, check=True):
     return subprocess.run(
         ['git', '-C', str(root), *args], check=check,
@@ -328,6 +337,8 @@ def main():
     elif args.command in ('finish', 'renew'):
         tasks.require_main()
         with queue.acquire(args.name, args.command):
+            if args.command == 'finish':
+                close_validation_preview()
             print('已释放交付队列' if args.command == 'finish' else '已续期', args.name)
     elif args.command == 'abandon':
         tasks.abandon(args.name, force=args.force)
@@ -338,6 +349,7 @@ def main():
     elif args.command == 'after-promote':
         # Isolated promotion and preflight never reclaim development directories.
         if not args.check and args.app is None and args.data_dir is None:
+            close_validation_preview()
             tasks.cleanup()
     else:
         tasks.cleanup()

@@ -83,6 +83,21 @@ class TaskWorktreeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             Tasks(self.task).require_main()
 
+    def test_close_validation_preview_stops_public_preview(self):
+        preview_app = self.root.parent / 'Sasa Preview.app'
+        preview_app.mkdir()
+        with patch.object(release.MacOS, 'stop') as stop:
+            with patch.object(release, 'PREVIEW_APP', preview_app):
+                task_worktree.close_validation_preview()
+        stop.assert_called_once_with(preview_app, timeout=30)
+
+    def test_close_validation_preview_ignores_missing_public_preview(self):
+        preview_app = self.root.parent / 'missing Sasa Preview.app'
+        with patch.object(release.MacOS, 'stop') as stop:
+            with patch.object(release, 'PREVIEW_APP', preview_app):
+                task_worktree.close_validation_preview()
+        stop.assert_not_called()
+
     def test_integrate_rebases_onto_previous_delivery_and_fast_forwards(self):
         (self.root / 'previous.txt').write_text('previous delivery')
         previous = self.commit(self.root, 'previous')
