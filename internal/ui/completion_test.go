@@ -455,13 +455,25 @@ func TestCompletionQueryFileMention(t *testing.T) {
 	if !ok || q.kind != '@' || q.query != "internal/ui/completion.go" {
 		t.Fatalf("mid-sentence query failed: %+v ok=%v", q, ok)
 	}
+	text = "fix @sub/my\\ file.go now"
+	caret = len([]rune("fix @sub/my\\ file.go"))
+	q, ok = queryCompletion(text, caret, caret, agent.Codex)
+	if !ok || q.kind != '@' || q.query != "sub/my file.go" || q.end != caret {
+		t.Fatalf("escaped-space query failed: %+v ok=%v", q, ok)
+	}
+	a := completionTestApp()
+	a.State.Draft = text
+	a.acceptCompletion(q, completionItem{path: "sub/other file.go"})
+	if a.State.Draft != "fix @sub/other\\ file.go now" || a.completion.caret != len([]rune("fix @sub/other\\ file.go ")) {
+		t.Fatalf("escaped-space completion replacement failed: %q caret=%d", a.State.Draft, a.completion.caret)
+	}
 	text = "fix @internal/ui/old.go now"
 	caret = len([]rune("fix @internal/u"))
 	q, ok = queryCompletion(text, caret, caret, agent.Codex)
 	if !ok || q.query != "internal/u" {
 		t.Fatalf("mid-token query failed: %+v ok=%v", q, ok)
 	}
-	a := completionTestApp()
+	a = completionTestApp()
 	a.State.Draft = text
 	a.acceptCompletion(q, completionItem{path: "internal/ui/view.go"})
 	if a.State.Draft != "fix @internal/ui/view.go now" || a.completion.caret != len([]rune("fix @internal/ui/view.go ")) {

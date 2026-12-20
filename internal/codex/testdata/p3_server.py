@@ -91,7 +91,9 @@ for line in sys.stdin:
                   "model": "P3-fixture", "approvalPolicy": "on-request",
                   "sandbox": {"type": "readOnly"}}
     elif method == "thread/loaded/list":
-        result = {"data": list(threads) if loaded is None else sorted(loaded), "nextCursor": None}
+        values = list(threads) if loaded is None else sorted(loaded)
+        values = [thread for thread in values if not (root / (thread + ".omit-loaded")).exists()]
+        result = {"data": values, "nextCursor": None}
     elif method == "thread/list":
         values = [metadata(t) for t in reversed(threads)]
         start = int(p.get("cursor") or "0")

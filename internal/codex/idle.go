@@ -103,6 +103,18 @@ func (c *Client) hasLiveDescendants(ctx context.Context, id string) (bool, error
 		seen[*page.NextCursor] = true
 		cursor = page.NextCursor
 	}
+	readMember := func(threadID string) (member, error) {
+		var result struct {
+			Thread member `json:"thread"`
+		}
+		if err := c.Call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": false}, &result); err != nil {
+			return member{}, err
+		}
+		if result.Thread.ID != threadID {
+			return member{}, fmt.Errorf("loaded thread identity changed")
+		}
+		return result.Thread, nil
+	}
 	for _, child := range members {
 		ancestor, visited := child.ParentID, map[string]bool{}
 		for ancestor != "" && ancestor != id {
@@ -110,7 +122,16 @@ func (c *Client) hasLiveDescendants(ctx context.Context, id string) (bool, error
 				return false, fmt.Errorf("loaded thread ancestry repeated")
 			}
 			visited[ancestor] = true
-			ancestor = members[ancestor].ParentID
+			parent, ok := members[ancestor]
+			if !ok {
+				var err error
+				parent, err = readMember(ancestor)
+				if err != nil {
+					return false, err
+				}
+				members[ancestor] = parent
+			}
+			ancestor = parent.ParentID
 		}
 		if ancestor != id {
 			continue

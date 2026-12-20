@@ -177,3 +177,12 @@ func TestRestartLaunchesOnlyAfterConfirmedQuit(t *testing.T) {
 		t.Fatal("replacement launched twice")
 	}
 }
+
+func TestRestartReportsStartupExecutableError(t *testing.T) {
+	application := New(stubBackend{}, "test", "/workspace", nil)
+	failure := errors.New("executable unavailable")
+	application.restartPathErr = failure
+	if _, err := application.replacementCommand(); err == nil || !strings.Contains(err.Error(), failure.Error()) {
+		t.Fatalf("startup executable error was lost: %v", err)
+	}
+}

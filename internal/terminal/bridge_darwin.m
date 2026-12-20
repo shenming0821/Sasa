@@ -1,8 +1,11 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#include <CommonCrypto/CommonDigest.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
 #include "bridge.h"
 #include "native/ghostty.h"
 
@@ -51,6 +54,32 @@ static NSString *escapedPath(NSString *path) {
     });
     if ([path rangeOfCharacterFromSet:safe.invertedSet].location == NSNotFound) return path;
     return [NSString stringWithFormat:@"'%@'", [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
+}
+
+static NSString *terminalHistoryPath(const char *cwd) {
+    if (!cwd || !*cwd) {
+        snprintf(lastError, sizeof(lastError), "终端工作目录为空，无法隔离 shell 历史");
+        return nil;
+    }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(cwd, (CC_LONG)strlen(cwd), digest);
+    NSMutableString *name = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (NSUInteger index = 0; index < CC_SHA256_DIGEST_LENGTH; index++) {
+        [name appendFormat:@"%02x", digest[index]];
+    }
+    NSArray<NSString *> *directories = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+    NSString *applicationSupport = directories.firstObject;
+    if (!applicationSupport) {
+        snprintf(lastError, sizeof(lastError), "无法定位 Sasa 应用支持目录，无法隔离 shell 历史");
+        return nil;
+    }
+    NSString *directory = [applicationSupport stringByAppendingPathComponent:@"Sasa/terminal-history"];
+    NSError *error = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:&error]) {
+        snprintf(lastError, sizeof(lastError), "无法创建终端历史目录：%s", error.localizedDescription.UTF8String);
+        return nil;
+    }
+    return [directory stringByAppendingPathComponent:[name stringByAppendingString:@".zsh_history"]];
 }
 
 static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
@@ -239,7 +268,15 @@ sasa_terminal_t sasa_terminal_new(uintptr_t window, uintptr_t token, const char 
     options.userdata = (__bridge void *)view;
     options.scale_factor = hostWindow.backingScaleFactor;
     options.working_directory = cwd;
-    ghostty_env_var_s terminalEnvironment[] = {{.key = "SASA_TERMINAL", .value = "1"}};
+    NSString *historyPath = terminalHistoryPath(cwd);
+    if (!historyPath) {
+        [view removeFromSuperview];
+        return NULL;
+    }
+    ghostty_env_var_s terminalEnvironment[] = {
+        {.key = "SASA_TERMINAL", .value = "1"},
+        {.key = "HISTFILE", .value = historyPath.UTF8String},
+    };
     options.env_vars = terminalEnvironment;
     options.env_var_count = sizeof(terminalEnvironment) / sizeof(terminalEnvironment[0]);
     view.surface = gt_surface_new(terminalApp, &options);

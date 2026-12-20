@@ -57,6 +57,7 @@ func listenControl(path, executable string, quit func()) (func(), error) {
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		listener.Close()
+		_ = os.Remove(path)
 		return nil, err
 	}
 	var workers sync.WaitGroup
@@ -80,5 +81,12 @@ func listenControl(path, executable string, quit func()) (func(), error) {
 			connection.Close()
 		}
 	}()
-	return func() { listener.Close(); workers.Wait() }, nil
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			listener.Close()
+			workers.Wait()
+			_ = os.Remove(path)
+		})
+	}, nil
 }

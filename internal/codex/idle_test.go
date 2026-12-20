@@ -71,3 +71,40 @@ func TestIdleReleaseProtectsNativeActivityAndBackgroundTerminals(t *testing.T) {
 		})
 	}
 }
+
+func TestIdleReleaseProtectsDescendantThroughMissingLoadedParent(t *testing.T) {
+	dir := t.TempDir()
+	threads := map[string]any{
+		"native": map[string]any{"cwd": dir, "turns": []any{}},
+		"middle": map[string]any{"cwd": dir, "turns": []any{}, "parentThreadId": "native"},
+		"child":  map[string]any{"cwd": dir, "turns": []any{}, "parentThreadId": "middle"},
+	}
+	raw, _ := json.Marshal(threads)
+	if err := os.WriteFile(filepath.Join(dir, "native-history.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "middle.omit-loaded"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "child.active"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	script, _ := filepath.Abs("testdata/p3_server.py")
+	client, err := startProcess("/usr/bin/python3", []string{script, "--fixture-dir", dir}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if released, err := client.ReleaseIdleThread(ctx, "native"); err != nil || released {
+		t.Fatalf("detached=%v err=%v", released, err)
+	}
+	methods, err := os.ReadFile(filepath.Join(dir, "methods.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(methods), "thread/unsubscribe") {
+		t.Fatalf("unsafe unsubscribe through missing parent: %s", methods)
+	}
+}

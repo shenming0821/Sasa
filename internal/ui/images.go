@@ -155,6 +155,72 @@ func dragFiles(e native.Element, paths []string) {
 	e.Drag(fileDrag{paths}).DragData(fileDragData(paths))
 }
 
+func escapedFileReferenceRune(r []rune, index int) bool {
+	backslashes := 0
+	for index--; index >= 0 && r[index] == '\\'; index-- {
+		backslashes++
+	}
+	return backslashes%2 == 1
+}
+
+func fileReferenceTokenStart(r []rune, position int) int {
+	for position > 0 {
+		index := position - 1
+		if !unicode.IsSpace(r[index]) || escapedFileReferenceRune(r, index) {
+			position--
+			continue
+		}
+		break
+	}
+	return position
+}
+
+func fileReferenceTokenEnd(r []rune, position int) int {
+	for position < len(r) {
+		if !unicode.IsSpace(r[position]) || escapedFileReferenceRune(r, position) {
+			position++
+			continue
+		}
+		break
+	}
+	return position
+}
+
+func escapeFileReferencePath(path string) string {
+	var escaped strings.Builder
+	for _, r := range path {
+		if r == '\\' || unicode.IsSpace(r) {
+			escaped.WriteRune('\\')
+		}
+		escaped.WriteRune(r)
+	}
+	return escaped.String()
+}
+
+func unescapeFileReferencePath(path string) string {
+	var unescaped strings.Builder
+	escaped := false
+	for _, r := range path {
+		if escaped {
+			if r != '\\' && !unicode.IsSpace(r) {
+				unescaped.WriteRune('\\')
+			}
+			unescaped.WriteRune(r)
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		unescaped.WriteRune(r)
+	}
+	if escaped {
+		unescaped.WriteRune('\\')
+	}
+	return unescaped.String()
+}
+
 // filePathRanges finds the rune ranges of @path tokens, as file drops and
 // @ completion insert them, for the composer to highlight.
 func filePathRanges(text string) [][2]int {
@@ -164,10 +230,7 @@ func filePathRanges(text string) [][2]int {
 		if r[i] != '@' || unicode.IsSpace(r[i+1]) || i > 0 && !unicode.IsSpace(r[i-1]) {
 			continue
 		}
-		end := i + 2
-		for end < len(r) && !unicode.IsSpace(r[end]) {
-			end++
-		}
+		end := fileReferenceTokenEnd(r, i+2)
 		ranges = append(ranges, [2]int{i, end})
 		i = end
 	}
@@ -190,7 +253,7 @@ func (a *App) addDroppedFiles(paths []string) {
 		if isImagePath(path) {
 			refs = append(refs, attachment.Image{Path: path})
 		} else if trimmed := strings.TrimSpace(path); trimmed != "" {
-			files = append(files, "@"+filepath.Clean(trimmed))
+			files = append(files, "@"+escapeFileReferencePath(filepath.Clean(trimmed)))
 		}
 	}
 	a.addImages(refs)

@@ -107,6 +107,9 @@ func (a *App) replacementCommand() (*exec.Cmd, error) {
 	// from startup still points to the installed copy for this channel.
 	executable := a.restartExecutable
 	if executable == "" {
+		if a.restartPathErr != nil {
+			return nil, fmt.Errorf("启动时获取应用路径失败：%w", a.restartPathErr)
+		}
 		return nil, fmt.Errorf("未取得启动时的应用路径")
 	}
 	if _, err := os.Stat(executable); err != nil {

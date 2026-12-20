@@ -95,6 +95,7 @@ type App struct {
 	quitStopping       bool
 	restarting         bool
 	restartExecutable  string
+	restartPathErr     error
 	restartBuild       string
 	restartCheckedAt   time.Time
 	restartLaunch      func() error

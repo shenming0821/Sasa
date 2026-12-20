@@ -336,16 +336,24 @@ func TestImageQueuedImportsKeepDraftAndEnforceLimits(t *testing.T) {
 }
 
 func TestFilePathRangesFindDroppedPathTokens(t *testing.T) {
-	text := "请看 @/a/main.go 和 @/中文/说明.md\n@/b.txt email@/x @go.mod @ x @"
+	text := "请看 @/a/main.go 和 @/中文/说明.md\n@/b.txt @/other\\ dir/说明\\ 文件.md email@/x @go.mod @ x @"
 	got := filePathRanges(text)
 	r := []rune(text)
 	var tokens []string
 	for _, span := range got {
 		tokens = append(tokens, string(r[span[0]:span[1]]))
 	}
-	want := []string{"@/a/main.go", "@/中文/说明.md", "@/b.txt", "@go.mod"}
+	want := []string{"@/a/main.go", "@/中文/说明.md", "@/b.txt", "@/other\\ dir/说明\\ 文件.md", "@go.mod"}
 	if fmt.Sprint(tokens) != fmt.Sprint(want) {
 		t.Fatalf("got %q, want %q", tokens, want)
+	}
+}
+
+func TestEscapeFileReferencePathPreservesSpacesAndBackslashes(t *testing.T) {
+	path := "/other dir/说明\\文件.md"
+	escaped := escapeFileReferencePath(path)
+	if escaped != "/other\\ dir/说明\\\\文件.md" || unescapeFileReferencePath(escaped) != path {
+		t.Fatalf("escaped=%q unescaped=%q", escaped, unescapeFileReferencePath(escaped))
 	}
 }
 
@@ -372,10 +380,10 @@ func TestDropAndPasteNonImageFilesInsertAtPrefixedAbsolutePaths(t *testing.T) {
 	if !ok {
 		t.Fatal("missing composer")
 	}
-	if !tt.DropFiles(input.X+10, input.Y+10, "/workspace/internal/ui/images.go", "/other/repo/README.md") {
+	if !tt.DropFiles(input.X+10, input.Y+10, "/workspace/internal/ui/images.go", "/other repo/README.md") {
 		t.Fatal("non-image file drop was not accepted")
 	}
-	want := "@/workspace/internal/ui/images.go @/other/repo/README.md "
+	want := "@/workspace/internal/ui/images.go @/other\\ repo/README.md "
 	if a.State.Draft != want {
 		t.Fatalf("unexpected draft after file drop: got %q, want %q", a.State.Draft, want)
 	}

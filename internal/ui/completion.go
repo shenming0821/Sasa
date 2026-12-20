@@ -64,10 +64,7 @@ func queryCompletion(text string, anchor, caret int, kind agent.AgentKind) (comp
 	if anchor != caret || caret < 0 || caret > len(r) {
 		return completionQuery{}, false
 	}
-	start := caret
-	for start > 0 && !unicode.IsSpace(r[start-1]) {
-		start--
-	}
+	start := fileReferenceTokenStart(r, caret)
 	if start == caret {
 		return completionQuery{}, false
 	}
@@ -83,13 +80,11 @@ func queryCompletion(text string, anchor, caret int, kind agent.AgentKind) (comp
 	}
 	// A path picked with the caret inside one replaces all of it, so the
 	// query's end reaches the token's end; the query filters by the prefix.
-	end := caret
-	for end < len(r) && !unicode.IsSpace(r[end]) {
-		end++
-	}
+	end := fileReferenceTokenEnd(r, caret)
+	pathQuery := unescapeFileReferencePath(string(token[1:]))
 	// @/absolute paths come from file drops; candidates are workspace-relative.
-	if token[0] == '@' && !strings.HasPrefix(string(r[start+1:end]), "/") && !strings.ContainsAny(string(token[1:]), "@$") {
-		return completionQuery{'@', string(token[1:]), start, end}, true
+	if token[0] == '@' && !strings.HasPrefix(unescapeFileReferencePath(string(r[start+1:end])), "/") && !strings.ContainsAny(pathQuery, "@$") {
+		return completionQuery{'@', pathQuery, start, end}, true
 	}
 	return completionQuery{}, false
 }
@@ -238,11 +233,11 @@ func (a *App) acceptCompletion(q completionQuery, item completionItem) {
 	} else if q.kind == '@' {
 		r := []rune(a.State.Draft)
 		// Directories keep the token open so typing continues into their children.
-		token, caret := "@"+item.path+" ", 0
+		token, caret := "@"+escapeFileReferencePath(item.path)+" ", 0
 		if item.dir {
-			token = "@" + item.path + "/"
+			token = "@" + escapeFileReferencePath(item.path) + "/"
 		} else if q.end < len(r) && unicode.IsSpace(r[q.end]) {
-			token, caret = "@"+item.path, 1
+			token, caret = "@"+escapeFileReferencePath(item.path), 1
 		}
 		a.State.Draft = string(r[:q.start]) + token + string(r[q.end:])
 		a.completion.caret = q.start + len([]rune(token)) + caret
