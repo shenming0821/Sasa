@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 )
@@ -18,7 +19,8 @@ type serverRequest struct {
 func (c *Client) handleRequest(msg envelope) {
 	switch msg.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
-		"item/permissions/requestApproval", "item/tool/requestUserInput":
+		"item/permissions/requestApproval", "item/tool/requestUserInput",
+		agent.InteractionMCPElicitation:
 	default:
 		c.rejectUnsupported(msg)
 		return
@@ -26,7 +28,11 @@ func (c *Client) handleRequest(msg envelope) {
 	owner, decodeErr := DecodeInteraction(Event{ID: msg.ID, Method: msg.Method, Params: msg.Params})
 	if len(msg.Params) > MaxRequestBytes || decodeErr != nil {
 		_ = c.write(map[string]any{"id": msg.ID, "error": RPCError{Code: -32602, Message: "Invalid or oversized interaction"}})
-		c.enqueue(Event{Method: "sasa/unsupported", Err: errors.New("交互内容过大或格式无效，已拒绝；请停止后核验任务")})
+		detail := errors.New("交互内容过大或格式无效，已拒绝；请停止后核验任务")
+		if msg.Method == agent.InteractionMCPElicitation && decodeErr != nil {
+			detail = fmt.Errorf("无法处理 MCP 交互（%s），已拒绝；请停止后核验任务", decodeErr)
+		}
+		c.enqueue(Event{Method: "sasa/unsupported", Err: detail})
 		return
 	}
 	c.mu.Lock()

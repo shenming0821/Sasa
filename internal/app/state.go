@@ -394,7 +394,7 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 		s.clearRetry()
 		s.BindTiming(p.Turn.ID)
 		s.FinishTiming()
-		s.expireInteractions("已失效")
+		s.expireTurnInteractions()
 		s.TurnID, s.Busy = p.Turn.ID, false
 		if s.PendingSubmission() != nil {
 			s.NeedsSnapshot = true

@@ -102,9 +102,15 @@ func (a *App) questionItem(c *native.Context, r *app.Interaction, index int, q a
 	t := c.Theme()
 	native.Column(c.Key(q.ID)).FillWidth().Gap(8).Children(func() {
 		if q.Header != "" {
-			native.Text(c, q.Header).FontSize(10).FontWeight(600).TextColor(t.TextMuted).LineHeight(1.4).SingleLine()
+			header := q.Header
+			if q.Required {
+				header += " *"
+			}
+			native.Text(c, header).FontSize(10).FontWeight(600).TextColor(t.TextMuted).LineHeight(1.4).SingleLine()
 		}
-		native.Text(c, q.Question).FontSize(14).FontWeight(500).LineHeight(1.55).FillWidth()
+		if q.Question != "" {
+			native.Text(c, q.Question).FontSize(14).FontWeight(500).LineHeight(1.55).FillWidth()
+		}
 
 		if len(q.Options) > 0 {
 			role := native.RoleRadioGroup
@@ -136,8 +142,19 @@ func (a *App) questionItem(c *native.Context, r *app.Interaction, index int, q a
 					})
 				}
 				field.Children(func() {
-					input := native.TextInputBase(c, &r.Answers[index]).Label(q.Header+"的回答").
-						Placeholder("输入回答…").FillWidth().FontSize(13).Padding(8, 10).Radius(9).Disabled(disabled)
+					placeholder := "输入回答…"
+					if q.Type == "number" || q.Type == "integer" {
+						placeholder = "输入数字…"
+					}
+					label := q.Header
+					if label == "" {
+						label = q.Question
+					}
+					if label == "" {
+						label = q.ID
+					}
+					input := native.TextInputBase(c, &r.Answers[index]).Label(label+"的回答").
+						Placeholder(placeholder).FillWidth().FontSize(13).Padding(8, 10).Radius(9).Disabled(disabled)
 					if q.IsSecret {
 						input.Password()
 					}

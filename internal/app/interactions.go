@@ -75,8 +75,13 @@ func (s *State) addInteraction(e agent.Event) {
 		}
 	}
 	prompt := &Interaction{Request: r, Status: "待处理", Answers: make([]string, len(r.Questions))}
-	if !s.Busy || s.finished[r.TurnID] || (s.TurnID != "" && s.TurnID != r.TurnID) || s.Stopping() {
+	staleTurn := r.TurnID != "" && (s.finished[r.TurnID] || (s.TurnID != "" && s.TurnID != r.TurnID))
+	standalone := r.Method == agent.InteractionMCPElicitation && r.TurnID == ""
+	if (!standalone && !s.Busy) || staleTurn || s.Stopping() {
 		prompt.Status = "已失效"
+	}
+	if r.Method == agent.InteractionMCPElicitation && prompt.Status == "待处理" {
+		prompt.initMCPDefaults()
 	}
 	s.Messages = append(s.Messages, &Message{ID: "request-" + string(e.ID), Role: "interaction", Interaction: prompt})
 }
@@ -96,6 +101,7 @@ func (s *State) resolveInteraction(id json.RawMessage) {
 		if r := m.Interaction; r != nil && string(r.Request.ID) == string(id) {
 			r.Status, r.Error = "已解决", ""
 			clear(r.Answers)
+			clear(r.Selections)
 		}
 	}
 }
@@ -105,6 +111,21 @@ func (s *State) expireInteractions(status string) {
 		if r := m.Interaction; r != nil && (r.Active() || r.Status == "已响应" || r.Status == "发送待核验") {
 			r.Status = status
 			clear(r.Answers)
+			clear(r.Selections)
+		}
+	}
+}
+
+func (s *State) expireTurnInteractions() {
+	for _, m := range s.Messages {
+		r := m.Interaction
+		if r == nil || r.Request.Method == agent.InteractionMCPElicitation && r.Request.TurnID == "" {
+			continue
+		}
+		if r.Active() || r.Status == "已响应" || r.Status == "发送待核验" {
+			r.Status = "已失效"
+			clear(r.Answers)
+			clear(r.Selections)
 		}
 	}
 }
@@ -123,6 +144,9 @@ func (s *State) Stopping() bool {
 func (r *Interaction) Submit(result any) (any, error) {
 	if r.Status != "待处理" {
 		return nil, errors.New("请求已提交或失效")
+	}
+	if r.Request.Method == agent.InteractionMCPElicitation {
+		return r.submitMCPElicitation(result)
 	}
 	if r.Request.Method == "item/tool/requestUserInput" && result == nil {
 		answers := map[string]any{}

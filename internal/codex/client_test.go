@@ -267,6 +267,19 @@ func TestProtocolHelper(t *testing.T) {
 				enc.Encode(map[string]any{"id": held.ID, "result": m.Result, "error": m.Error})
 				continue
 			}
+		case "mcp-elicitation":
+			if m.Method == "trigger" {
+				held = m
+				var request envelope
+				json.Unmarshal(m.Params, &request)
+				enc.Encode(request)
+				continue
+			}
+			if m.Method == "" {
+				enc.Encode(map[string]any{"method": "serverRequest/resolved", "params": map[string]any{"threadId": "thread", "requestId": m.ID}})
+				enc.Encode(map[string]any{"id": held.ID, "result": m.Result})
+				continue
+			}
 		case "pendingflood":
 			if m.Method == "trigger" {
 				held = m
@@ -412,6 +425,14 @@ func TestMalformedAndUnsupportedInteractionsFailClosed(t *testing.T) {
 			"questions": []any{map[string]string{"id": "q"}}}, -32602},
 		{"duplicate question", "item/tool/requestUserInput", map[string]any{"threadId": "thread", "turnId": "turn", "itemId": "q", "isBlocking": true,
 			"questions": []any{map[string]string{"id": "q"}, map[string]string{"id": "q"}}}, -32602},
+		{"mcp unsupported mode", "mcpServer/elicitation/request", map[string]any{
+			"threadId": "thread", "serverName": "tfs-mcp", "mode": "openai/form", "message": "fill",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		}, -32602},
+		{"mcp malformed schema", "mcpServer/elicitation/request", map[string]any{
+			"threadId": "thread", "serverName": "tfs-mcp", "mode": "form", "message": "fill",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "object"}}},
+		}, -32602},
 		{"unknown method", "future/request", map[string]any{}, -32601},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -432,6 +453,66 @@ func TestMalformedAndUnsupportedInteractionsFailClosed(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 		})
+	}
+}
+
+func TestMCPElicitationResponseRoundTrip(t *testing.T) {
+	c := fixture(t, "mcp-elicitation")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	params := map[string]any{
+		"threadId": "thread", "serverName": "tfs-mcp", "mode": "form", "message": "Allow tool?",
+		"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		"_meta": map[string]any{
+			"codex_approval_kind": "mcp_tool_call",
+			"tool_name":           "tfs_get_workitem",
+			"persist":             []string{"session", "always"},
+		},
+	}
+	trigger := map[string]any{
+		"id": json.RawMessage(`"mcp-native-id"`), "method": "mcpServer/elicitation/request", "params": params,
+	}
+	done := make(chan error, 1)
+	var wire json.RawMessage
+	go func() { done <- c.Call(ctx, "trigger", trigger, &wire) }()
+	var event Event
+	select {
+	case event = <-c.Events():
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if event.Method != "mcpServer/elicitation/request" || string(event.ID) != `"mcp-native-id"` {
+		t.Fatalf("event = %+v", event)
+	}
+	request, err := DecodeInteraction(event)
+	if err != nil || request.TurnID != "" || request.ItemID != "" {
+		t.Fatalf("request=%+v err=%v", request, err)
+	}
+	response := map[string]any{
+		"action": "accept", "content": map[string]any{},
+		"_meta": map[string]any{"persist": "session"},
+	}
+	if err := c.Respond(event.ID, response); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var got any
+	if json.Unmarshal(wire, &got) != nil {
+		t.Fatal(string(wire))
+	}
+	wantRaw, _ := json.Marshal(response)
+	if gotJSON, _ := json.Marshal(got); string(gotJSON) != string(wantRaw) {
+		t.Fatalf("wire response=%s want=%s", gotJSON, wantRaw)
+	}
+	if err := c.Respond(event.ID, response); err == nil {
+		t.Fatal("duplicate MCP elicitation response was accepted")
 	}
 }
 

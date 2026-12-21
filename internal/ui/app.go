@@ -818,7 +818,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 
 func (a *App) answer(r *app.Interaction, result any) {
 	a = a.forSession(a.session)
-	if a.State.Disconnected || !a.State.Busy || a.State.Stopping() {
+	if !a.answerAllowed(r) {
 		return
 	}
 	response, err := r.Submit(result)
@@ -851,6 +851,14 @@ func (a *App) answer(r *app.Interaction, result any) {
 			}
 		})
 	}()
+}
+
+func (a *App) answerAllowed(r *app.Interaction) bool {
+	if a.State.Disconnected || a.State.Stopping() {
+		return false
+	}
+	return a.State.Busy ||
+		(r.Request.Method == agent.InteractionMCPElicitation && r.Request.TurnID == "")
 }
 
 func (a *App) reconcileIfNeeded() {

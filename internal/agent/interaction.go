@@ -7,18 +7,29 @@ import (
 )
 
 type Option struct {
-	Label       string `json:"label"`
-	Description string `json:"description"`
+	Label       string          `json:"label"`
+	Description string          `json:"description"`
+	Value       json.RawMessage `json:"value,omitempty"`
 }
 
 type Question struct {
-	ID          string   `json:"id"`
-	Header      string   `json:"header"`
-	Question    string   `json:"question"`
-	IsOther     bool     `json:"isOther"`
-	IsSecret    bool     `json:"isSecret"`
-	MultiSelect bool     `json:"multiSelect,omitempty"`
-	Options     []Option `json:"options"`
+	ID          string          `json:"id"`
+	Header      string          `json:"header"`
+	Question    string          `json:"question"`
+	IsOther     bool            `json:"isOther"`
+	IsSecret    bool            `json:"isSecret"`
+	MultiSelect bool            `json:"multiSelect,omitempty"`
+	Options     []Option        `json:"options"`
+	Type        string          `json:"type,omitempty"`
+	Required    bool            `json:"required,omitempty"`
+	Default     json.RawMessage `json:"default,omitempty"`
+	Format      string          `json:"format,omitempty"`
+	Minimum     *json.Number    `json:"minimum,omitempty"`
+	Maximum     *json.Number    `json:"maximum,omitempty"`
+	MinLength   *int            `json:"minLength,omitempty"`
+	MaxLength   *int            `json:"maxLength,omitempty"`
+	MinItems    *int            `json:"minItems,omitempty"`
+	MaxItems    *int            `json:"maxItems,omitempty"`
 }
 
 type Interaction struct {
@@ -41,6 +52,14 @@ type Interaction struct {
 	ProposedNetworkPolicyAmendments []json.RawMessage `json:"proposedNetworkPolicyAmendments"`
 	Questions                       []Question        `json:"questions"`
 	IsBlocking                      bool              `json:"isBlocking"`
+	ServerName                      string            `json:"serverName"`
+	EnvironmentID                   string            `json:"environmentId"`
+	Mode                            string            `json:"mode"`
+	Message                         string            `json:"message"`
+	RequestedSchema                 json.RawMessage   `json:"requestedSchema"`
+	URL                             string            `json:"url"`
+	ElicitationID                   string            `json:"elicitationId"`
+	Meta                            json.RawMessage   `json:"_meta"`
 }
 
 func DecodeInteraction(e Event) (Interaction, error) {
@@ -49,7 +68,17 @@ func DecodeInteraction(e Event) (Interaction, error) {
 		return r, err
 	}
 	r.ID, r.Method = e.ID, e.Method
-	if len(r.ID) == 0 || r.ThreadID == "" || r.TurnID == "" || r.ItemID == "" {
+	if len(r.ID) == 0 || r.ThreadID == "" {
+		return r, fmt.Errorf("interaction lacks native identity")
+	}
+	if r.Method == InteractionMCPElicitation {
+		if r.ServerName == "" {
+			return r, fmt.Errorf("elicitation lacks serverName")
+		}
+		if err := decodeElicitation(&r, e.Params); err != nil {
+			return r, err
+		}
+	} else if r.TurnID == "" || r.ItemID == "" {
 		return r, fmt.Errorf("interaction lacks native identity")
 	}
 	if r.ID[0] == '"' {

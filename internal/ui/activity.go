@@ -138,6 +138,10 @@ func (a *App) interactionCard(c *native.Context, r *app.Interaction) {
 		a.planApprovalCard(c, r)
 		return
 	}
+	if r.Request.Method == agent.InteractionMCPElicitation {
+		a.mcpElicitationCard(c, r)
+		return
+	}
 	if r.Request.Method == "item/tool/requestUserInput" && (r.Active() || r.Status == "发送待核验") {
 		a.questionCard(c, r)
 		return
