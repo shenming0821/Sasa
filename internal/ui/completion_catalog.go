@@ -23,6 +23,7 @@ type completionCatalog struct {
 	skills          []agent.Skill
 	commands        []agent.Command
 	loaded, loading bool
+	stale           bool
 	error           string
 	checked, used   time.Time
 	generation      uint64
@@ -100,7 +101,8 @@ func (a *App) loadCompletionCatalog(force bool) {
 		root.applyCompletionCatalog(key, entry)
 		return
 	}
-	force = force || entry.loaded
+	force = force || entry.loaded || entry.stale
+	entry.stale = false
 	entry.loading, entry.error = true, ""
 	root.applyCompletionCatalog(key, entry)
 	ctx, cancel := root.projectContext(30 * time.Second)
@@ -114,10 +116,13 @@ func (a *App) loadCompletionCatalog(force bool) {
 		default:
 		}
 		root.update(func() {
-			entry.loading, entry.loaded, entry.checked = false, true, time.Now()
+			entry.loading = false
 			if entry.generation != generation {
-				entry.checked = time.Time{}
+				entry.loaded, entry.checked, entry.stale = false, time.Time{}, true
+				root.applyCompletionCatalog(key, entry)
+				return
 			}
+			entry.loaded, entry.checked = true, time.Now()
 			if err != nil {
 				entry.error = err.Error()
 				if len(entry.skills) == 0 {
@@ -125,7 +130,7 @@ func (a *App) loadCompletionCatalog(force bool) {
 				}
 			} else {
 				entry.skills, entry.commands = skills, commands
-				if root.store != nil && entry.generation == generation {
+				if root.store != nil {
 					record := storage.Catalog{Key: key, Skills: skills, Commands: commands, Checked: entry.checked}
 					root.catalogWrites.Add(1)
 					go func() {

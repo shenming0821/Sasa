@@ -162,7 +162,7 @@ func (a *App) backgroundTerminalLogView(c *native.Context, p *backgroundTerminal
 		output, truncated = tool.Output, tool.Truncated
 	}
 	if log := p.claudeOutput; log != nil && log.process == selected.ProcessID && log.receipt == output && log.recognized {
-		output, truncated = log.text, false
+		output, truncated = log.text, log.truncated
 	}
 	log := &p.log
 	if log.process != selected.ProcessID {

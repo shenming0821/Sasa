@@ -105,6 +105,27 @@ func TestWorktreeCommandsIgnoreInheritedRepositoryOverrides(t *testing.T) {
 	}
 }
 
+func TestWorktreeFailedCreationLeavesTargetFreeForRetry(t *testing.T) {
+	root, git := actionRepo(t)
+	git("commit", "--allow-empty", "-m", "base")
+	target := filepath.Join(t.TempDir(), "retry")
+	git("worktree", "add", "-b", "stale", target, "HEAD")
+	if err := os.RemoveAll(target); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := CreateWorktree(context.Background(), root, "HEAD", "first", target); err == nil || result.Created {
+		t.Fatal("registered missing worktree did not fail", result, err)
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed creation left an empty target directory: %v", err)
+	}
+	git("worktree", "prune")
+	result, err := CreateWorktree(context.Background(), root, "HEAD", "retry", target)
+	if err != nil || !result.Created || !result.Registered || !result.DirectoryExists {
+		t.Fatal("retry with the same folder was blocked", result, err)
+	}
+}
+
 func TestWorktreeInterruptedCheckoutRetainsAndReportsActualState(t *testing.T) {
 	root, git := actionRepo(t)
 	git("commit", "--allow-empty", "-m", "base")

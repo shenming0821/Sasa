@@ -159,6 +159,57 @@ func TestBackgroundTerminalDrawerShowsOnlyActiveCommands(t *testing.T) {
 	}
 }
 
+type claudeTerminalOutputStub struct {
+	output                string
+	truncated, recognized bool
+	ok                    bool
+}
+
+func (stub *claudeTerminalOutputStub) ReadLiveBackgroundOutput(string, string, string) (string, bool, bool, bool) {
+	return stub.output, stub.truncated, stub.recognized, stub.ok
+}
+
+func TestClaudeTerminalOutputFailureKeepsLogAndShowsTruncation(t *testing.T) {
+	desktop := New(stubBackend{}, "test", t.TempDir(), nil)
+	desktop.kind = agent.Claude
+	desktop.State.ThreadID = "thread"
+	desktop.loaded, desktop.open = true, true
+	receipt := "Command running in background with ID: live. Output is being written to: /tmp/claude-0/session/tasks/live.output. You will be notified when it completes."
+	tool := &app.Tool{Kind: "commandExecution", Status: "inProgress", ProcessID: "live",
+		Command: "npm run watch", Cwd: "/workspace", Output: receipt}
+	desktop.State.Messages = []*app.Message{{ID: "watch", Role: "tool", Tool: tool}}
+	updates := make(chan func(), 2)
+	desktop.dispatch = func(fn func()) { updates <- fn }
+	panel := desktop.backgroundTerminalDrawer()
+	panel.open, panel.selected = true, "live"
+	reader := &claudeTerminalOutputStub{output: "latest live output\n", truncated: true, recognized: true, ok: true}
+	poll := func(now time.Time) {
+		t.Helper()
+		desktop.pollClaudeTerminalOutput(now, reader)
+		select {
+		case apply := <-updates:
+			apply()
+		case <-time.After(2 * time.Second):
+			t.Fatal("Claude terminal output poll did not update")
+		}
+	}
+	poll(time.Now())
+	entry := panel.claudeOutput
+	if entry == nil || entry.text != "latest live output\n" || !entry.truncated || !entry.recognized {
+		t.Fatalf("live output or truncation was not adopted: %+v", entry)
+	}
+	reader.output, reader.truncated, reader.recognized, reader.ok = "", false, false, false
+	poll(time.Now().Add(backgroundTerminalRefresh))
+	if entry.text != "latest live output\n" || !entry.truncated || !entry.recognized {
+		t.Fatalf("failed live output read replaced the displayed log: %+v", entry)
+	}
+	tester := backgroundTerminalTester(desktop)
+	tester.Frame()
+	if !tester.HasText("latest live output") || !tester.HasText("输出已截断") {
+		t.Fatalf("live truncated output was not shown: %v", tester.Texts())
+	}
+}
+
 func TestBackgroundTerminalDrawerClaudeTurnAndLogScroll(t *testing.T) {
 	desktop := New(stubBackend{}, "test", t.TempDir(), nil)
 	desktop.kind = agent.Claude

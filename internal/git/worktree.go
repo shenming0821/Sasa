@@ -138,9 +138,6 @@ func CreateWorktree(ctx context.Context, root, base, branch, target string) (Wor
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return result, fmt.Errorf("创建存放目录失败：%w", err)
 	}
-	if err := os.Mkdir(target, 0700); err != nil {
-		return result, &WorktreeFieldError{"folder", "无法创建文件夹：" + err.Error()}
-	}
 	_, createErr := worktreeRun(ctx, root, "worktree", "add", "-b", branch, "--", target, commit)
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

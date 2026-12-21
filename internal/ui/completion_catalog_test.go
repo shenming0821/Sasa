@@ -178,6 +178,35 @@ func TestCatalogSeparatesRuntimeAndInvalidatesChangedSkills(t *testing.T) {
 	pumpUpdate(t, jobs)
 }
 
+func TestCatalogDiscardsResultFinishedAfterSkillChange(t *testing.T) {
+	application, backend, jobs := catalogApp(t)
+	application.prewarmCompletionSkills()
+	cwd := awaitCatalog(t, backend, false)
+	backend.results <- catalogSkills(cwd, "original")
+	pumpUpdate(t, jobs)
+	entry := application.completionCatalogs[application.completionCacheKey()]
+	entry.checked = time.Now().Add(-completionCatalogTTL)
+	application.loadCompletionSkills()
+	awaitCatalog(t, backend, true)
+	application.applyWorkspaceChanges(application.workspace(cwd), map[string]bool{cwd + "/.agents/skills/old/SKILL.md": true})
+	backend.results <- catalogSkills(cwd, "stale")
+	pumpUpdate(t, jobs)
+	if len(entry.skills) != 1 || entry.skills[0].Name != "original" ||
+		len(application.completion.skills) != 1 || application.completion.skills[0].Name != "original" {
+		t.Fatalf("stale result applied after skill change: entry=%v completion=%v", entry.skills, application.completion.skills)
+	}
+	if !entry.checked.IsZero() || entry.loading {
+		t.Fatalf("stale completion cleared the pending invalidation: checked=%v loading=%v", entry.checked, entry.loading)
+	}
+	application.loadCompletionSkills()
+	awaitCatalog(t, backend, true)
+	backend.results <- catalogSkills(cwd, "fresh")
+	pumpUpdate(t, jobs)
+	if len(application.completion.skills) != 1 || application.completion.skills[0].Name != "fresh" {
+		t.Fatalf("fresh catalog not applied after stale result: %+v", application.completion.skills)
+	}
+}
+
 func TestCatalogPrewarmSkipsBusyAndDisconnectAndCancelsOnShutdown(t *testing.T) {
 	application, backend, _ := catalogApp(t)
 	application.State.Busy = true

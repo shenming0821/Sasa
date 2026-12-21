@@ -181,12 +181,13 @@ func (a *App) stopBackgroundTerminal(entry agent.BackgroundTerminal) {
 }
 
 type claudeTerminalOutputReader interface {
-	ReadLiveBackgroundOutput(receipt, sessionID, taskID string) (output string, recognized bool)
+	ReadLiveBackgroundOutput(receipt, sessionID, taskID string) (output string, truncated, recognized, ok bool)
 }
 
 type claudeTerminalOutput struct {
 	process, receipt, text string
-	recognized, reading    bool
+	recognized, truncated  bool
+	reading                bool
 	next                   time.Time
 }
 
@@ -233,14 +234,17 @@ func (a *App) pollClaudeTerminalOutput(now time.Time, reader claudeTerminalOutpu
 		log.reading = true
 		thread, epoch := p.thread, p.epoch
 		go func() {
-			output, recognized := reader.ReadLiveBackgroundOutput(receipt, thread, entry.ProcessID)
+			output, truncated, recognized, ok := reader.ReadLiveBackgroundOutput(receipt, thread, entry.ProcessID)
 			a.application().updateIfChanged(func() bool {
 				if s.State.ThreadID != thread || s.recoveryEpoch != epoch || p.claudeOutput != log {
 					return false
 				}
 				log.reading, log.next = false, time.Now().Add(backgroundTerminalRefresh)
-				changed := log.text != output || log.recognized != recognized
-				log.text, log.recognized = output, recognized
+				if !ok {
+					return false
+				}
+				changed := log.text != output || log.truncated != truncated || log.recognized != recognized
+				log.text, log.truncated, log.recognized = output, truncated, recognized
 				return changed && p.open && p.selected == entry.ProcessID
 			})
 		}()
