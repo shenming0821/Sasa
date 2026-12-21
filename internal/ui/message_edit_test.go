@@ -311,6 +311,55 @@ func TestMessageEditReplacesPrefixAndKeepsOwner(t *testing.T) {
 	}
 }
 
+type claudeImageEditBackend struct {
+	*editTestBackend
+	images chan []attachment.Image
+}
+
+func (b *claudeImageEditBackend) Capabilities() agent.Capabilities {
+	return agent.Capabilities{Models: true, Images: true, History: true}
+}
+
+func (b *claudeImageEditBackend) DefaultModel(context.Context, string) (string, error) {
+	return "fable", nil
+}
+
+func (b *claudeImageEditBackend) SendWithModel(ctx context.Context, threadID, text string, skills []agent.Skill, images []attachment.Image, model string) (agent.Turn, error) {
+	return b.SendWithOptions(ctx, threadID, text, skills, images, agent.TurnOptions{Model: model})
+}
+
+func (b *claudeImageEditBackend) SendWithOptions(ctx context.Context, threadID, text string, _ []agent.Skill, images []attachment.Image, _ agent.TurnOptions) (agent.Turn, error) {
+	b.images <- images
+	return b.editTestBackend.Send(ctx, threadID, text)
+}
+
+func TestClaudeImageMessageEditIsNotBlocked(t *testing.T) {
+	desktop, base := editTestApp()
+	backend := &claudeImageEditBackend{editTestBackend: base, images: make(chan []attachment.Image, 1)}
+	desktop.backend = backend
+	queue := make(chan func(), 20)
+	desktop.dispatch = func(update func()) { queue <- update }
+	image, _ := imageFixture(t)
+	message := desktop.State.Messages[2]
+	message.Images = []attachment.Image{image}
+	desktop.beginMessageEdit(message)
+	desktop.edit.Text = "edited with image"
+	desktop.sendMessageEdit()
+	pumpUpdate(t, queue)
+	pumpUpdate(t, queue)
+	select {
+	case images := <-backend.images:
+		if len(images) != 1 || images[0].Path != image.Path {
+			t.Fatalf("wrong images sent while editing: %+v", images)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("Claude image edit did not reach send: %q", desktop.editError)
+	}
+	if sent := <-base.sends; sent != "replacement/edited with image" {
+		t.Fatalf("wrong edited message sent: %q", sent)
+	}
+}
+
 func TestMessageEditFailureKeepsHistoryAndRestartDraft(t *testing.T) {
 	desktop, backend := editTestApp()
 	queue := make(chan func(), 10)

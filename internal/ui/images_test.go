@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/transfer"
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/attachment"
 	"github.com/shenming0821/Sasa/internal/codex"
@@ -239,6 +240,52 @@ type imageCaptureBackend struct {
 func (b *imageCaptureBackend) SendWithImages(_ context.Context, _, _ string, _ []codex.Skill, images []attachment.Image) (codex.Turn, error) {
 	b.sent <- images
 	return codex.Turn{ID: "image-turn"}, b.err
+}
+
+type claudeModelBackend struct {
+	stubBackend
+	images chan []attachment.Image
+}
+
+func (b *claudeModelBackend) Capabilities() agent.Capabilities {
+	return agent.Capabilities{Models: true, Images: true, History: true}
+}
+
+func (b *claudeModelBackend) DefaultModel(context.Context, string) (string, error) {
+	return "fable", nil
+}
+
+func (b *claudeModelBackend) SendWithModel(ctx context.Context, threadID, text string, skills []codex.Skill, images []attachment.Image, model string) (codex.Turn, error) {
+	return b.SendWithOptions(ctx, threadID, text, skills, images, agent.TurnOptions{Model: model})
+}
+
+func (b *claudeModelBackend) SendWithOptions(_ context.Context, _, _ string, _ []codex.Skill, images []attachment.Image, _ agent.TurnOptions) (codex.Turn, error) {
+	b.images <- images
+	return codex.Turn{ID: "claude-image-turn"}, nil
+}
+
+func TestClaudeImageSendUsesOptionsSender(t *testing.T) {
+	ref, _ := imageFixture(t)
+	backend := &claudeModelBackend{images: make(chan []attachment.Image, 1)}
+	a := New(backend, "test", "/workspace", nil)
+	a.State.ThreadID = "native"
+	a.State.DraftImages = []attachment.Image{ref}
+	a.selectedModel = "fable"
+	queue := make(chan func(), 8)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.send()
+	pumpUpdate(t, queue)
+	select {
+	case images := <-backend.images:
+		if len(images) != 1 || images[0].Path != ref.Path {
+			t.Fatalf("wrong images sent: %+v", images)
+		}
+	default:
+		t.Fatalf("Claude image send blocked: %q", a.State.Error)
+	}
+	if a.State.Error != "" || len(a.State.DraftImages) != 0 || a.State.TurnID != "claude-image-turn" {
+		t.Fatalf("unexpected state after image send: error=%q images=%d turn=%q", a.State.Error, len(a.State.DraftImages), a.State.TurnID)
+	}
 }
 
 func TestImageOnlySendAndFailureRetainsAttachments(t *testing.T) {

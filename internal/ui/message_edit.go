@@ -146,7 +146,7 @@ func (a *App) sendMessageEdit() {
 		return
 	}
 	if len(edit.Images) > 0 {
-		if _, ok := a.sessionBackend().(imageSender); !ok {
+		if !supportsImageInput(a.sessionBackend()) {
 			a.editError = "当前连接不支持图片输入"
 			return
 		}

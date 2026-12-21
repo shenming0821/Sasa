@@ -326,7 +326,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		}
 	}
 	if len(images) > 0 {
-		if _, ok := a.sessionBackend().(imageSender); !ok {
+		if !supportsImageInput(a.sessionBackend()) {
 			a.State.Error = "当前连接不支持图片输入"
 			return
 		}

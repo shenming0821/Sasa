@@ -24,6 +24,20 @@ type imageSender interface {
 	SendWithImages(context.Context, string, string, []agent.Skill, []attachment.Image) (agent.Turn, error)
 }
 
+func supportsImageInput(backend Backend) bool {
+	if backend == nil {
+		return false
+	}
+	if provider, ok := backend.(agent.CapabilityProvider); ok && !provider.Capabilities().Images {
+		return false
+	}
+	if _, ok := backend.(imageSender); ok {
+		return true
+	}
+	_, ok := backend.(modelSender)
+	return ok
+}
+
 type imagePreview struct {
 	bitmap *native.Bitmap
 	err    error
