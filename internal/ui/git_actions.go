@@ -148,8 +148,12 @@ type gitDiffState struct {
 func gitKey(group, path string) string { return group + "\x00" + path }
 
 func gitEntries(w *workspacePage, group string) []gitview.Entry {
+	return gitEntriesFrom(w.git, group)
+}
+
+func gitEntriesFrom(status gitview.Status, group string) []gitview.Entry {
 	var entries []gitview.Entry
-	for _, e := range w.git.Entries {
+	for _, e := range status.Entries {
 		if group == "冲突" && e.Conflict || group == "更改" && e.Unstaged() || group == "已暂存的更改" && e.Staged() {
 			entries = append(entries, e)
 		}
@@ -295,7 +299,7 @@ func (a *App) gitWithSavedFiles(w *workspacePage, paths []string, next func()) {
 	}
 }
 
-func (a *App) gitStage(w *workspacePage, entries []gitview.Entry, staged bool) {
+func (a *App) gitStage(w *workspacePage, entries []gitview.Entry, staged, all bool) {
 	if len(entries) == 0 || w.gitBusy != "" {
 		return
 	}
@@ -308,6 +312,17 @@ func (a *App) gitStage(w *workspacePage, entries []gitview.Entry, staged bool) {
 	}
 	a.gitWithSavedFiles(w, paths, func() {
 		a.gitAction(w, "暂存", func(ctx context.Context) error {
+			if all {
+				status, err := gitview.Read(ctx, w.root)
+				if err != nil {
+					return err
+				}
+				entries = gitEntriesFrom(status, "更改")
+				paths = gitPaths(entries, false)
+				if len(paths) == 0 {
+					return nil
+				}
+			}
 			for _, entry := range entries {
 				if entry.Conflict {
 					if err := gitview.MarkResolved(ctx, w.root, entry.Path); err != nil {
@@ -363,8 +378,15 @@ func (a *App) gitCommitChanges(w *workspacePage, all bool) {
 		var hash string
 		a.gitAction(w, "提交", func(ctx context.Context) error {
 			if all {
-				if err := gitview.Stage(ctx, w.root, paths); err != nil {
+				status, err := gitview.Read(ctx, w.root)
+				if err != nil {
 					return err
+				}
+				paths := gitPaths(gitEntriesFrom(status, "更改"), false)
+				if len(paths) > 0 {
+					if err := gitview.Stage(ctx, w.root, paths); err != nil {
+						return err
+					}
 				}
 			}
 			var err error

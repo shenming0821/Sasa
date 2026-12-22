@@ -39,8 +39,55 @@ func Stage(ctx context.Context, root string, paths []string) error {
 	if err := validPaths(paths); err != nil {
 		return err
 	}
-	_, err := run(ctx, root, append([]string{"add", "-A", "--"}, paths...)...)
+	ignored, err := ignoredPaths(ctx, root, paths)
+	if err != nil {
+		return err
+	}
+	staged := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if !ignored[path] {
+			staged = append(staged, path)
+		}
+	}
+	if len(staged) == 0 {
+		return nil
+	}
+	_, err = run(ctx, root, append([]string{"add", "-A", "--"}, staged...)...)
 	return err
+}
+
+// ignoredPaths reports paths that are untracked and excluded by ignore rules.
+// A stale change list can include paths ignored after its snapshot, for
+// example when saving .gitignore in the same action.
+func ignoredPaths(ctx context.Context, root string, paths []string) (map[string]bool, error) {
+	var input strings.Builder
+	for _, path := range paths {
+		input.WriteString(path)
+		input.WriteByte(0)
+	}
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin")
+	configureGitCommand(cmd)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	cmd.Stdin = strings.NewReader(input.String())
+	var out, stderr limited
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err := cmd.Run()
+	if out.overflow || stderr.overflow {
+		return nil, errors.New("Git 输出超过 8 MiB")
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+	}
+	ignored := make(map[string]bool)
+	for _, path := range strings.Split(out.String(), "\x00") {
+		if path != "" {
+			ignored[path] = true
+		}
+	}
+	return ignored, nil
 }
 
 func Unstage(ctx context.Context, root string, paths []string) error {

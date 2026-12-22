@@ -84,6 +84,35 @@ func TestStageUnstageCommitAndHistoryKeepDiskAndOtherChanges(t *testing.T) {
 	}
 }
 
+func TestStageSkipsNewlyIgnoredPathsAndKeepsOtherChanges(t *testing.T) {
+	root, git := actionRepo(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-m", "base")
+	if err := os.MkdirAll(filepath.Join(root, "tests", "unit"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	testFile := filepath.Join("tests", "unit", "a.test.js")
+	if err := os.WriteFile(filepath.Join(root, testFile), []byte("test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "other.txt"), []byte("other\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/\ntests/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stage(ctx, root, []string{".gitignore", testFile, "other.txt"}); err != nil {
+		t.Fatal("stage used a stale path that became ignored", err)
+	}
+	if staged := git("diff", "--cached", "--name-only"); !strings.Contains(staged, ".gitignore\n") || !strings.Contains(staged, "other.txt\n") || strings.Contains(staged, "tests") {
+		t.Fatalf("staged unexpected paths: %q", staged)
+	}
+}
+
 func TestCommitFilesUsesFirstParentForMerge(t *testing.T) {
 	root, git := actionRepo(t)
 	ctx := context.Background()

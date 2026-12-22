@@ -141,6 +141,110 @@ func TestGitBulkStageAlternatesWithReadySnapshot(t *testing.T) {
 	}
 }
 
+func TestGitBulkStageRefreshesAfterSavingIgnoreRule(t *testing.T) {
+	a, q, root, git := gitWorkflowApp(t)
+	ignorePath := filepath.Join(root, ".gitignore")
+	if err := os.WriteFile(ignorePath, []byte("dist/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-m", "chore: ignore dist")
+	if err := os.MkdirAll(filepath.Join(root, "tests", "unit"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	testPath := filepath.Join(root, "tests", "unit", "a.test.js")
+	if err := os.WriteFile(testPath, []byte("test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tt := native.NewTester(a.view, 1280, 800)
+	tt.SetPreferences(native.Preferences{ReduceMotion: true, TextScale: 1})
+	w := a.workspace(root)
+	p4Wait(t, tt, q, func() bool { return !w.gitLoading && len(gitEntries(w, "更改")) == 1 })
+	if err := os.WriteFile(ignorePath, []byte("dist/\n*.log\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshGit(w)
+	p4Wait(t, tt, q, func() bool { return !w.gitLoading && len(gitEntries(w, "更改")) == 2 })
+	a.openFile(root, ignorePath)
+	p4Wait(t, tt, q, func() bool { return a.currentFile() != nil && a.currentFile().loaded })
+	d := a.currentFile()
+	d.buffer.Set("dist/\n*.log\ntests/\n")
+	a.observeFile(d)
+	a.gitStage(w, gitEntries(w, "更改"), false, true)
+	if w.gitDecision == nil {
+		t.Fatal("missing save prompt")
+	}
+	tt.Frame()
+	if err := tt.Click("保存后继续"); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tt, q, func() bool {
+		return !d.saving && !d.dirty() && w.gitBusy == "" && !w.gitLoading && !w.gitPreparing &&
+			(w.gitActionError != "" || len(gitEntries(w, "更改")) == 0 && len(gitEntries(w, "已暂存的更改")) == 1)
+	})
+	if w.gitActionError != "" {
+		t.Fatal("staging failed after saving ignore rule", w.gitActionError)
+	}
+	if got := git("diff", "--cached", "--name-only"); got != ".gitignore\n" {
+		t.Fatalf("unexpected staged files: %q", got)
+	}
+	if got := git("ls-files", "tests"); got != "" {
+		t.Fatalf("ignored tests were tracked: %q", got)
+	}
+	if _, err := os.Stat(testPath); err != nil {
+		t.Fatal("ignored file was removed from disk", err)
+	}
+}
+
+func TestGitCommitAllStagesNewlySavedIgnoreRule(t *testing.T) {
+	a, q, root, git := gitWorkflowApp(t)
+	ignorePath := filepath.Join(root, ".gitignore")
+	if err := os.WriteFile(ignorePath, []byte("dist/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-m", "chore: ignore dist")
+	if err := os.MkdirAll(filepath.Join(root, "tests", "unit"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tests", "unit", "a.test.js"), []byte("test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tt := native.NewTester(a.view, 1280, 800)
+	tt.SetPreferences(native.Preferences{ReduceMotion: true, TextScale: 1})
+	w := a.workspace(root)
+	p4Wait(t, tt, q, func() bool { return !w.gitLoading && len(gitEntries(w, "更改")) == 1 })
+	a.openFile(root, ignorePath)
+	p4Wait(t, tt, q, func() bool { return a.currentFile() != nil && a.currentFile().loaded })
+	d := a.currentFile()
+	d.buffer.Set("dist/\ntests/\n")
+	a.observeFile(d)
+	w.gitMessage = "chore: ignore tests"
+	a.gitCommitChanges(w, true)
+	if w.gitDecision == nil {
+		t.Fatal("missing save prompt")
+	}
+	tt.Frame()
+	if err := tt.Click("保存后继续"); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tt, q, func() bool {
+		return w.gitBusy == "" && !w.gitPreparing && !d.dirty() && (w.gitNotice != "" || w.gitActionError != "")
+	})
+	if w.gitActionError != "" {
+		t.Fatal("commit failed after saving ignore rule", w.gitActionError)
+	}
+	if got := strings.TrimSpace(git("log", "-1", "--format=%s")); got != "chore: ignore tests" {
+		t.Fatalf("unexpected commit: %q", got)
+	}
+	if got := git("show", "HEAD:.gitignore"); !strings.Contains(got, "tests/") {
+		t.Fatalf("saved ignore rule was not committed: %q", got)
+	}
+	if got := git("ls-tree", "-r", "--name-only", "HEAD", "tests"); got != "" {
+		t.Fatalf("ignored tests were committed: %q", got)
+	}
+}
+
 func TestGitMoveStatsCarriesOnlyUnchangedDiffs(t *testing.T) {
 	stats := map[string]gitview.Review{
 		gitKey("false", "modified.go"):  {Added: 3, Deleted: 1},
@@ -191,13 +295,13 @@ func TestGitStageKeepsLineCountsVisible(t *testing.T) {
 		return ok
 	})
 	before := w.gitStats[source]
-	a.gitStage(w, gitEntries(w, "更改"), false)
+	a.gitStage(w, gitEntries(w, "更改"), false, false)
 	p4Wait(t, tester, q, func() bool { return w.gitBusy == "" && len(gitEntries(w, "已暂存的更改")) == 1 })
 	moved, ok := w.gitStats[gitKey("true", "README.md")]
 	if !ok || moved.Added != before.Added || moved.Deleted != before.Deleted {
 		t.Fatal("staged row lost its line counts", w.gitStats)
 	}
-	a.gitStage(w, gitEntries(w, "已暂存的更改"), true)
+	a.gitStage(w, gitEntries(w, "已暂存的更改"), true, false)
 	p4Wait(t, tester, q, func() bool { return w.gitBusy == "" && len(gitEntries(w, "更改")) == 1 })
 	if _, ok := w.gitStats[source]; !ok {
 		t.Fatal("unstaged row lost its line counts", w.gitStats)

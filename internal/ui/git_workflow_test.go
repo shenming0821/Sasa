@@ -249,7 +249,7 @@ func TestGitSavePromptRejectsClosedFile(t *testing.T) {
 	d := a.currentFile()
 	d.buffer.Set("discarded\n")
 	a.observeFile(d)
-	a.gitStage(w, []gitview.Entry{{Path: "README.md", XY: ".M"}}, false)
+	a.gitStage(w, []gitview.Entry{{Path: "README.md", XY: ".M"}}, false, false)
 	a.quitPrompt = func(mygo.MessageOptions) (mygo.MessageResult, error) {
 		return mygo.MessageResult{Button: 1}, nil
 	}
@@ -279,7 +279,7 @@ func TestGitUnsavedGuardAndWriteOwnership(t *testing.T) {
 	a.observeFile(d)
 	w := a.workspace(root)
 	entry := gitview.Entry{Path: "README.md", XY: ".M"}
-	a.gitStage(w, []gitview.Entry{entry}, false)
+	a.gitStage(w, []gitview.Entry{entry}, false, false)
 	if w.gitDecision == nil || w.gitBusy != "" {
 		t.Fatal("staging bypassed unsaved confirmation")
 	}

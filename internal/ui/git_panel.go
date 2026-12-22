@@ -371,7 +371,7 @@ func (a *App) gitGroupHeading(c *native.Context, w *workspacePage, group string,
 					label, glyph = "全部取消暂存", gitMinusIcon
 				}
 				if gitIconButton(c.Key("all"), label, glyph, busy).Clicked() {
-					a.gitStage(w, entries, group == "已暂存的更改")
+					a.gitStage(w, entries, group == "已暂存的更改", group == "更改")
 				}
 			}
 		})
@@ -397,7 +397,7 @@ func (a *App) gitGroupSelection(c *native.Context, w *workspacePage, group strin
 				label = "取消暂存所选"
 			}
 			if actionButton(c, label).Height(24).Disabled(busy).Clicked() {
-				a.gitStage(w, selected, group == "已暂存的更改")
+				a.gitStage(w, selected, group == "已暂存的更改", false)
 			}
 		})
 	}
@@ -542,7 +542,7 @@ func (a *App) gitFileRow(c *native.Context, w *workspacePage, group string, entr
 						label = "标记已解决 " + entry.Path
 					}
 					if gitIconButton(c, label, glyph, busy, strings.TrimSuffix(label, " "+entry.Path)).Clicked() {
-						a.gitStage(w, a.gitChosen(w, group, entry), staged)
+						a.gitStage(w, a.gitChosen(w, group, entry), staged, false)
 					}
 				}
 			})
