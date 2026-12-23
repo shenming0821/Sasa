@@ -26,8 +26,9 @@ type fileLocation struct {
 type messageFileAutolinksKey struct{}
 
 type messageRevealState struct {
-	source string
-	ready  bool
+	source   string
+	ready    bool
+	streamed bool
 }
 
 func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
@@ -41,8 +42,13 @@ func (a *App) messageMarkdown(c *native.Context, message *app.Message) {
 	cwd := owner.State.Cwd
 	box := native.Column(c.Key("stream:" + message.ID)).FillWidth()
 	revealed := native.Local(box, messageRevealState{}, func() messageRevealState { return messageRevealState{} })
-	if revealed.source != message.Text || !message.Done {
-		revealed.source, revealed.ready = message.Text, false
+	if revealed.source != message.Text {
+		revealed.source = message.Text
+		revealed.ready = message.Done && !revealed.streamed
+	}
+	if !message.Done {
+		revealed.streamed = true
+		revealed.ready = false
 	}
 	text := message.Text
 	var links *messageFileAutolinks

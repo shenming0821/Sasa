@@ -321,6 +321,19 @@ func TestMessageFileAutolinkKeepsExclamationAndSearchOffsets(t *testing.T) {
 	}
 }
 
+func TestCompletedMessageDoesNotInvalidateWhenFirstMounted(t *testing.T) {
+	a, _, _ := p4App(t)
+	message := &app.Message{ID: "completed", Role: "assistant", Text: "已完成的旧消息", Done: true}
+	frames := 0
+	native.NewTester(func(c *native.Context) {
+		frames++
+		a.messageMarkdown(c, message)
+	}, 800, 300)
+	if frames != 1 {
+		t.Fatalf("first mount of a completed message requested an extra redraw: %d frames", frames)
+	}
+}
+
 func TestMessageFileAutolinkKeepsStreamingPace(t *testing.T) {
 	a, _, _ := p4App(t)
 	a.md.Reveal = &markdown.Reveal{Unit: markdown.ByWord, CatchUp: time.Second}
