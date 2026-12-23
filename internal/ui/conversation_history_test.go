@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,6 +203,99 @@ func TestHistoryPagingKeepsGroupedToolTailVisible(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHistoryBatchCountsDisplayedRows(t *testing.T) {
+	question := &app.Message{ID: "question", Role: "user", TurnID: "turn", Timing: &app.TurnTiming{Finished: time.Now()}}
+	process := []*app.Message{question}
+	var commands []*app.Message
+	for i := range historyBatchRows + 10 {
+		process = append(process, &app.Message{ID: fmt.Sprintf("reply-%d", i), Role: "assistant", TurnID: "turn", Text: "progress"})
+		commands = append(commands, &app.Message{ID: fmt.Sprintf("command-%d", i), Role: "tool", TurnID: "turn", Tool: &app.Tool{Kind: "commandExecution"}})
+	}
+	for _, older := range []bool{false, true} {
+		for _, messages := range [][]*app.Message{process, commands} {
+			if got := historyBatch(messages, nil, older, nil); len(got) != len(messages) {
+				t.Fatalf("split a folded process or command group: older=%v got=%d", older, len(got))
+			}
+		}
+		expanded := map[string]bool{"question": true}
+		got := historyBatch(process, nil, older, expanded)
+		if len(got) != historyBatchRows || older && got[len(got)-1].message != process[len(process)-1] || !older && got[0].message != question {
+			t.Fatalf("expanded page has wrong size or edge: older=%v got=%d", older, len(got))
+		}
+		other := &app.Message{ID: "other", Role: "user", TurnID: "other"}
+		messages := append([]*app.Message{other}, process...)
+		if older {
+			messages = append(process, other)
+		}
+		if got := historyBatch(messages, nil, older, expanded); len(got) != 1 || got[0].message != other {
+			t.Fatalf("split a second turn across pages: older=%v got=%d", older, len(got))
+		}
+	}
+	question.Text = strings.Repeat("x", historyBatchBytes)
+	if got := historyBatch(process, nil, true, nil); len(got) != historyBatchRows {
+		t.Fatalf("removing the question exposed %d progress rows", len(got))
+	}
+}
+
+type countingHistoryBackend struct {
+	*recoveryBackend
+	reads atomic.Int32
+}
+
+func (b *countingHistoryBackend) ListTurns(ctx context.Context, thread string, cursor *string) (codex.TurnsPage, error) {
+	b.reads.Add(1)
+	return b.recoveryBackend.ListTurns(ctx, thread, cursor)
+}
+
+func TestHistoryReusesPageAboveLiveTail(t *testing.T) {
+	b := &countingHistoryBackend{recoveryBackend: recoveredBackend("completed")}
+	a := New(b, "test", "/first", nil)
+	a.State.ThreadID = "native"
+	a.State.DisplayTrimmed = true
+	a.index.ready = true
+	live := &app.Message{ID: "reply", Role: "assistant", Text: strings.Repeat("Latest answer.\n\n", 25), Done: true}
+	a.State.Messages = []*app.Message{live}
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	tt := native.NewTester(a.view, 1000, 760)
+	list := a.list.Handle.Bounds(a.readingContext)
+	x, y := list.X+list.W/2, list.Y+list.H/2
+	for pass := range 2 {
+		tt.Scroll(x, y, 0, -40)
+		if !a.historyLoading || a.scroll.MaxY-a.scroll.Y < 39 {
+			t.Fatalf("pass %d lost input before prepend: %+v", pass, a.scroll)
+		}
+		before := a.readingPosition()
+		pumpUpdate(t, queue)
+		tt.Frame()
+		after := a.readingPosition()
+		// Compare the text position, excluding the row's leading gap.
+		shift := (after.inset - after.gap) - (before.inset - before.gap)
+		if len(a.conversationMessages()) != 3 || before.id != after.id || math.Abs(float64(shift)) > 0.5 {
+			t.Fatalf("pass %d moved the anchor: %+v -> %+v", pass, before, after)
+		}
+		tt.Scroll(x, y, 0, 10000)
+		tt.Frame()
+		if a.history.messages != nil || !a.list.AtEnd() {
+			t.Fatalf("pass %d failed to return to live tail", pass)
+		}
+	}
+	if reads := b.reads.Load(); reads != 1 {
+		t.Fatalf("read the same history page %d times", reads)
+	}
+	replacement := *live
+	a.State.Messages[0] = &replacement
+	a.loadOlder()
+	pumpUpdate(t, queue)
+	if b.reads.Load() != 2 {
+		t.Fatal("reused history across a replaced live boundary")
+	}
+	a.resetConversationIndex()
+	if a.recentPage.edge != nil {
+		t.Fatal("history cache survived a conversation reset")
 	}
 }
 

@@ -84,6 +84,7 @@ type session struct {
 	historyLoading    bool
 	historyAtTop      bool
 	historyCursor     *string
+	recentPage        recentHistoryPage
 	recoveryEvents    []agent.Event
 	recoveryBytes     int
 	recoveryEpoch     int

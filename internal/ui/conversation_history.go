@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -13,8 +14,8 @@ import (
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
-const historyBatchMessages = app.MaxMessages / 4
-const historyBatchBytes = app.MaxDisplayBytes / 4
+const historyBatchRows = app.MaxMessages / 4
+const historyBatchBytes = app.MaxDisplayBytes * 3 / 4
 const historyLoadError = "加载会话历史失败："
 
 var errHistoryBoundary = errors.New("原生历史中未找到当前阅读边界")
@@ -27,8 +28,18 @@ type historyPageRef struct {
 }
 
 type historyRecord struct {
-	message *app.Message
-	page    *historyPageRef
+	message   *app.Message
+	page      *historyPageRef
+	olderPage *historyPageRef
+}
+
+// Retain one page immediately preceding the live window for repeated trips
+// to the bottom. A different leading message invalidates the boundary.
+type recentHistoryPage struct {
+	edge     *app.Message
+	records  []historyRecord
+	expanded map[string]bool
+	end      bool
 }
 
 type conversationHistory struct {
@@ -171,7 +182,14 @@ func (a *App) scrollHistory(event native.InputEvent) bool {
 	first, last := s.list.Visible()
 	if event.DY < 0 {
 		atTop := s.scroll.Y <= 1
-		if s.hasOlderHistory() && (atTop || last >= first && first <= 2) {
+		// Start reading before the gesture can hit the clamp, even when
+		// many short rows fit on screen. The scroll offset is in DIPs.
+		nearTop := last >= first && first <= 2
+		if !nearTop && s.hasOlderHistory() && s.readingContext != nil {
+			height := s.list.Handle.Bounds(s.readingContext).H
+			nearTop = s.scroll.Y <= 2*height
+		}
+		if s.hasOlderHistory() && (atTop || nearTop) {
 			a.loadOlder()
 		}
 		// A freshly prepended final page can arrive while the native
@@ -216,11 +234,13 @@ func (a *App) loadHistoryAtEdges(rowCount int) {
 }
 
 type historyReader struct {
-	ctx     context.Context
-	backend historyBackend
-	thread  string
-	cwd     string
-	prepare func(*agent.TurnsPage)
+	ctx      context.Context
+	backend  historyBackend
+	thread   string
+	cwd      string
+	prepare  func(*agent.TurnsPage)
+	timings  map[string]app.TurnTiming
+	expanded map[string]bool
 }
 
 func (a *App) prepareHistoryPage(page *agent.TurnsPage) {
@@ -275,22 +295,54 @@ func (r historyReader) locate(id string, hint *historyPageRef) (*historyPageRef,
 	return nil, nil, nil, 0, errHistoryBoundary
 }
 
-func historyBatch(messages []*app.Message, ref *historyPageRef, older bool) []historyRecord {
-	start, end, size := 0, 0, 0
-	for end < len(messages) && end < historyBatchMessages {
-		index := end
+// Count the same folded processes, command groups and change cards as the
+// conversation. Keep complete turns together unless one alone exceeds a page.
+func historyBatch(messages []*app.Message, ref *historyPageRef, older bool, expanded map[string]bool) []historyRecord {
+	// Apply the byte cap first. A partial turn without its question can
+	// expose rows that are normally hidden by the folded process.
+	count, size := 0, 0
+	for count < len(messages) {
+		index := count
 		if older {
-			index = len(messages) - 1 - end
+			index = len(messages) - 1 - count
 		}
 		cost := messages[index].DisplayBytes()
-		if end > 0 && size+cost > historyBatchBytes {
+		if count > 0 && size+cost > historyBatchBytes {
 			break
 		}
 		size += cost
-		end++
+		count++
 	}
+	start, end := 0, count
 	if older {
-		start, end = len(messages)-end, len(messages)
+		start, end = len(messages)-count, len(messages)
+	}
+	window := session{State: app.State{Messages: messages[start:end]}, expandedProcesses: expanded}
+	rows := app.GroupMessages(window.visibleConversationMessages())
+	if len(rows) > historyBatchRows {
+		budget := app.NewRowBudget(rows)
+		for budget.Count > historyBatchRows {
+			if older {
+				budget.Drop(messages[start])
+				start++
+			} else {
+				end--
+				budget.Drop(messages[end])
+			}
+		}
+	}
+	// A cut through a folded turn would show its tools until the next
+	// prepend brings in the question. Defer that turn if another fits.
+	if start > 0 && messages[start].TurnID != "" && messages[start].TurnID == messages[start-1].TurnID {
+		turn := messages[start].TurnID
+		if offset := slices.IndexFunc(messages[start:end], func(m *app.Message) bool { return m.TurnID != turn }); offset > 0 {
+			start += offset
+		}
+	}
+	if end < len(messages) && messages[end].TurnID != "" && messages[end].TurnID == messages[end-1].TurnID {
+		if offset := slices.IndexFunc(messages[start:end], func(m *app.Message) bool { return m.TurnID == messages[end].TurnID }); offset > 0 {
+			end = start + offset
+		}
 	}
 	records := make([]historyRecord, 0, end-start)
 	for _, message := range messages[start:end] {
@@ -340,7 +392,14 @@ func (r historyReader) adjacent(id string, hint, direct *historyPageRef, older b
 			return nil, false, err
 		}
 	}
-	records := historyBatch(messages, ref, older)
+	state := app.State{Messages: messages}
+	state.RestoreTimings(r.timings)
+	records := historyBatch(messages, ref, older, r.expanded)
+	// Once the whole prefix is consumed, continue with its native cursor.
+	// A failed direct read still falls back to locating the boundary by ID.
+	if older && len(records) == len(messages) {
+		records[0].olderPage = next
+	}
 	return records, len(records) == len(messages) && (older && next == nil || !older && ref.newer == nil), nil
 }
 
@@ -367,6 +426,9 @@ func (a *App) loadConversationHistory(older bool) {
 		edge = historyIdentity(messages[index])
 		if len(s.history.records) > 0 {
 			hint = s.history.records[index].page
+			if older {
+				direct = s.history.records[index].olderPage
+			}
 		}
 	}
 	if older && s.history.messages == nil && !s.State.DisplayTrimmed && s.historyCursor != nil {
@@ -375,12 +437,25 @@ func (a *App) loadConversationHistory(older bool) {
 	if older && edge == "" && direct == nil {
 		direct = &historyPageRef{}
 	}
+	var liveEdge *app.Message
+	var cached recentHistoryPage
+	if older && s.history.messages == nil && len(messages) > 0 {
+		liveEdge = messages[0]
+		if s.recentPage.edge == liveEdge && maps.Equal(s.recentPage.expanded, s.expandedProcesses) {
+			cached = s.recentPage
+		} else {
+			s.recentPage = recentHistoryPage{}
+		}
+	}
 	if !older {
 		if index := historyIndex(s.State.Messages, edge); index >= 0 {
 			live := s.State.Messages[index+1:]
-			records := historyBatch(live, nil, false)
-			a.installHistoryBatch(records, len(records) == len(live), false)
-			return
+			if len(live) > 0 {
+				records := historyBatch(live, nil, false, s.expandedProcesses)
+				a.installHistoryBatch(records, len(records) == len(live), false)
+				return
+			}
+			s.history.newerEnd = true
 		}
 		if s.history.newerEnd {
 			if s.list.AtEnd() {
@@ -391,6 +466,10 @@ func (a *App) loadConversationHistory(older bool) {
 	}
 	bound := a.forSession(s)
 	bound.requestHistory(backend, false, func(reader historyReader) (func(), error) {
+		// Anchor after the input handler has applied this scroll delta.
+		if cached.edge != nil {
+			return func() { bound.installHistoryBatch(slices.Clone(cached.records), cached.end, true) }, nil
+		}
 		records, end, err := reader.adjacent(edge, hint, direct, older)
 		if errors.Is(err, errHistoryBoundary) {
 			return func() {
@@ -403,7 +482,12 @@ func (a *App) loadConversationHistory(older bool) {
 				s.historyAtTop, s.history.atBottom = older, !older
 			}, nil
 		}
-		return func() { bound.installHistoryBatch(records, end, older) }, err
+		return func() {
+			if liveEdge != nil && len(records) > 0 && records[0].message.DisplayBytes() <= historyBatchBytes {
+				s.recentPage = recentHistoryPage{edge: liveEdge, records: slices.Clone(records), expanded: reader.expanded, end: end}
+			}
+			bound.installHistoryBatch(records, end, older)
+		}, err
 	})
 }
 
@@ -417,6 +501,8 @@ func (a *App) requestHistory(backend historyBackend, jump bool, read func(histor
 	request, epoch := s.history.request, s.recoveryEpoch
 	bound := a.forSession(s)
 	reader := historyReader{ctx: ctx, backend: continuedHistory{backend, slices.Clone(s.saved.HistorySources)}, thread: s.State.ThreadID, cwd: s.State.Cwd, prepare: bound.prepareHistoryPage}
+	reader.timings = maps.Clone(s.saved.TurnTimings)
+	reader.expanded = maps.Clone(s.expandedProcesses)
 	go func() {
 		defer cancel()
 		install, err := read(reader)
@@ -483,15 +569,24 @@ func (a *App) installHistoryBatch(records []historyRecord, end, older bool) {
 		if seeking {
 			anchor = s.saved.Anchor
 		}
-		merged := append(slices.Clone(current), records...)
+		var merged []historyRecord
 		if older {
-			merged = append(slices.Clone(records), current...)
+			merged = slices.Concat(records, current)
+		} else {
+			merged = slices.Concat(current, records)
 		}
 		incoming := len(current)
 		if older {
 			incoming = len(records) - 1
 		}
-		kept, dropOlder, dropNewer := limitHistoryWindow(merged, s.historyWindowRows(merged), anchor, incoming, older)
+		rows := s.historyWindowRows(merged)
+		kept, dropOlder, dropNewer := merged, false, false
+		// The live tail remains resident in State. Sharing it with the
+		// adjacent page costs only pointers, so avoid evicting it and
+		// immediately paging back when the reader reverses direction.
+		if !older || s.history.messages != nil || len(rows) > app.MaxMessages {
+			kept, dropOlder, dropNewer = limitHistoryWindow(merged, rows, anchor, incoming, older)
+		}
 		for _, entry := range merged {
 			if tool := entry.message.Tool; tool != nil {
 				if tool.Expanded {

@@ -40,6 +40,7 @@ func (idx *conversationIndex) invalidate() {
 }
 
 func (s *session) resetConversationIndex() {
+	s.recentPage = recentHistoryPage{}
 	s.index.invalidate()
 	s.index = conversationIndex{}
 	s.find.cachedIndex, s.find.cachedRows, s.find.matches = nil, nil, nil
