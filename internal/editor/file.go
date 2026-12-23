@@ -22,6 +22,7 @@ import (
 const MaxBytes = 16 << 20
 const EditBytes = 4 << 20
 const LargeFileReadOnly = "大文件只读模式"
+const MixedLineEndingsReadOnly = "混合换行，当前只读"
 const maxLineBytes = 256 << 10
 const maxEditLines = 100000
 
@@ -46,7 +47,7 @@ type Stamp struct {
 }
 type File struct {
 	Path, Text, Reason string
-	BOM, CRLF          bool
+	BOM, CRLF, Mixed   bool
 	Stamp              Stamp
 }
 
@@ -115,8 +116,9 @@ func Read(path string) (File, error) {
 	}
 	f.CRLF = bytes.Contains(raw, []byte("\r\n"))
 	text := string(raw)
-	if f.CRLF && strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
-		f.Reason = "混合换行，当前只读"
+	f.Mixed = f.CRLF && strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n")
+	if f.Mixed {
+		f.Reason = MixedLineEndingsReadOnly
 	}
 	f.Text = strings.ReplaceAll(text, "\r\n", "\n")
 	if linked {
@@ -159,6 +161,21 @@ func Save(ctx context.Context, base File, text string, recreate bool) (File, err
 	return saveWith(ctx, base, text, recreate, diskSaveOperations())
 }
 
+// ConvertLineEndings explicitly rewrites a text file to one ending style.
+// Keeping this separate from Save prevents an ordinary edit from silently
+// choosing an ending for the whole file.
+func ConvertLineEndings(ctx context.Context, base File, crlf bool) (File, error) {
+	if base.Reason != "" && (!base.Mixed || base.Reason != MixedLineEndingsReadOnly) {
+		return base, errors.New("当前文件不支持转换换行符")
+	}
+	if !base.Mixed && base.CRLF == crlf {
+		return base, errors.New("换行符已经符合目标格式")
+	}
+	target := base
+	target.CRLF, target.Mixed, target.Reason = crlf, false, ""
+	return saveWithMode(ctx, target, base.Text, false, base.Mixed, diskSaveOperations())
+}
+
 // Each IO boundary is explicit so failures before and after replacement can be verified.
 type saveOperations struct {
 	read    func(string) (File, error)
@@ -176,12 +193,20 @@ func diskSaveOperations() saveOperations {
 }
 
 func saveWith(ctx context.Context, base File, text string, recreate bool, ops saveOperations) (File, error) {
+	return saveWithMode(ctx, base, text, recreate, false, ops)
+}
+
+func saveWithMode(ctx context.Context, base File, text string, recreate, allowMixed bool, ops saveOperations) (File, error) {
 	current, err := ops.read(base.Path)
 	missing := errors.Is(err, os.ErrNotExist)
 	if err != nil && !(missing && recreate) {
 		return base, err
 	}
-	if !missing && (base.Changed(current) || current.Reason != "") {
+	readOnly := current.Reason != ""
+	if allowMixed && current.Mixed && current.Reason == MixedLineEndingsReadOnly {
+		readOnly = false
+	}
+	if !missing && (base.Changed(current) || readOnly) {
 		return base, ErrConflict
 	}
 	if missing {

@@ -27,6 +27,23 @@ type worktreeCreation struct {
 	catalogVersion                                     uint64
 }
 
+func (draft *worktreeCreation) localBranch() *gitview.Branch {
+	if draft.catalog == nil {
+		return nil
+	}
+	name := strings.TrimSpace(draft.branch)
+	if name == "" {
+		return nil
+	}
+	for index := range draft.catalog.branches {
+		branch := &draft.catalog.branches[index]
+		if !branch.Remote && branch.Name == name {
+			return branch
+		}
+	}
+	return nil
+}
+
 func (draft *worktreeCreation) sourceRows() []gitview.WorktreeSource {
 	if draft.filteredSources != nil && draft.filteredQuery == draft.query && draft.filteredCount == len(draft.sources) {
 		return draft.filteredSources
@@ -116,7 +133,7 @@ func (a *App) createWorktree(draft *worktreeCreation) {
 	}
 	draft.branch = strings.TrimSpace(draft.branch)
 	if draft.branch == "" {
-		draft.errors["branch"] = "请输入新分支名"
+		draft.errors["branch"] = "请输入分支名"
 		return
 	}
 	draft.syncFolder()
@@ -190,7 +207,15 @@ func (a *App) worktreeCreateView(c *native.Context) {
 				}
 			}
 			disabled := draft.busy || draft.created
-			native.Text(c, "基础分支").FontSize(12)
+			reuse := draft.localBranch()
+			if reuse != nil {
+				draft.picker = false
+			}
+			baseLabel := "基础分支"
+			if reuse != nil {
+				baseLabel = "基础分支（复用已有分支时不使用）"
+			}
+			native.Text(c, baseLabel).FontSize(12)
 			label := "请选择基础分支"
 			if draft.loading {
 				label = "正在读取分支…"
@@ -201,7 +226,7 @@ func (a *App) worktreeCreateView(c *native.Context) {
 					break
 				}
 			}
-			if actionButton(c, label).Label("Worktree 基础分支").FillWidth().Disabled(disabled || draft.loading).Clicked() {
+			if actionButton(c, label).Label("Worktree 基础分支").FillWidth().Disabled(disabled || draft.loading || reuse != nil).Clicked() {
 				draft.picker = !draft.picker
 				draft.query = ""
 				draft.sourceList.ScrollTo(0, native.Start)
@@ -225,13 +250,22 @@ func (a *App) worktreeCreateView(c *native.Context) {
 					a.refreshBranchCatalog(draft.root)
 				}
 			}
-			native.Text(c, "新分支名").FontSize(12)
-			branch := native.TextInput(c, &draft.branch).Label("Worktree 新分支名").FillWidth().Disabled(disabled).AutoFocus()
+			native.Text(c, "分支名").FontSize(12)
+			branch := native.TextInput(c, &draft.branch).Label("Worktree 分支名").FillWidth().Disabled(disabled).AutoFocus()
 			if branch.Changed() {
 				draft.syncFolder()
 				delete(draft.errors, "branch")
 			}
 			errorText("branch")
+			if reuse != nil {
+				note := "将直接复用已有本地分支，不使用基础分支。"
+				if reuse.Worktree != "" {
+					note = "该本地分支已在工作树中打开：" + reuse.Worktree
+				}
+				native.Text(c, note).Label("Worktree 分支提示").FontSize(11).TextColor(c.Theme().TextMuted).FillWidth().MaxLines(3)
+			} else {
+				native.Text(c, "输入新分支名从基础分支创建；输入已有本地分支名可直接复用。").FontSize(11).TextColor(c.Theme().TextMuted).FillWidth().MaxLines(3)
+			}
 			native.Text(c, "文件夹名称").FontSize(12)
 			folder := native.TextInput(c, &draft.folder).Label("Worktree 文件夹名称").FillWidth().Disabled(disabled)
 			if folder.Changed() {

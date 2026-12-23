@@ -291,9 +291,9 @@ type rgEvent struct {
 }
 
 // rgPatterns translates the raw comma-separated pattern text into ripgrep
-// --iglob patterns: "./x" anchors at root as "/x", a name without glob
-// metacharacters also covers its subtree as "x/**", matching the walker
-// semantics where matching a directory includes its contents.
+// --iglob patterns: "./x" anchors at root as "/x", unanchored patterns also
+// match at any depth, and every pattern also covers the subtree of a matched
+// directory, matching the walker semantics.
 func rgPatterns(text string, include bool) ([]string, error) {
 	var out []string
 	for _, raw := range splitPatterns(text) {
@@ -313,9 +313,11 @@ func rgPatterns(text string, include bool) ([]string, error) {
 		}
 		if anchored {
 			p = "/" + p
+		} else if p != "**" && !strings.HasPrefix(p, "**/") {
+			p = "**/" + p
 		}
 		out = append(out, p)
-		if !strings.ContainsAny(p, "*?[{") && !strings.HasSuffix(p, "/**") {
+		if p != "**" && !strings.HasSuffix(p, "/**") {
 			out = append(out, p+"/**")
 		}
 	}
@@ -440,7 +442,9 @@ func globExpr(p string) string {
 			b.WriteString("[" + strings.ReplaceAll(class, `\`, `\\`) + "]")
 			i += end + 1
 		default:
-			b.WriteString(regexp.QuoteMeta(string(ch)))
+			r, size := utf8.DecodeRuneInString(p[i:])
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			i += size - 1
 		}
 	}
 	return b.String()

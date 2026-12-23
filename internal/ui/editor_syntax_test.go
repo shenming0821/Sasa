@@ -73,6 +73,30 @@ func TestEditorLanguageTokens(t *testing.T) {
 	}
 }
 
+func TestEditorManualLanguageResolution(t *testing.T) {
+	source := "package main\n\nfunc hello() string { return \"你好\" }\n"
+	tokens := highlightText(context.Background(), editorLexerFor("notes", "Go"), source, 0)
+	if len(tokens) == 0 || tokens[0].Start != 0 || tokens[0].End != len("package") {
+		t.Fatalf("manual Go override did not tokenize package: %#v", tokens)
+	}
+	if editorLexerFor("source.go", "plain") != nil {
+		t.Fatal("plain-text override kept a lexer")
+	}
+	if got := normalizeEditorLanguage("go"); got != "Go" {
+		t.Fatalf("language name was not normalized: %q", got)
+	}
+	vue := "<script setup lang=\"ts\">interface Person { name: string }</script>"
+	found := false
+	for _, token := range highlightText(context.Background(), editorLexerFor("component.txt", "Vue"), vue, 0) {
+		if strings.Contains(vue, "interface") && token.Start <= strings.Index(vue, "interface") && token.End > strings.Index(vue, "interface") && token.Type == chroma.KeywordReserved {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("manual Vue override did not use embedded TypeScript lexer")
+	}
+}
+
 func TestEditorVueDirectiveStopsAtClosingQuote(t *testing.T) {
 	source := `<template>
   <div v-if="

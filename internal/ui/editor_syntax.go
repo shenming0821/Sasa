@@ -50,6 +50,80 @@ var editorVueLexer = sync.OnceValue(func() chroma.Lexer {
 	return chroma.Coalesce(chroma.MustNewLexer(&config, func() chroma.Rules { return rules }).SetRegistry(lexers.GlobalLexerRegistry))
 })
 
+var editorLanguageNames = sync.OnceValue(func() map[string]string {
+	names := make(map[string]string)
+	for _, name := range lexers.Names(false) {
+		names[strings.ToLower(name)] = name
+	}
+	return names
+})
+
+type editorLanguageChoice struct {
+	Value, Label string
+}
+
+func canonicalEditorLanguage(language string) string {
+	return editorLanguageNames()[strings.ToLower(strings.TrimSpace(language))]
+}
+
+func normalizeEditorLanguage(language string) string {
+	language = strings.TrimSpace(language)
+	if language == "plain" {
+		return "plain"
+	}
+	return canonicalEditorLanguage(language)
+}
+
+func editorLanguageChoices(query string) []editorLanguageChoice {
+	query = strings.ToLower(strings.TrimSpace(query))
+	var choices []editorLanguageChoice
+	for _, choice := range []editorLanguageChoice{{Value: "", Label: "自动检测"}, {Value: "plain", Label: "纯文本"}} {
+		if query == "" || strings.Contains(strings.ToLower(choice.Label), query) {
+			choices = append(choices, choice)
+		}
+	}
+	for _, name := range lexers.Names(false) {
+		if query != "" && !strings.Contains(strings.ToLower(name), query) {
+			continue
+		}
+		choices = append(choices, editorLanguageChoice{Value: name, Label: name})
+	}
+	return choices
+}
+
+func editorLexerFor(path, language string) chroma.Lexer {
+	language = strings.TrimSpace(language)
+	if language == "plain" {
+		return nil
+	}
+	if language != "" {
+		name := canonicalEditorLanguage(language)
+		if name == "" {
+			return nil
+		}
+		if strings.EqualFold(name, "Vue") {
+			return editorVueLexer()
+		}
+		lexer := lexers.Get(name)
+		if lexer == nil {
+			return nil
+		}
+		return chroma.Coalesce(lexer)
+	}
+	return editorLexer(path)
+}
+
+func editorIsVueLanguage(path, language string) bool {
+	language = strings.TrimSpace(language)
+	if language == "plain" {
+		return false
+	}
+	if language != "" {
+		return strings.EqualFold(canonicalEditorLanguage(language), "Vue")
+	}
+	return strings.EqualFold(filepath.Ext(path), ".vue")
+}
+
 func editorLexer(path string) chroma.Lexer {
 	name := strings.ToLower(filepath.Base(path))
 	var lexer chroma.Lexer

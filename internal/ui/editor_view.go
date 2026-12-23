@@ -876,6 +876,10 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 			area := palette.area(native.TextAreaBufferBase(c.Key("source"), d.buffer)).Label("文件内容 "+d.path).Font(a.codeFontFamily()).FontSize(13).FixedLineHeight(20).Width(width).Shrink(0).FillHeight().Padding(8, 24, 8, leftPad).NoWrap().TrackLines(&d.lines).TrackScroll(&d.scroll).ReadOnly(d.kind != "file" || d.file.Reason != "")
 			fileMenu := a.fileMenu(d.root, d.path, true, false)
 			area.ContextMenu(func(menu *native.Menu) {
+				if menu.Item("切换语言模式…").Chosen() {
+					d.openLanguagePicker()
+				}
+				menu.Separator()
 				if d.kind == "file" && d.comment == nil && d.anchor != d.caret && menu.Item("对选中代码提问").Chosen() {
 					start, end := min(d.anchor, d.caret), max(d.anchor, d.caret)
 					d.beginLineComment(snap, snap.LineAt(start), snap.LineAt(end-1))
@@ -1149,21 +1153,19 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 			if d.file.BOM {
 				state += " BOM"
 			}
-			if d.saving {
+			if d.convertingEndings {
+				state = "正在转换换行…"
+			} else if d.saving {
 				state = "正在保存…"
 			}
 			native.Text(c, state).FontSize(10).TextColor(t.TextMuted)
-			ending := "LF"
-			if d.file.CRLF {
-				ending = "CRLF"
-			}
-			native.Text(c, ending).FontSize(10).TextColor(t.TextMuted)
+			a.editorLineEndingStatus(c, d, t)
 			native.Spacer(c)
 			line := snap.LineAt(d.caret)
 			start, _ := snap.LineRange(line)
-			lang := strings.TrimPrefix(filepath.Ext(d.path), ".")
 			position := fmt.Sprintf("%d:%d", line+1, d.caret-start+1)
-			native.Text(c, fmt.Sprintf("%s · %d 行", lang, snap.LineCount())).FontSize(10).TextColor(t.TextMuted)
+			a.editorLanguageStatus(c, d, t)
+			native.Text(c, fmt.Sprintf(" · %d 行", snap.LineCount())).FontSize(10).TextColor(t.TextMuted)
 			if d.kind == "file" {
 				button := quietButton(c, "跳转到行").Tooltip("跳转到行（⌃G）").Padding(3, 6)
 				a.focusPressedPane(button)

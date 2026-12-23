@@ -82,6 +82,101 @@ func TestReadRejectsSpecialAndLinksStayReadonly(t *testing.T) {
 		t.Fatal("mixed endings editable")
 	}
 }
+
+func TestConvertMixedLineEndingsPreservesFileAndDetectsConflicts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mixed.txt")
+	before := []byte("\xef\xbb\xbffirst\r\nsecond\nthird\r\n")
+	if err := os.WriteFile(path, before, 0640); err != nil {
+		t.Fatal(err)
+	}
+	base, err := Read(path)
+	if err != nil || !base.Mixed || base.Reason != MixedLineEndingsReadOnly || base.Text != "first\nsecond\nthird\n" {
+		t.Fatal(base, err)
+	}
+	saved, err := ConvertLineEndings(context.Background(), base, false)
+	if err != nil || saved.Mixed || saved.CRLF || saved.Reason != "" {
+		t.Fatal(saved, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != "\xef\xbb\xbffirst\nsecond\nthird\n" {
+		t.Fatal(string(raw), err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0640 {
+		t.Fatal(info, err)
+	}
+	if _, err := ConvertLineEndings(context.Background(), saved, false); err == nil {
+		t.Fatal("already-LF file was rewritten again")
+	}
+
+	if err := os.WriteFile(path, []byte("a\r\nb\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base, err = Read(path)
+	if err != nil || !base.Mixed {
+		t.Fatal(base, err)
+	}
+	os.WriteFile(path, []byte("external\r\nchange\n"), 0600)
+	if _, err := ConvertLineEndings(context.Background(), base, true); !errors.Is(err, ErrConflict) {
+		t.Fatal("external edit escaped conversion conflict", err)
+	}
+	raw, _ = os.ReadFile(path)
+	if string(raw) != "external\r\nchange\n" {
+		t.Fatal("conversion overwrote external edit", string(raw))
+	}
+
+	if err := os.WriteFile(path, []byte("a\r\nb\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base, err = Read(path)
+	if err != nil || !base.Mixed {
+		t.Fatal(base, err)
+	}
+	converted, err := ConvertLineEndings(context.Background(), base, true)
+	if err != nil || converted.Mixed || !converted.CRLF {
+		t.Fatal(converted, err)
+	}
+	raw, _ = os.ReadFile(path)
+	if string(raw) != "a\r\nb\r\n" {
+		t.Fatalf("CRLF conversion produced %q", raw)
+	}
+	if _, err := Save(context.Background(), converted, "edited\nline\n", false); err != nil {
+		t.Fatal("converted file was not editable", err)
+	}
+	raw, _ = os.ReadFile(path)
+	if string(raw) != "edited\r\nline\r\n" {
+		t.Fatalf("save after conversion produced %q", raw)
+	}
+	crlf, err := Read(path)
+	if err != nil || crlf.Mixed || !crlf.CRLF {
+		t.Fatal(crlf, err)
+	}
+	lf, err := ConvertLineEndings(context.Background(), crlf, false)
+	if err != nil || lf.CRLF || lf.Mixed || lf.Reason != "" {
+		t.Fatal(lf, err)
+	}
+	raw, _ = os.ReadFile(path)
+	if string(raw) != "edited\nline\n" {
+		t.Fatalf("CRLF to LF conversion produced %q", raw)
+	}
+	if err := os.WriteFile(path, []byte("plain\nfile\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toCRLF, err := ConvertLineEndings(context.Background(), plain, true)
+	if err != nil || !toCRLF.CRLF || toCRLF.Mixed {
+		t.Fatal(toCRLF, err)
+	}
+	raw, _ = os.ReadFile(path)
+	if string(raw) != "plain\r\nfile\r\n" {
+		t.Fatalf("LF to CRLF conversion produced %q", raw)
+	}
+}
+
 func TestRecoverySurvivesCorruptionAndChecksIdentity(t *testing.T) {
 	dir := t.TempDir()
 	r := Recovery{ID: RecoveryID("/root", "/root/file"), Workspace: "/root", Path: "/root/file", Text: "草稿", Version: 9}

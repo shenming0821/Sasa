@@ -49,6 +49,58 @@ func TestWorktreeCreatePreservesSourceAndUsesSelectedCommit(t *testing.T) {
 	}
 }
 
+func TestWorktreeCreateReusesExistingLocalBranch(t *testing.T) {
+	root, git := actionRepo(t)
+	ctx := context.Background()
+	git("commit", "--allow-empty", "-m", "base")
+	git("branch", "feature/existing")
+	existing := strings.TrimSpace(git("rev-parse", "refs/heads/feature/existing"))
+	git("commit", "--allow-empty", "-m", "newer main")
+	git("tag", "feature/existing")
+	before := git("status", "--porcelain=v1", "-z") + git("diff", "--cached") + git("diff") + git("rev-parse", "HEAD")
+	common := strings.TrimSpace(git("rev-parse", "--absolute-git-dir"))
+	target := WorktreeDirectory(t.TempDir(), common, "reused")
+	result, err := CreateWorktree(ctx, root, "refs/heads/missing", "feature/existing", target)
+	if err != nil || !result.Created || !result.BranchExists || !result.Registered {
+		t.Fatal(result, err)
+	}
+	if branch := strings.TrimSpace(git("branch", "--show-current")); branch != "main" {
+		t.Fatal("source branch changed", branch)
+	}
+	if head := strings.TrimSpace(git("rev-parse", "refs/heads/feature/existing")); head != existing {
+		t.Fatal("reused branch moved", head, existing)
+	}
+	if branch := strings.TrimSpace(git("-C", target, "branch", "--show-current")); branch != "feature/existing" {
+		t.Fatal("target did not check out existing branch", branch)
+	}
+	if head := strings.TrimSpace(git("-C", target, "rev-parse", "HEAD")); head != existing {
+		t.Fatal("target did not preserve branch commit", head)
+	}
+	after := git("status", "--porcelain=v1", "-z") + git("diff", "--cached") + git("diff") + git("rev-parse", "HEAD")
+	if before != after {
+		t.Fatal("source worktree changed")
+	}
+	other := filepath.Join(t.TempDir(), "again")
+	_, err = CreateWorktree(ctx, root, "HEAD", "feature/existing", other)
+	var field *WorktreeFieldError
+	if !errors.As(err, &field) || field.Field != "branch" || !strings.Contains(field.Message, target) {
+		t.Fatal("checked-out branch accepted", err)
+	}
+	if _, err := os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed reuse left target", err)
+	}
+}
+
+func TestWorktreeForBranchFindsCheckedOutBranch(t *testing.T) {
+	root, git := actionRepo(t)
+	git("commit", "--allow-empty", "-m", "base")
+	path, used, err := worktreeForBranch(context.Background(), root, "refs/heads/main")
+	canonical, _ := filepath.EvalSymlinks(root)
+	if err != nil || !used || path != canonical {
+		t.Fatal(path, used, err)
+	}
+}
+
 func TestWorktreeValidationAndSources(t *testing.T) {
 	root, git := actionRepo(t)
 	ctx := context.Background()
@@ -71,7 +123,7 @@ func TestWorktreeValidationAndSources(t *testing.T) {
 			t.Fatal("accepted invalid folder", invalid)
 		}
 	}
-	for _, branch := range []string{"", "main", "HEAD", "bad..branch", "-option", "@{-1}"} {
+	for _, branch := range []string{"", "HEAD", "bad..branch", "-option", "@{-1}"} {
 		_, err := CreateWorktree(ctx, root, "HEAD", branch, filepath.Join(t.TempDir(), "target"))
 		var field *WorktreeFieldError
 		if !errors.As(err, &field) || field.Field != "branch" {

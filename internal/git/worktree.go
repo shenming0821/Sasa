@@ -93,52 +93,110 @@ func WorktreeSources(ctx context.Context, root string) ([]WorktreeSource, string
 	return sources, selected, nil
 }
 
+type worktreePlan struct {
+	commit string
+	ref    string
+	reuse  bool
+}
+
 func ValidateNewWorktree(ctx context.Context, root, base, branch, target string) (string, error) {
+	plan, err := validateWorktree(ctx, root, base, branch, target)
+	return plan.commit, err
+}
+
+func validateWorktree(ctx context.Context, root, base, branch, target string) (worktreePlan, error) {
+	var plan worktreePlan
 	if branch == "" || strings.HasPrefix(branch, "-") {
-		return "", &WorktreeFieldError{"branch", "请输入有效的新分支名"}
+		return plan, &WorktreeFieldError{"branch", "请输入有效的分支名"}
 	}
 	if _, err := worktreeRun(ctx, root, "check-ref-format", "refs/heads/"+branch); err != nil {
-		return "", &WorktreeFieldError{"branch", "分支名称无效：" + err.Error()}
+		return plan, &WorktreeFieldError{"branch", "分支名称无效：" + err.Error()}
 	}
 	if _, err := worktreeRun(ctx, root, "check-ref-format", "--branch", branch); err != nil {
-		return "", &WorktreeFieldError{"branch", "分支名称无效：" + err.Error()}
+		return plan, &WorktreeFieldError{"branch", "分支名称无效：" + err.Error()}
 	}
-	if _, err := worktreeRun(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		return "", &WorktreeFieldError{"branch", "本地分支已存在，请使用新的分支名"}
+	plan.ref = "refs/heads/" + branch
+	if _, err := worktreeRun(ctx, root, "show-ref", "--verify", "--quiet", plan.ref); err == nil {
+		path, used, err := worktreeForBranch(ctx, root, plan.ref)
+		if err != nil {
+			return plan, err
+		}
+		if used {
+			return plan, &WorktreeFieldError{"branch", "本地分支已在工作树中打开：" + path}
+		}
+		plan.reuse = true
 	} else {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return "", fmt.Errorf("检查分支失败：%w", err)
+			return plan, fmt.Errorf("检查分支失败：%w", err)
 		}
 	}
 	if err := ValidateWorktreeFolder(filepath.Base(target)); err != nil {
-		return "", err
+		return plan, err
 	}
 	if _, err := os.Lstat(target); err == nil {
-		return "", &WorktreeFieldError{"folder", "目标路径已存在，请修改文件夹名称"}
+		return plan, &WorktreeFieldError{"folder", "目标路径已存在，请修改文件夹名称"}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", &WorktreeFieldError{"folder", "无法检查目标路径：" + err.Error()}
+		return plan, &WorktreeFieldError{"folder", "无法检查目标路径：" + err.Error()}
+	}
+	if plan.reuse {
+		commit, err := worktreeRun(ctx, root, "rev-parse", "--verify", "--end-of-options", plan.ref+"^{commit}")
+		if err != nil {
+			return plan, &WorktreeFieldError{"branch", "本地分支没有有效提交：" + err.Error()}
+		}
+		plan.commit = strings.TrimSpace(string(commit))
+		return plan, nil
 	}
 	if base != "HEAD" && !strings.HasPrefix(base, "refs/heads/") && !strings.HasPrefix(base, "refs/remotes/") {
-		return "", &WorktreeFieldError{"base", "请选择有效的基础分支"}
+		return plan, &WorktreeFieldError{"base", "请选择有效的基础分支"}
 	}
 	commit, err := worktreeRun(ctx, root, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
 	if err != nil {
-		return "", &WorktreeFieldError{"base", "基础分支已失效或没有提交，请重新选择：" + err.Error()}
+		return plan, &WorktreeFieldError{"base", "基础分支已失效或没有提交，请重新选择：" + err.Error()}
 	}
-	return strings.TrimSpace(string(commit)), nil
+	plan.commit = strings.TrimSpace(string(commit))
+	return plan, nil
+}
+
+func worktreeForBranch(ctx context.Context, root, ref string) (string, bool, error) {
+	listing, err := worktreeRun(ctx, root, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", false, fmt.Errorf("检查分支占用失败：%w", err)
+	}
+	for _, record := range strings.Split(string(listing), "\x00\x00") {
+		var path string
+		used := false
+		for _, field := range strings.Split(record, "\x00") {
+			if rest, ok := strings.CutPrefix(field, "worktree "); ok {
+				path = rest
+			}
+			if field == "branch "+ref {
+				used = true
+			}
+		}
+		if used {
+			return path, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 func CreateWorktree(ctx context.Context, root, base, branch, target string) (WorktreeResult, error) {
 	result := WorktreeResult{Path: target}
-	commit, err := ValidateNewWorktree(ctx, root, base, branch, target)
+	plan, err := validateWorktree(ctx, root, base, branch, target)
 	if err != nil {
 		return result, err
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return result, fmt.Errorf("创建存放目录失败：%w", err)
 	}
-	_, createErr := worktreeRun(ctx, root, "worktree", "add", "-b", branch, "--", target, commit)
+	args := []string{"worktree", "add"}
+	if plan.reuse {
+		args = append(args, "--", target, branch)
+	} else {
+		args = append(args, "-b", branch, "--", target, plan.commit)
+	}
+	_, createErr := worktreeRun(ctx, root, args...)
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	info, statErr := os.Stat(target)

@@ -28,8 +28,9 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 	if d.highlighting {
 		return
 	}
+	language := d.language
 	repair := d.highlightRepair
-	refreshDocument := repair || d.highlightBuffer != buffer || d.highlightVersion != snapshot.Version()
+	refreshDocument := repair || d.highlightBuffer != buffer || d.highlightVersion != snapshot.Version() || d.highlightLanguage != language
 	window := d.highlightWindow
 	if !refreshDocument && !window.active {
 		return
@@ -74,7 +75,7 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 	baseline := d.highlightBaseline
 	a.runHighlightTask(ctx, func() {
 		current := func() bool {
-			return a.files[d.id] == d && d.buffer == buffer && buffer.Version() == snapshot.Version() && d.path == path
+			return a.files[d.id] == d && d.buffer == buffer && buffer.Version() == snapshot.Version() && d.path == path && d.language == language
 		}
 		publishPreview := func(preview, left, right []syntaxToken, previewWindow editorHighlightWindow) {
 			a.update(func() {
@@ -83,6 +84,7 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 					d.gitLeftHighlights, d.gitRightHighlights = left, right
 					d.highlightVersion = snapshot.Version()
 					d.highlightBuffer = buffer
+					d.highlightLanguage = language
 					if isFile {
 						d.highlightPaintSnapshot = snapshot
 					}
@@ -113,6 +115,7 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 				d.highlights = ranges
 				d.highlightVersion = snapshot.Version()
 				d.highlightBuffer = buffer
+				d.highlightLanguage = language
 				if isFile {
 					d.highlightPaintSnapshot = snapshot
 				}
@@ -125,7 +128,7 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 					d.modified = isFile && text != d.savedText
 				}
 				if verify {
-					a.scheduleHighlightVerification(d, buffer, snapshot.Version(), path, height)
+					a.scheduleHighlightVerification(d, buffer, snapshot.Version(), path, language, height)
 				} else if refreshDocument {
 					d.highlightBaseline = exact
 				}
@@ -134,9 +137,9 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 		if ctx.Err() != nil {
 			return
 		}
-		lexer := editorLexer(sourcePath)
+		lexer := editorLexerFor(sourcePath, language)
 		whole := decorate && lexer != nil && !useWindow && snapshot.ByteLen() <= editor.EditBytes
-		if whole && isFile && !repair && baseline.buffer == buffer && baseline.path == path {
+		if whole && isFile && !repair && baseline.buffer == buffer && baseline.path == path && baseline.language == language {
 			text = snapshot.String()
 			if provisional, ok := incrementalEditorHighlight(ctx, lexer, baseline, text); ok {
 				ranges, verify = provisional, baseline.text != text
@@ -174,14 +177,14 @@ func (a *App) requestHighlightAt(d *filePage, height float32) {
 				ranges = nil
 				useWindow = isFile
 			} else if isFile {
-				exact = editorHighlightBaseline{buffer: buffer, path: path, text: text, tokens: ranges}
+				exact = editorHighlightBaseline{buffer: buffer, path: path, language: language, text: text, tokens: ranges}
 			}
 		}
 		if decorate && lexer != nil && useWindow && ctx.Err() == nil {
 			sections := window.vueSections
 			if refreshDocument {
 				sections = nil
-				if strings.EqualFold(filepath.Ext(path), ".vue") {
+				if editorIsVueLanguage(path, language) {
 					sections = indexVueHighlightSections(ctx, text)
 				}
 			}

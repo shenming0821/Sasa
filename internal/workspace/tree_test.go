@@ -231,6 +231,86 @@ func TestContentSearchOptionsAndGlobs(t *testing.T) {
 	}
 }
 
+func TestContentSearchGlobsAcrossBackends(t *testing.T) {
+	for _, backend := range []string{"ripgrep", "walker"} {
+		t.Run(backend, func(t *testing.T) {
+			if backend == "walker" {
+				t.Setenv("PATH", t.TempDir())
+			} else if _, err := exec.LookPath("rg"); err != nil {
+				t.Skip("ripgrep unavailable")
+			}
+			root := t.TempDir()
+			for _, rel := range []string{
+				"workspace/root.go",
+				"deep/workspace/deep.go",
+				"cmd/main.go",
+				"nested/cmd/deep.go",
+				"foo/a.go",
+				"deep/foo/b.go",
+				"workspace/sub/c.go",
+				"中文目录/说明.txt",
+				"deep/中文目录/说明.txt",
+				"other.txt",
+			} {
+				path := filepath.Join(root, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("needle\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			search := func(q ContentQuery) []string {
+				t.Helper()
+				q.Text = "needle"
+				if backend == "ripgrep" {
+					matches, _, ok := searchContentRipgrep(t.Context(), root, q)
+					if !ok {
+						t.Fatal("ripgrep search failed")
+					}
+					var paths []string
+					for _, match := range matches {
+						paths = append(paths, slashRel(root, match.Path))
+					}
+					return paths
+				}
+				result, err := SearchContent(t.Context(), root, q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var paths []string
+				for _, match := range result.Matches {
+					paths = append(paths, slashRel(root, match.Path))
+				}
+				return paths
+			}
+			for _, test := range []struct {
+				name    string
+				include string
+				exclude string
+				want    []string
+			}{
+				{"unanchored path glob", "workspace/*.go", "", []string{"deep/workspace/deep.go", "workspace/root.go"}},
+				{"root anchored path glob", "./workspace/*.go", "", []string{"workspace/root.go"}},
+				{"unanchored folder", "cmd", "", []string{"cmd/main.go", "nested/cmd/deep.go"}},
+				{"wildcard folder", "workspace/*", "", []string{"deep/workspace/deep.go", "workspace/sub/c.go", "workspace/root.go"}},
+				{"brace folders", "{cmd,foo}", "", []string{"cmd/main.go", "deep/foo/b.go", "foo/a.go", "nested/cmd/deep.go"}},
+				{"wildcard name", "foo*", "", []string{"deep/foo/b.go", "foo/a.go"}},
+				{"wildcard directory name", "work*", "", []string{"deep/workspace/deep.go", "workspace/sub/c.go", "workspace/root.go"}},
+				{"chinese include", "中文目录", "", []string{"deep/中文目录/说明.txt", "中文目录/说明.txt"}},
+				{"chinese exclude", "", "中文目录", []string{"cmd/main.go", "deep/foo/b.go", "deep/workspace/deep.go", "foo/a.go", "nested/cmd/deep.go", "workspace/sub/c.go", "workspace/root.go", "other.txt"}},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					got := search(ContentQuery{Include: test.include, Exclude: test.exclude})
+					if !slices.Equal(got, test.want) {
+						t.Fatalf("got %q, want %q", got, test.want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestWholeWordLimitsCountAcceptedMatches(t *testing.T) {
 	for _, backend := range []string{"ripgrep", "walker"} {
 		t.Run(backend, func(t *testing.T) {

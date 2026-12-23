@@ -23,6 +23,7 @@ type editorState struct {
 	fileWorkers, gitWorkers, highlightWorkers chan struct{}
 	fileBackgroundWorkers                     chan struct{}
 	widthWorkers                              chan struct{}
+	convertLineEndingsFile                    func(context.Context, editor.File, bool) (editor.File, error)
 	tabs                                      []storage.Tab
 	folderSelectedTabs                        map[string]string
 	activeTab, activeWorkspace, rightTab      string
@@ -133,10 +134,14 @@ type filePage struct {
 	indentGuides                                                        editorIndentGuides
 	pendingSelection                                                    *[2]int
 	pendingLocation                                                     *fileLocation
+	language, languageQuery                                             string
+	languagePicker, convertingEndings, endingPicker                     bool
+	languageList                                                        native.ListState
 	highlights                                                          []syntaxToken
 	highlightVersion                                                    uint64
 	highlightPaintSnapshot                                              native.TextSnapshot
 	highlightBuffer                                                     *native.TextBuffer
+	highlightLanguage                                                   string
 	highlightBaseline                                                   editorHighlightBaseline
 	highlightVerification                                               context.CancelFunc
 	highlightRepair                                                     bool

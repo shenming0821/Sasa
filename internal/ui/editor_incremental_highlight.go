@@ -13,10 +13,10 @@ import (
 )
 
 type editorHighlightBaseline struct {
-	buffer *native.TextBuffer
-	path   string
-	text   string
-	tokens []syntaxToken
+	buffer         *native.TextBuffer
+	path, language string
+	text           string
+	tokens         []syntaxToken
 }
 
 // Keep existing colors aligned with committed text while the lexer is pending.
@@ -113,7 +113,7 @@ func (d *filePage) cancelEditorHighlight() {
 	d.highlightRepair = false
 }
 
-func (a *App) scheduleHighlightVerification(d *filePage, buffer *native.TextBuffer, version uint64, path string, height float32) {
+func (a *App) scheduleHighlightVerification(d *filePage, buffer *native.TextBuffer, version uint64, path, language string, height float32) {
 	if d.highlightVerification != nil {
 		d.highlightVerification()
 	}
@@ -133,7 +133,7 @@ func (a *App) scheduleHighlightVerification(d *filePage, buffer *native.TextBuff
 				return
 			}
 			d.highlightVerification = nil
-			if a.files[d.id] != d || d.path != path || d.buffer != buffer || buffer.Version() != version {
+			if a.files[d.id] != d || d.path != path || d.language != language || d.buffer != buffer || buffer.Version() != version {
 				return
 			}
 			d.highlightRepair = true

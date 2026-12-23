@@ -166,6 +166,7 @@ type Preferences struct {
 
 type Tab struct {
 	ID, Kind, Workspace, Path, Compare string
+	Language                           string `json:",omitempty"`
 	TerminalEngine                     string
 	SessionID                          int
 	Caret                              int

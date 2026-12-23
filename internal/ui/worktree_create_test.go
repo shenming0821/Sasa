@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -132,12 +133,12 @@ func TestWorktreeCreationMenuFormAndNavigation(t *testing.T) {
 		tester.Type(text)
 		tester.Frame()
 	}
-	typeField("Worktree 新分支名", "feature/login")
+	typeField("Worktree 分支名", "feature/login")
 	if draft.folder != "feature-login" {
 		t.Fatal("folder did not follow branch", draft.folder)
 	}
 	typeField("Worktree 文件夹名称", "自定义 空格")
-	typeField("Worktree 新分支名", "feature/second")
+	typeField("Worktree 分支名", "feature/second")
 	if draft.folder != "自定义 空格" {
 		t.Fatal("custom folder was replaced", draft.folder)
 	}
@@ -146,7 +147,7 @@ func TestWorktreeCreationMenuFormAndNavigation(t *testing.T) {
 	}
 	for _, dark := range []bool{false, true} {
 		tester.SetDark(dark)
-		for _, label := range []string{"Worktree 基础分支", "Worktree 新分支名", "Worktree 文件夹名称", "创建"} {
+		for _, label := range []string{"Worktree 基础分支", "Worktree 分支名", "Worktree 文件夹名称", "创建"} {
 			bounds, ok := tester.Find(label)
 			if !ok || bounds.W <= 0 || bounds.X < 0 || bounds.X+bounds.W > 1000 {
 				t.Fatal("form control outside modal", dark, label, bounds)
@@ -167,6 +168,111 @@ func TestWorktreeCreationMenuFormAndNavigation(t *testing.T) {
 	if err != nil || len(rediscovered.Worktrees) != len(repo.Worktrees)+1 {
 		t.Fatal("new worktree not rediscovered", rediscovered, err)
 	}
+}
+
+func TestWorktreeCreationReusesExistingLocalBranch(t *testing.T) {
+	a, queue, repo := worktreeCreateFixture(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo.Path}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	run("branch", "feature/reuse")
+	head := strings.TrimSpace(string(mustOutput(t, "git", "-C", repo.Path, "rev-parse", "refs/heads/feature/reuse")))
+	a.beginWorktreeCreate(repo)
+	tester := native.NewTester(a.view, 1000, 760)
+	p4Wait(t, tester, queue, func() bool { return !a.worktreeCreate.loading })
+	draft := a.worktreeCreate
+	if err := tester.Click("Worktree 分支名"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Worktree 基础分支"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Type("feature/reuse")
+	tester.Frame()
+	if draft.localBranch() == nil || draft.localBranch().Name != "feature/reuse" {
+		t.Fatal("existing local branch not recognized", draft.branch)
+	}
+	if draft.picker {
+		t.Fatal("base picker stayed open while reusing an existing branch")
+	}
+	if _, found := tester.Find("Worktree 分支提示"); !found {
+		t.Fatal("missing reuse hint")
+	}
+	if err := tester.Click("Worktree 基础分支"); err == nil && draft.picker {
+		t.Fatal("base picker opened while reusing an existing branch")
+	}
+	if err := tester.Click("创建"); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool { return a.worktreeCreate == nil || !draft.busy })
+	if a.worktreeCreate != nil {
+		t.Fatal("reuse creation failed", draft.errors)
+	}
+	if branch := strings.TrimSpace(string(mustOutput(t, "git", "-C", draft.target, "branch", "--show-current"))); branch != "feature/reuse" {
+		t.Fatal("target did not check out reused branch", branch)
+	}
+	if got := strings.TrimSpace(string(mustOutput(t, "git", "-C", draft.target, "rev-parse", "HEAD"))); got != head {
+		t.Fatal("reused branch commit changed", got, head)
+	}
+}
+
+func TestWorktreeCreationKeepsInputAfterOccupiedBranchFailure(t *testing.T) {
+	a, queue, repo := worktreeCreateFixture(t)
+	a.beginWorktreeCreate(repo)
+	tester := native.NewTester(a.view, 1000, 760)
+	p4Wait(t, tester, queue, func() bool { return !a.worktreeCreate.loading })
+	draft := a.worktreeCreate
+	typeField := func(label, text string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Key(native.Cmd, native.KeyA)
+		tester.Type(text)
+		tester.Frame()
+	}
+	typeField("Worktree 分支名", "feature/chat")
+	typeField("Worktree 文件夹名称", "custom")
+	if draft.errors["branch"] != "" || draft.folder != "custom" {
+		t.Fatal("occupied branch was not shown as an input error", draft.errors, draft.folder)
+	}
+	if err := tester.Click("创建"); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool { return !draft.busy })
+	if draft.errors["branch"] == "" || !strings.Contains(draft.errors["branch"], repo.Worktrees[1].Path) {
+		t.Fatal("occupied branch failure lost its worktree path", draft.errors)
+	}
+	if draft.branch != "feature/chat" || draft.folder != "custom" || a.worktreeCreate != draft {
+		t.Fatal("failed creation lost form input", draft.branch, draft.folder, a.worktreeCreate)
+	}
+	typeField("Worktree 分支名", "feature/recovered")
+	if draft.errors["branch"] != "" || draft.folder != "custom" {
+		t.Fatal("editing branch did not recover the form", draft.errors, draft.folder)
+	}
+	if err := tester.Click("创建"); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tester, queue, func() bool { return a.worktreeCreate == nil || !draft.busy })
+	if a.worktreeCreate != nil {
+		t.Fatal("creation did not recover after editing", draft.errors)
+	}
+	if branch := strings.TrimSpace(string(mustOutput(t, "git", "-C", draft.target, "branch", "--show-current"))); branch != "feature/recovered" {
+		t.Fatal("recovered creation checked out the wrong branch", branch)
+	}
+}
+
+func mustOutput(t *testing.T, name string, args ...string) []byte {
+	t.Helper()
+	out, err := exec.Command(name, args...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestWorktreeCreationFolderResetValidationAndBusyClose(t *testing.T) {
