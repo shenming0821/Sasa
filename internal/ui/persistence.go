@@ -38,6 +38,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 		return err
 	}
 	a.store = store
+	a.lastSaved, a.savedSessions = nil, nil
 	a.historyPreview = snapshot.HistoryPreview
 	a.deletedThreads = slices.Clone(snapshot.DeletedThreads)
 	a.defaultAgent = snapshot.DefaultAgent.Normalized()
@@ -232,6 +233,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 }
 
 func (a *App) snapshot() storage.Snapshot {
+	defer a.beginProjectFrame()()
 	result := storage.Snapshot{
 		DeletedThreads:    slices.Clone(a.deletedThreads),
 		LastClaudeModels:  maps.Clone(a.lastModels),
@@ -332,23 +334,45 @@ func (s *session) displayMessages() []*app.Message {
 	return s.projectedMessages
 }
 
+// The store upserts the supplied sessions and writes settings in the same
+// transaction. Compare encoded values because live maps (e.g. folded tools)
+// can be edited in place between saves.
+func (a *App) saveChanges(snapshot storage.Snapshot) error {
+	sessions := snapshot.Sessions
+	snapshot.Sessions = nil
+	settings, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	encoded := make(map[int][]byte, len(sessions))
+	for _, item := range sessions {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		encoded[item.ID] = raw
+		if !bytes.Equal(raw, a.savedSessions[item.ID]) {
+			snapshot.Sessions = append(snapshot.Sessions, item)
+		}
+	}
+	if len(snapshot.Sessions) == 0 && bytes.Equal(settings, a.lastSaved) {
+		return nil
+	}
+	if err := a.store.Save(snapshot); err != nil {
+		return err
+	}
+	a.lastSaved, a.savedSessions = settings, encoded
+	return nil
+}
+
 func (a *App) persist() error {
 	a = a.application()
 	if a.store == nil {
 		return nil
 	}
 	snapshot := a.snapshot()
-	raw, err := json.Marshal(snapshot)
-	if err == nil && bytes.Equal(raw, a.lastSaved) {
-		a.storageError = ""
-		a.savePending = false
-		a.saveDue = time.Time{}
-		return nil
-	}
-	if err == nil {
-		err = a.store.Save(snapshot)
-	}
-	if err != nil {
+	a.viewSaveOnly = false
+	if err := a.saveChanges(snapshot); err != nil {
 		a.storageError = fmt.Sprintf("保存会话失败，退出前请重试：%v", err)
 		a.savePending = true
 		a.saveDue = time.Now().Add(time.Second)
@@ -356,7 +380,7 @@ func (a *App) persist() error {
 	}
 	a.savePending = false
 	a.saveDue = time.Time{}
-	a.storageError, a.lastSaved = "", raw
+	a.storageError = ""
 	a.historyPreview = snapshot.HistoryPreview
 	for i, s := range a.sessions {
 		s.saved = snapshot.Sessions[i]

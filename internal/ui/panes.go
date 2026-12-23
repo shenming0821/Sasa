@@ -20,6 +20,7 @@ type paneState struct {
 	visibleTerms      map[string]bool
 	paneFocusPending  string
 	workspaceAliases  map[string]string
+	unresolvedRoots   map[string]bool
 	paneNativeFocus   string
 	paneTabDragging   bool
 	paneClosing       map[string]bool

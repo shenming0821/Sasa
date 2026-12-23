@@ -88,6 +88,7 @@ type App struct {
 	store              *storage.Store
 	historyPreview     *storage.HistoryPreview
 	lastSaved          []byte
+	savedSessions      map[int][]byte
 	storageError       string
 	historyOpen        bool
 	quitting           bool

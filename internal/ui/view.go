@@ -43,7 +43,8 @@ func readingColumn(c *native.Context, build func()) {
 }
 
 func (a *App) view(c *native.Context) {
-	defer a.scheduleSave()
+	defer a.beginProjectFrame()()
+	defer a.scheduleSnapshot(true)
 	a.applyAppearance(c)
 	defer a.updateTerminalThemes(c)
 	defer a.hideInactiveTerminals()

@@ -8,10 +8,12 @@ import (
 )
 
 type maintenanceState struct {
-	wake        chan struct{}
-	savePending bool
-	saveDue     time.Time
-	trimmedAt   time.Time
+	wake            chan struct{}
+	savePending     bool
+	viewSaveOnly    bool
+	scrollSaveAfter time.Time
+	saveDue         time.Time
+	trimmedAt       time.Time
 }
 
 func (a *App) updateIfChanged(change func() bool) {
@@ -31,15 +33,35 @@ func (a *App) updateIfChanged(change func() bool) {
 }
 
 func (a *App) scheduleSave() {
+	a.scheduleSnapshot(false)
+}
+
+func (a *App) scheduleSnapshot(viewOnly bool) {
 	a = a.application()
 	if a.store != nil && !a.savePending {
 		a.savePending = true
+		a.viewSaveOnly = viewOnly
 		a.saveDue = time.Now().Add(time.Second)
+	} else if !viewOnly {
+		a.viewSaveOnly = false
 	}
 	select {
 	case a.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Let the wheel settle before checkpointing the reading position. Keep a
+// bound for other view edits and honor the original deadline for app updates.
+func (a *App) snapshotDeadline() time.Time {
+	if a.viewSaveOnly && a.scrollSaveAfter.After(a.saveDue) {
+		limit := a.saveDue.Add(4 * time.Second)
+		if a.scrollSaveAfter.Before(limit) {
+			return a.scrollSaveAfter
+		}
+		return limit
+	}
+	return a.saveDue
 }
 
 func (a *App) maintain(now time.Time) time.Duration {
@@ -75,7 +97,7 @@ func (a *App) maintain(now time.Time) time.Duration {
 	a.maintainTitles(now)
 	a.prewarmCompletionSkills()
 	a.prewarmModels()
-	if a.savePending && !now.Before(a.saveDue) {
+	if a.savePending && !now.Before(a.snapshotDeadline()) {
 		a.persist()
 	}
 	if storageError != a.storageError && a.win != nil {
@@ -96,7 +118,7 @@ func (a *App) maintenanceDelay(now time.Time) time.Duration {
 		delay = time.Second
 	}
 	if a.savePending {
-		delay = min(delay, max(100*time.Millisecond, a.saveDue.Sub(now)))
+		delay = min(delay, max(100*time.Millisecond, a.snapshotDeadline().Sub(now)))
 	}
 	if a.quitStopping || a.fileQuitPending || a.fileExitRequested || a.gitQuitPending {
 		delay = min(delay, 250*time.Millisecond)

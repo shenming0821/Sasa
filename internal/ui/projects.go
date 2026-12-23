@@ -128,6 +128,8 @@ func (a *App) refreshProjects() {
 	}
 	a.projectsLoading = true
 	a.projectsRefreshed = time.Now()
+	clear(a.unresolvedRoots)
+	defer a.beginProjectFrame()()
 	revision := a.projectsRevision
 	repos := append([]project.Repository(nil), a.repositories...)
 	hidden := maps.Clone(a.hiddenProjects)
@@ -135,9 +137,13 @@ func (a *App) refreshProjects() {
 	var paths []string
 	seen := make(map[string]bool)
 	for _, s := range a.sessions {
-		if s.State.Cwd != "" && !seen[s.State.Cwd] && !hidden[directoryProjectID(s.State.Cwd)] && a.worktreeFor(s.State.Cwd) == nil {
-			seen[s.State.Cwd] = true
-			paths = append(paths, s.State.Cwd)
+		cwd := s.State.Cwd
+		if cwd == "" || seen[cwd] {
+			continue
+		}
+		seen[cwd] = true
+		if !hidden[directoryProjectID(cwd)] && a.worktreeFor(cwd) == nil {
+			paths = append(paths, cwd)
 		}
 	}
 	go func() {

@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -90,6 +92,39 @@ func TestProjectFrameMatchesUncachedOwnership(t *testing.T) {
 	defer a.beginProjectFrame()()
 	if owner := a.worktreeFor("/missing"); owner == nil || owner.Path != "/" {
 		t.Fatal("next frame did not pick up a repository change")
+	}
+}
+
+func TestFrameSharesMissingWorkspaceLookupsUntilRefresh(t *testing.T) {
+	a := New(nil, "test", "", nil)
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "missing")
+	want := a.workspaceRoot(root)
+	end := a.beginProjectFrame()
+	if got := a.workspaceRoot(alias); got != alias {
+		t.Fatal("lost the original path for an unavailable workspace", got)
+	}
+	frame := a.projectFrame
+	a.snapshot()
+	if a.projectFrame != frame {
+		t.Fatal("nested snapshot discarded the active frame")
+	}
+	end()
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	end = a.beginProjectFrame()
+	if got := a.workspaceRoot(alias); got != alias {
+		t.Fatal("scroll frame probed the missing path again", got)
+	}
+	end()
+	queue := make(chan func(), 1)
+	a.dispatch = func(job func()) { queue <- job }
+	a.refreshProjects()
+	pumpUpdate(t, queue)
+	defer a.beginProjectFrame()()
+	if got := a.workspaceRoot(alias); got != want {
+		t.Fatal("refresh did not pick up the restored workspace", got)
 	}
 }
 

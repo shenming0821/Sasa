@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/agent"
@@ -161,6 +162,7 @@ func (a *App) scrollHistory(event native.InputEvent) bool {
 	if event.Kind != native.InputScroll || event.DY == 0 || event.Mods&native.Shift != 0 {
 		return false
 	}
+	a.application().scrollSaveAfter = time.Now().Add(250 * time.Millisecond)
 	s := a.session
 	if s.history.jumping {
 		s.cancelHistoryLoad()

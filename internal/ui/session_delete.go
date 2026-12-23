@@ -156,7 +156,7 @@ func (a *App) deleteSession(target *session) {
 			}
 		}
 	}
-	a.lastSaved = nil
+	a.lastSaved, a.savedSessions = nil, nil
 	a.persist()
 	if a.canAsync() {
 		a.releaseClosedSession(target, time.Now())

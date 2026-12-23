@@ -6,8 +6,8 @@ import (
 	"github.com/shenming0821/Sasa/internal/project"
 )
 
-// Only live for one sidebar render. History and repository changes are picked
-// up on the next frame without maintaining an application-wide invalidation key.
+// Share ownership lookups across the sidebar, panes and any nested snapshot.
+// Rebuild on the next frame so repository and session changes are visible.
 type projectFrame struct {
 	paths      map[string]*project.Worktree
 	owners     map[string]*project.Worktree
@@ -16,7 +16,9 @@ type projectFrame struct {
 }
 
 func (a *App) beginProjectFrame() func() {
-	previous := a.projectFrame
+	if a.projectFrame != nil {
+		return func() {}
+	}
 	frame := &projectFrame{
 		paths:  make(map[string]*project.Worktree),
 		owners: make(map[string]*project.Worktree),
@@ -31,7 +33,7 @@ func (a *App) beginProjectFrame() func() {
 		}
 	}
 	a.projectFrame = frame
-	return func() { a.projectFrame = previous }
+	return func() { a.projectFrame = nil }
 }
 
 func (frame *projectFrame) worktreeFor(cwd string) *project.Worktree {
@@ -42,13 +44,15 @@ func (frame *projectFrame) worktreeFor(cwd string) *project.Worktree {
 	if cwd != "" {
 		// Discovery/import already canonicalizes worktree paths. Walking parent
 		// directories finds the closest owner without testing every worktree.
-		for path := filepath.Clean(cwd); ; path = filepath.Dir(path) {
+		for path := filepath.Clean(cwd); ; {
 			if owner = frame.paths[path]; owner != nil {
 				break
 			}
-			if parent := filepath.Dir(path); parent == path {
+			parent := filepath.Dir(path)
+			if parent == path {
 				break
 			}
+			path = parent
 		}
 	}
 	frame.owners[cwd] = owner

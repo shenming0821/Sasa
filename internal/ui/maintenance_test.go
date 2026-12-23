@@ -87,3 +87,48 @@ func TestMaintenanceKeepsExitAndEditorChecksResponsive(t *testing.T) {
 		t.Fatalf("pending draft save delayed: %s", delay)
 	}
 }
+
+func TestScrollDefersViewCheckpointButNotAppUpdates(t *testing.T) {
+	a := savingApp(t)
+	a.scheduleSnapshot(true)
+	due := a.saveDue
+	a.scrollSaveAfter = due.Add(200 * time.Millisecond)
+	if delay := a.maintain(due); delay != 200*time.Millisecond || !a.savePending {
+		t.Fatal("view checkpoint interrupted scrolling", delay)
+	}
+	a.scrollSaveAfter = due.Add(time.Minute)
+	if got := a.snapshotDeadline(); got != due.Add(4*time.Second) {
+		t.Fatal("scrolling postponed the checkpoint indefinitely", got)
+	}
+	a.update(func() { a.State.Draft = "draft during scroll" })
+	a.maintain(due)
+	saved, err := a.store.Load()
+	if err != nil || saved.Sessions[0].Draft != "draft during scroll" || a.savePending {
+		t.Fatal("app update missed its original deadline", err)
+	}
+}
+
+func TestSessionDeltaRetriesAfterFailureAndSeesInPlaceEdits(t *testing.T) {
+	a := savingApp(t)
+	first := a.session
+	first.State.ThreadID = "one"
+	a.newSession("/second")
+	a.State.ThreadID = "two"
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	original := a.savedSessions[first.id]
+	first.saved.Expanded["group"] = true
+	a.State.ThreadID = "one"
+	if err := a.persist(); err == nil || !bytes.Equal(original, a.savedSessions[first.id]) {
+		t.Fatal("failed transaction advanced the session cache")
+	}
+	a.State.ThreadID = "two"
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := a.store.Load()
+	if err != nil || len(saved.Sessions) != 2 || !saved.Sessions[0].Expanded["group"] || saved.Sessions[1].ThreadID != "two" {
+		t.Fatal("retry lost the edited session or its unchanged neighbor", err)
+	}
+}

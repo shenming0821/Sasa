@@ -184,10 +184,21 @@ func (a *App) workspaceRoot(cwd string) string {
 	if root := a.workspaceAliases[cwd]; root != "" {
 		return root
 	}
-	resolved, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
+	// Closed worktrees can leave tabs and sessions pointing at missing
+	// directories. Retry on project refresh or an explicit lookup outside
+	// rendering, instead of walking the filesystem on every scroll frame.
+	if a.projectFrame != nil && a.unresolvedRoots[cwd] {
 		return cwd
 	}
+	resolved, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		if a.unresolvedRoots == nil {
+			a.unresolvedRoots = make(map[string]bool)
+		}
+		a.unresolvedRoots[cwd] = true
+		return cwd
+	}
+	delete(a.unresolvedRoots, cwd)
 	if a.workspaceAliases == nil {
 		a.workspaceAliases = map[string]string{}
 	}
@@ -959,7 +970,7 @@ func (a *App) startWatcher(w *workspacePage) {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	_ = watcher.Add(w.root)
-	packedRefs := filepath.Join(a.branchMetadataDir(w.root), "packed-refs")
+	common := a.branchMetadataDir(w.root)
 	a.runGitTaskContext(ctx, func() {
 		if ctx.Err() != nil {
 			return
@@ -986,9 +997,7 @@ func (a *App) startWatcher(w *workspacePage) {
 				if !ok {
 					return
 				}
-				// macOS can report an attribute change when Git reads packed-refs.
-				// Invalidating on that read would keep restarting the same catalog load.
-				if ev.Op == fsnotify.Chmod && ev.Name == packedRefs {
+				if gitReadNotification(common, ev) {
 					continue
 				}
 				if len(pending) < 4096 {

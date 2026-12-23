@@ -91,6 +91,7 @@ func (a *App) refreshBranchCatalog(root string) {
 	}
 	entry.loading, entry.dirty = true, false
 	version := entry.version
+	previous, loaded := entry.branches, entry.loaded
 	read := a.readBranches
 	if read == nil {
 		read = gitview.RepositoryBranches
@@ -99,9 +100,12 @@ func (a *App) refreshBranchCatalog(root string) {
 		ctx, cancel := a.projectContext(10 * time.Second)
 		defer cancel()
 		branches, err := read(ctx, root)
+		// Catalogs are replaced as a whole. A metadata notification can
+		// leave every branch unchanged, even in a very large repository.
+		changed := err == nil && (!loaded || !slices.Equal(previous, branches))
 		var defaults gitBranchDefaults
 		var sources []gitview.WorktreeSource
-		if err == nil {
+		if changed {
 			defaults = prepareGitBranchDefaults(branches)
 			sources = make([]gitview.WorktreeSource, 0, len(branches))
 			for _, branch := range branches {
@@ -112,7 +116,7 @@ func (a *App) refreshBranchCatalog(root string) {
 				sources = append(sources, gitview.WorktreeSource{Ref: branch.Ref, Label: label})
 			}
 		}
-		a.update(func() {
+		a.updateView(func() {
 			entry.loading = false
 			if a.branchCatalog(root) != entry {
 				a.refreshBranchCatalog(root)
@@ -123,7 +127,7 @@ func (a *App) refreshBranchCatalog(root string) {
 				return
 			}
 			entry.checked, entry.err = time.Now(), err
-			if err == nil {
+			if changed {
 				entry.defaults = defaults
 				if !entry.loaded || !slices.Equal(entry.sources, sources) {
 					entry.sources = sources

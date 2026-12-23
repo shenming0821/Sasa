@@ -8,10 +8,30 @@ import (
 	"time"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/fsnotify/fsnotify"
 	"github.com/shenming0821/Sasa/internal/editor"
 	gitview "github.com/shenming0821/Sasa/internal/git"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
+
+func TestGitReadNotificationsExcludeOnlyMetadataAttributeChanges(t *testing.T) {
+	common := "/repo/.git"
+	for _, path := range []string{"/repo/.git/index", "/repo/.git/worktrees/feature/index", "/repo/.git/packed-refs"} {
+		if !gitReadNotification(common, fsnotify.Event{Name: path, Op: fsnotify.Chmod}) {
+			t.Fatal("Git read triggered another refresh", path)
+		}
+		for _, op := range []fsnotify.Op{fsnotify.Write | fsnotify.Chmod, fsnotify.Create, fsnotify.Rename, fsnotify.Remove} {
+			if gitReadNotification(common, fsnotify.Event{Name: path, Op: op}) {
+				t.Fatal("ignored a real metadata change", path, op)
+			}
+		}
+	}
+	for _, path := range []string{"/repo/index", "/repo/packed-refs", "/repo/.git/refs/heads/index", "/repo/.git/worktrees/feature/HEAD"} {
+		if gitReadNotification(common, fsnotify.Event{Name: path, Op: fsnotify.Chmod}) {
+			t.Fatal("ignored an unrelated attribute change", path)
+		}
+	}
+}
 
 func TestWorkspaceBatchChecksOnlyAffectedFilesAndKeepsFollowup(t *testing.T) {
 	application := New(stubBackend{}, "test", t.TempDir(), nil)

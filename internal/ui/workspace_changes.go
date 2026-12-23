@@ -5,8 +5,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/shenming0821/Sasa/internal/workspace"
 )
+
+// macOS can report attribute changes when Git reads its index or packed
+// refs. Refreshing on those reads starts another read on every watcher tick.
+func gitReadNotification(common string, event fsnotify.Event) bool {
+	if event.Op != fsnotify.Chmod {
+		return false
+	}
+	dir := filepath.Dir(event.Name)
+	switch filepath.Base(event.Name) {
+	case "packed-refs":
+		return dir == common
+	case "index":
+		return dir == common || filepath.Dir(dir) == filepath.Join(common, "worktrees")
+	}
+	return false
+}
 
 func workspacePathChanged(paths map[string]bool, path string) bool {
 	if paths[""] || paths[path] {
