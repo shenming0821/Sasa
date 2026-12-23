@@ -15,6 +15,7 @@ import (
 const MaxMessageBytes = MaxDisplayBytes - 1024
 
 type Message struct {
+	AgentSource       bool
 	ContextCompaction bool
 	NativeID          string
 	SentAt            time.Time

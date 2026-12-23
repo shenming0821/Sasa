@@ -22,6 +22,10 @@ import (
 // Only application-owned metadata belongs here. Messages and credentials stay
 // with Codex; pending protocol requests and secret form answers are never saved.
 type Session struct {
+	PeerID              string                    `json:",omitempty"`
+	PeerTurns           map[string]string         `json:",omitempty"`
+	Alias               string                    `json:",omitempty"`
+	Side                bool                      `json:",omitempty"`
 	PendingInputs       []PendingInput            `json:",omitempty"`
 	EditDraft           *MessageEdit              `json:",omitempty"`
 	ReplacedThreads     []string                  `json:",omitempty"`
@@ -82,6 +86,8 @@ type MessageEdit struct {
 }
 
 type Snapshot struct {
+	SelectedPeers      map[string]string `json:",omitempty"`
+	PeerDefaults       map[string]string `json:",omitempty"`
 	WorkspaceLayouts   map[string]WorkspaceLayout
 	DeletedThreads     []DeletedThread
 	LastClaudeModels   map[string]string
@@ -129,8 +135,9 @@ type PaneNode struct {
 }
 
 type TabSplit struct {
-	Ratio float32
-	Right *PaneNode
+	Ratio     float32
+	Right     *PaneNode
+	Collapsed bool `json:",omitempty"`
 }
 
 type DeletedThread struct {

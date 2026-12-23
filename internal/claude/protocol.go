@@ -16,6 +16,7 @@ import (
 
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/attachment"
+	"github.com/shenming0821/Sasa/internal/peer"
 	process "github.com/shenming0821/Sasa/internal/runtime"
 )
 
@@ -34,6 +35,10 @@ type permission struct {
 }
 
 type execution struct {
+	restricted            bool
+	promptID              string
+	promptText            string
+	notes                 string
 	client                *Client
 	session               *session
 	identity              agent.TurnIdentity
@@ -228,10 +233,11 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 		return nil, nil, err
 	}
 	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
-	if identity.ID != "" {
+	warm := identity.ID == "" && s.ID != "" && peer.Link(ctx) != nil
+	if identity.ID != "" || warm {
 		if s.ResumeSource != "" {
 			args = append(args, "--resume", s.ResumeSource, "--resume-session-at", s.ResumeAt, "--fork-session", "--session-id", s.ID)
-		} else if len(s.Turns) > 1 {
+		} else if len(s.Turns) > 1 || warm && len(s.Turns) > 0 {
 			args = append(args, "--resume", s.ID)
 		} else {
 			args = append(args, "--session-id", s.ID)
@@ -269,6 +275,8 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	run.controls = &agent.RequestTable[controlReply]{}
 	run.turnDone = make(chan struct{})
 	run.connection = &sessionProcess{next: make(chan nextExecution), model: model, effort: effort, config: c.processConfiguration(s.Cwd)}
+	run.connection.link = peer.Link(ctx)
+	run.restricted = peer.Restricted(ctx)
 	run.diagnostics = diagnostics
 	if identity.ID != "" {
 		s.run = run
@@ -276,7 +284,14 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	c.executions[run] = true
 	c.mu.Unlock()
 	go run.read()
-	raw, err := run.control(ctx, map[string]any{"subtype": "initialize", "hooks": nil})
+	var hooks any
+	if run.connection.link != nil {
+		hooks = map[string]any{}
+		for _, event := range []string{"UserPromptSubmit", "PreToolUse"} {
+			hooks.(map[string]any)[event] = []any{map[string]any{"matcher": "", "hookCallbackIds": []string{"sasa-peer"}}}
+		}
+	}
+	raw, err := run.control(ctx, map[string]any{"subtype": "initialize", "hooks": hooks})
 	if err != nil {
 		run.stopProcess()
 		if hint := diagnostics.hint(); hint != "" {
@@ -290,6 +305,12 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	if json.Unmarshal(raw, &settings) != nil || strings.TrimSpace(settings.Mode) == "" {
 		run.stopProcess()
 		return nil, nil, fmt.Errorf("Claude 未确认实际权限模式，未发送任务")
+	}
+	if run.connection.link != nil {
+		if err := run.attachPeer(ctx, raw); err != nil {
+			run.stopProcess()
+			return nil, nil, err
+		}
 	}
 	c.mu.Lock()
 	run.connection.permissionMode = settings.Mode
@@ -451,6 +472,9 @@ reading:
 				continue
 			}
 			if message.Type == "control_request" {
+				if r.peerHook(message) {
+					continue
+				}
 				r.permissionRequest(message, input.size)
 				continue
 			}
@@ -537,6 +561,12 @@ reading:
 	r.client.mu.Lock()
 	if r.session.idle == r {
 		r.session.idle = nil
+		if link := r.connection.link; link.Valid() {
+			link.Ready.Store(false)
+			raw, _ := json.Marshal(map[string]any{"threadId": r.session.ID})
+			key := agent.SessionKey{Agent: agent.Claude, Runtime: r.client.home, SessionID: r.session.ID}
+			r.client.queue.push(agent.Event{Session: key, Method: "sasa/peerOffline", Params: raw})
+		}
 		if r.idleTimer != nil {
 			r.idleTimer.Stop()
 		}
@@ -600,6 +630,10 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		return turn, fmt.Errorf("Claude 旧任务尚待核验，不能重复发送")
 	}
 	if idle := s.idle; idle != nil && idle.connection.backgroundRuns.Load() > 0 {
+		if peer.Restricted(ctx) || idle.connection.link != peer.Link(ctx) {
+			c.mu.Unlock()
+			return turn, fmt.Errorf("Claude 后台任务仍在运行，无法隔离当前请求")
+		}
 		connection := idle.connection
 		if model != "" && model != connection.model || effort != connection.effort ||
 			connection.config != c.processConfiguration(s.Cwd) {
@@ -668,7 +702,7 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	}
 	var run *execution
 	if idle != nil {
-		if idle.connection.model == model && idle.connection.effort == effort && idle.connection.config == c.processConfiguration(s.Cwd) {
+		if idle.connection.model == model && idle.connection.effort == effort && idle.connection.config == c.processConfiguration(s.Cwd) && idle.connection.link == peer.Link(ctx) {
 			run, err = idle.continueWith(ctx, identity)
 		} else {
 			idle.stopProcess()
@@ -678,6 +712,9 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		run, _, err = c.spawn(ctx, s, identity, model, effort)
 	}
 	if err == nil {
+		if peer.Restricted(ctx) {
+			mode = agent.ModePlan
+		}
 		err = run.setMode(ctx, mode)
 		if err != nil {
 			run.stopProcess()
@@ -706,6 +743,8 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	run.localCommand = strings.HasPrefix(strings.TrimSpace(text), "/")
 	run.compactRequested = compactRequested
 	run.userAttempted = true
+	run.promptText = text
+	run.notes = peer.Notes(ctx)
 	run.mu.Unlock()
 	if compactRequested {
 		run.item("item/started", map[string]any{"id": "compact-" + string(identity.ID), "type": "contextCompaction"})

@@ -421,6 +421,8 @@ func (a *App) composer(c *native.Context) {
 		}
 		composer.OnPaste(a.panePaste(func(_ string) bool { return a.pasteImages() }))
 		composing := composer.Composing()
+		a.peer.composing = composing
+		a.peer.focused = box.FocusWithin()
 		// Element handles are valid during build; key callbacks use the captured caret.
 		anchor, caret := composer.TextAnchorCaret()
 		query, show := queryCompletion(a.State.Draft, anchor, caret, a.kind)
@@ -529,7 +531,7 @@ func (a *App) lastSentPrompt() string {
 	// Read the live conversation head even while the user is viewing an older page.
 	for i := len(a.State.Messages) - 1; i >= 0; i-- {
 		message := a.State.Messages[i]
-		if message.Role != "user" || strings.TrimSpace(message.Text) == "" {
+		if message.Role != "user" || a.agentMessage(message) || strings.TrimSpace(message.Text) == "" {
 			continue
 		}
 		switch message.Delivery {

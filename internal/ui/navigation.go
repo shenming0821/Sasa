@@ -191,11 +191,18 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 					tc := c.Key(tab.ID)
 					row := native.Row(tc).Width(168).FillHeight().Padding(0, 4, 0, 0).AlignItems(native.Center)
 					focused := a.paneIsFocused()
-					if focused && tab.ID == a.activeTab {
-						row.Background(t.Background)
+					side := target != nil && target.saved.Side
+					if side && scroll.Bounds().W >= 412 {
+						row.Width(206)
 					}
-					if focused && tab.ID == a.activeTab {
-						if a.tabsSelected != a.activeTab {
+					if (focused || side) && tab.ID == a.activeTab {
+						row.Background(t.Background)
+						if side && a.renderingPane != nil {
+							if a.revealSide[a.renderingPane.ID] != tab.ID {
+								row.ScrollIntoView()
+								a.revealSide[a.renderingPane.ID] = tab.ID
+							}
+						} else if a.tabsSelected != a.activeTab {
 							row.ScrollIntoView()
 						}
 					}
@@ -206,6 +213,9 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 						if tab.Kind == "session" {
 							label = fmt.Sprintf("会话标签 %d", tab.SessionID)
 							closeLabel = fmt.Sprintf("关闭会话标签 %d", tab.SessionID)
+							if target.saved.Side {
+								label, closeLabel = target.saved.Alias, "关闭智能体 "+target.saved.Alias
+							}
 						} else if tab.Kind == "terminal" {
 							label = "终端标签 " + tab.ID
 							closeLabel = "关闭终端标签 " + tab.ID
@@ -255,6 +265,10 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 										glyph = gitIcon
 									}
 									native.Icon(tc, glyph).Size(12, 12).TextColor(t.TextMuted)
+								}
+								if target != nil && target.saved.Side {
+									a.peerTabLabel(tc, target)
+									return
 								}
 								title := native.Text(tc, a.tabTitle(tab)).FontSize(12).TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
 								if d := a.files[tab.ID]; d != nil && d.preview {
@@ -315,8 +329,13 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 				}
 			})
 		})
-		a.agentSessionButtons(c)
+		if a.renderingPane == nil || !a.rightSplitPane(a.renderingPane) || !a.paneHasSide(a.renderingPane) {
+			a.agentSessionButtons(c)
+		}
 		if pane := a.renderingPane; pane != nil {
+			if a.activeWorkspace != "" && a.endpoint != nil {
+				a.peerSplitButton(c.Key("peer-split"), pane)
+			}
 			button := quietIconButton(c, "面板操作").Size(28, 28).Tooltip("分屏与面板操作")
 			button.Children(func() { native.Icon(c, paneMenuIcon).Size(16, 16) })
 			button.Menu(a.paneMenu(a.activeWorkspace, pane))

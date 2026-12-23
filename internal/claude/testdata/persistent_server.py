@@ -56,6 +56,10 @@ for line in sys.stdin:
     value = json.loads(line)
     if value["type"] == "control_request":
         subtype = value["request"]["subtype"]
+        if subtype == "mcp_set_servers":
+            emit({"type": "control_response", "response": {"subtype": "success", "request_id": value["request_id"],
+                  "response": {"added": ["sasa"], "errors": {}}}})
+            continue
         if subtype == "set_permission_mode":
             target = value["request"]["mode"]
             if Path("reject-plan-mode").exists():
@@ -65,7 +69,7 @@ for line in sys.stdin:
             with open("mode-controls", "a") as file:
                 file.write(target + "\n")
         emit({"type": "control_response", "response": {"subtype": "success", "request_id": value["request_id"],
-              "response": {"current_permission_mode": permission_mode}}})
+              "response": {"current_permission_mode": permission_mode, "hooks_applied": bool(value["request"].get("hooks"))}}})
         if subtype == "interrupt":
             complete("aborted_streaming")
     elif value["type"] == "user":
@@ -76,7 +80,16 @@ for line in sys.stdin:
         with open("turn-pids", "a") as file:
             file.write(str(os.getpid()) + "\n")
         record({"type": "user", "uuid": user_id, "message": {"content": prompt}})
-        if prompt in ("permission", "question", "plan-exit"):
+        if prompt == "restricted-hook":
+            for tool in ["Write", "Bash", "mcp__other__side_effect", "Agent", "Read"]:
+                emit({"type": "control_request", "request_id": tool, "request": {
+                    "subtype": "hook_callback", "callback_id": "sasa-peer", "input": {
+                    "hook_event_name": "PreToolUse", "tool_name": tool, "session_id": session_id}}})
+                output = json.loads(next(sys.stdin))["response"]["response"].get("hookSpecificOutput", {})
+                if (output.get("permissionDecision") == "deny") != (tool != "Read"):
+                    raise RuntimeError(tool)
+            complete()
+        elif prompt in ("permission", "question", "plan-exit"):
             tool = {"permission": "Bash", "question": "AskUserQuestion", "plan-exit": "ExitPlanMode"}[prompt]
             arguments = {"command": "printf fixture"} if prompt == "permission" else {"questions": [
                 {"question": "Choose", "header": "Target", "options": [{"label": "One"}]}]}

@@ -17,6 +17,14 @@ func (a *App) readingSession(s *session) bool {
 	if root.settingsOpen || root.viewerOpen || !s.loaded || s.recovering || s.historyLoading || s.history.messages != nil {
 		return false
 	}
+	if s.saved.Side {
+		for _, pane := range visiblePaneLeaves(root.layouts[root.activeWorkspace].Root) {
+			if pane.Active == sessionTabID(s.id) {
+				return root.mainWindowFocused() && root.mailbox != s && root.aliasTarget != s && (root.setupKind == "" || root.setupPane != pane.ID)
+			}
+		}
+		return false
+	}
 	if root.activeTab != sessionTabID(s.id) || !root.sessionViewActive() {
 		return false
 	}

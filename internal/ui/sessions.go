@@ -15,6 +15,7 @@ import (
 // A session owns both its protocol projection and its reading/interaction state.
 // Switching the selected session never changes the owner of a pending callback.
 type session struct {
+	peer                peerSession
 	expandedCodeComment int
 	titleActivity       time.Time
 	titlePending        bool
@@ -150,6 +151,10 @@ func (a *App) newSessionForAgent(cwd string, kind agent.AgentKind, runtime strin
 }
 
 func (a *App) selectSession(s *session) {
+	a.selectSessionTab(s, true)
+}
+
+func (a *App) selectSessionTab(s *session, explicit bool) {
 	s.open = true
 	s.stopOnClose = false
 	a.session = s
@@ -161,6 +166,15 @@ func (a *App) selectSession(s *session) {
 	a.rememberFolderTab()
 	a.compactSidebar = false
 	s.detailsOpen = false
+	if s.saved.Side {
+		a.selectedPeers[a.activeWorkspace] = s.saved.PeerID
+		if s.peer.dormant {
+			if explicit {
+				a.resumeSide(s)
+			}
+			return
+		}
+	}
 	if !s.loaded && !s.releasing && (a.win != nil || a.dispatch != nil) {
 		a.recoverSession(s)
 	}
@@ -194,6 +208,21 @@ func (a *App) clearConversation() {
 	}
 	fresh.State.Agent = previous.kind
 	fresh.completion.focus = true
+	root.disconnectPeer(previous, "conversation_replaced")
+	if previous.saved.Side {
+		fresh.saved.Side, fresh.open = true, true
+		fresh.saved.Alias, previous.saved.Alias = previous.saved.Alias, ""
+		previous.saved.Side = false
+		root.sessions = append(root.sessions, fresh)
+		if pane := root.sessionPane(previous); pane != nil {
+			root.mountSide(pane, fresh)
+		}
+		root.selectSession(fresh)
+		root.closeSession(previous)
+		root.startSide(fresh)
+		_ = root.persist()
+		return
+	}
 	root.sessions = append(root.sessions, fresh)
 	root.selectSession(fresh)
 	root.closeSession(previous)
@@ -201,6 +230,10 @@ func (a *App) clearConversation() {
 }
 
 func (a *App) newConversation() {
+	if a.saved.Side {
+		a.clearConversation()
+		return
+	}
 	if !a.canSend() || !a.canSubmitTask() || len(a.pendingInputs) > 0 {
 		return
 	}
@@ -236,6 +269,22 @@ func (a *App) closeSessionTab(s *session) {
 	if !s.open {
 		return
 	}
+	a.application().disconnectPeer(s, "closed")
+	if a.aliasTarget == s {
+		a.aliasTarget = nil
+	}
+	if a.grantTarget == s {
+		a.grantTarget = nil
+	}
+	if a.mailbox == s {
+		a.mailbox = nil
+	}
+	if s.saved.Side {
+		s.saved.Side, s.peer.dormant = false, false
+		if root := a.workspaceRoot(s.State.Cwd); a.selectedPeers[root] == s.saved.PeerID {
+			delete(a.selectedPeers, root)
+		}
+	}
 	id := sessionTabID(s.id)
 	a.removeWorkspaceTab(id)
 	s.resetConversationIndex()
@@ -247,7 +296,7 @@ func (a *App) recoverSelectedSession() {
 	layout := a.layoutFor(a.activeWorkspace)
 	for _, pane := range visiblePaneLeaves(layout.Root) {
 		for _, target := range a.sessions {
-			if pane.Active == sessionTabID(target.id) && target.open && !target.loaded && !target.recovering && !target.releasing {
+			if pane.Active == sessionTabID(target.id) && target.open && !target.peer.dormant && !target.loaded && !target.recovering && !target.releasing {
 				a.recoverSession(target)
 			}
 		}

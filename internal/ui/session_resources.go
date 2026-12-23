@@ -17,7 +17,7 @@ func (s *session) canReleaseRuntime() bool {
 
 func (s *session) runtimeReleaseSafe() bool {
 	if !s.loaded || s.releasing || s.editPreparing || s.editSending ||
-		s.State.ThreadID == "" || s.State.TurnID == "" || s.State.Busy || s.State.Disconnected ||
+		s.State.ThreadID == "" || s.State.TurnID == "" && s.saved.PeerID == "" || s.State.Busy || s.State.Disconnected ||
 		s.recovering || s.recoveryBlocked || s.historyLoading || s.forking ||
 		s.forkUncertain || s.reviewRequired || s.writerOccupied || s.imagesImporting ||
 		s.submitCancel != nil || s.followupSending || s.snapshotPending || s.State.Incomplete || s.State.NeedsSnapshot ||
@@ -34,7 +34,7 @@ func (s *session) runtimeReleaseSafe() bool {
 }
 
 func (s *session) canReleaseOpenRuntime() bool {
-	return s.open && s.kind.Normalized() == agent.Codex &&
+	return s.open && !s.saved.Side && s.peer.outstanding == 0 && len(s.peer.queue) == 0 && s.kind.Normalized() == agent.Codex &&
 		s.releasedThread != s.State.ThreadID && s.State.PendingSubmission() == nil &&
 		s.runtimeReleaseSafe()
 }
@@ -118,6 +118,7 @@ func (a *App) releaseSessionRuntime(s *session, now time.Time) {
 			// An uncertain response can mean unsubscribe succeeded. Require a
 			// fresh resume before sending; retain the existing display and draft.
 			s.releasedThread = threadID
+			a.disconnectPeer(s, "released")
 			if wasOpen && s.open {
 				bound.drainInputs()
 				return

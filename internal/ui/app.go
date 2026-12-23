@@ -17,6 +17,7 @@ import (
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/attachment"
+	"github.com/shenming0821/Sasa/internal/peer"
 	"github.com/shenming0821/Sasa/internal/power"
 	"github.com/shenming0821/Sasa/internal/project"
 	"github.com/shenming0821/Sasa/internal/storage"
@@ -25,6 +26,7 @@ import (
 type Backend = agent.Backend
 
 type App struct {
+	peerState
 	publicUpdateState
 	paneState
 	taskErrorState
@@ -122,6 +124,7 @@ func New(backend Backend, version, cwd string, startupErr error) *App {
 		quitApp:          mygo.App.Quit, quitPrompt: mygo.Dialog.Message, sidebarWidth: 240,
 	}
 	a.preferences = defaultPreferences()
+	a.initPeerMaps()
 	a.rightTab = "history"
 	a.newSession(cwd)
 	// MyGo measures proportional digits but renders tabular list markers.
@@ -167,6 +170,13 @@ func (a *App) Run() (runErr error) {
 	stopStartup := func() {}
 	defer func() { stopStartup() }()
 	defer close(a.shutdown)
+	if err := a.startPeers(); err != nil {
+		return fmt.Errorf("智能体服务启动失败：%w", err)
+	}
+	if a.endpoint != nil {
+		defer a.ledger.Close()
+		defer a.endpoint.Close()
+	}
 	defer a.closeWorkspaceResources()
 	a.updateContext, a.cancelUpdate = context.WithCancel(context.Background())
 	defer func() {
@@ -351,7 +361,24 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		}
 	}
 	options = a.supportedTurnOptions(options)
+	root := a.application()
+	link := root.ensurePeer(a.session)
+	automatic := a.peer.sending
+	a.peer.callerTurn = ""
+	job := a.peer.active
+	restricted := automatic && (job == nil || !job.authorized)
+	notes, batch := a.session.peerMessages(true, !automatic)
+	if automatic && job == nil {
+		_, batch = a.session.peerMessages(false, true)
+		notes = ""
+	}
+	if !automatic && link != nil {
+		a.beginHumanBudget()
+	}
 	skills := a.draftSkills(text)
+	if automatic {
+		skills = nil
+	}
 	if edited {
 		chosen := make(map[string]agent.Skill)
 		for _, skill := range skills {
@@ -369,6 +396,10 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	a.State.DraftImages = images
 	a.titleConversationChanged(time.Now())
 	a.State.BeginMessage(text, messageID)
+	if automatic {
+		a.State.Messages[len(a.State.Messages)-1].AgentSource = true
+		a.State.Draft, a.State.DraftImages = draft, draftImages
+	}
 	a.idleReleaseAt = time.Time{}
 	resume := a.State.ThreadID != "" && a.releasedThread == a.State.ThreadID
 	if resume {
@@ -390,7 +421,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		a.abortBeforeTurn(text, err)
 		return
 	}
-	if !edited {
+	if !edited && !automatic {
 		a.editScrollHold = 0
 		a.list.FollowEnd = true
 		a.scrollToLatest()
@@ -398,6 +429,13 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	sequence, cwd, threadID := a.State.Sequence, a.State.Cwd, a.State.ThreadID
 	models := a.models
 	ctx, cancel := agent.RequestContext()
+	ctx = peer.WithConnection(ctx, link)
+	if notes != "" {
+		ctx = peer.WithNotes(ctx, notes)
+	}
+	if restricted {
+		ctx = peer.ReadOnly(ctx)
+	}
 	a.submitCancel = cancel
 	a.submitStop = false
 	go func() {
@@ -425,7 +463,10 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 							a.State.Error, a.State.Phase = "", "已取消"
 						}
 						a.editSendFailed()
-						if !edited && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+						if job != nil && job == a.peer.active {
+							root.finishPeer(job, "failed", "model_unavailable", "")
+						}
+						if !automatic && !edited && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 							a.State.Draft = text
 						}
 						a.restoreSubmittedImages(text)
@@ -498,6 +539,13 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		a.update(func() {
 			if a.State.Sequence == sequence {
 				a.submitCancel = nil
+				root.deliveredPeer(a.session, batch)
+				if link.Valid() && a.peer.link == link {
+					a.peer.callerTurn = turn.ID
+				}
+				if job != nil && job == a.peer.active {
+					root.bindPeerTurn(job, turn.ID)
+				}
 				if edited && a.edit != nil {
 					a.edit.SubmittedTurnID = turn.ID
 					if a.kind.Normalized() == agent.Claude {
@@ -528,7 +576,9 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 						}
 					}
 				}
+				root.settlePeer(a.session)
 				a.drainInputs()
+				root.drainPeer(a.session)
 			}
 		})
 	}()
@@ -541,7 +591,7 @@ func (a *App) abortBeforeTurn(text string, err error) {
 	a.State.RejectSubmission()
 	a.State.Error, a.State.Phase = "会话状态未能保存，本次未发送："+err.Error(), "未发送"
 	a.editSendFailed()
-	if !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !a.lastAgentSubmission() && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
@@ -580,7 +630,17 @@ func (a *App) applySubmissionFailure(sequence int, text string, err error, turnS
 		a.State.Disconnected = true
 	}
 	a.editSendFailed()
-	if !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if a.State.Disconnected {
+		a.application().disconnectPeer(a.session, "unproven")
+		a.peer.dormant = a.saved.Side
+	} else if j := a.peer.active; j != nil {
+		a.application().finishPeer(j, "failed", "send_rejected", "")
+		a.peer.paused = len(a.peer.queue) > 0
+	} else if a.lastAgentSubmission() {
+		a.peer.notices = slices.DeleteFunc(a.peer.notices, func(m peer.Message) bool { return m.Kind != "note" })
+		a.pinPeer()
+	}
+	if !a.lastAgentSubmission() && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
@@ -592,6 +652,19 @@ func (a *App) stop() {
 		return
 	}
 	a.State.BeginStop()
+	a.peer.callerTurn = ""
+	a.peer.notices = slices.DeleteFunc(a.peer.notices, func(m peer.Message) bool { return m.Kind != "note" })
+	for _, job := range a.application().pending {
+		if job.from == a.session {
+			job.wake("caller_stopped")
+		}
+	}
+	if a.peer.budget != nil {
+		a.peer.budget.stopped = true
+	}
+	if len(a.peer.queue) > 0 {
+		a.peer.paused = true
+	}
 	a.pauseInputs()
 	threadID, turnID := a.State.ThreadID, a.State.TurnID
 	if turnID == "" && a.submitCancel != nil {
@@ -763,6 +836,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		} else {
 			a.State.Apply(e)
 		}
+		a.application().peerEvent(a.session, e)
 		if e.Method == "turn/started" && a.State.Compacting() {
 			a.submitCancel = nil
 			if a.submitStop {
@@ -781,7 +855,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 				a.pauseInputs()
 			}
 			delete(a.application().quitTargets, a.session.id)
-			if a.State.Phase == "本轮已完成" && a.hasTitleExchange() {
+			if a.State.Phase == "本轮已完成" && a.peer.active == nil && a.hasTitleExchange() {
 				a.titleTurnCompleted(time.Now())
 			}
 			a.notifyCompletion(e)
@@ -815,6 +889,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 	a.reconcileInputDelivery()
 	a.reconcileIfNeeded()
 	a.drainInputs()
+	a.application().drainPeer(a.session)
 }
 
 func (a *App) answer(r *app.Interaction, result any) {

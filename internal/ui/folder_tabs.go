@@ -108,8 +108,20 @@ func (a *App) selectAfterTabClose(id string, previous []storage.Tab) {
 		}
 	}
 	if index > 0 {
-		a.selectWorkspaceTab(previous[index-1])
+		a.selectNeighbor(previous[index-1])
 	} else if len(previous) > 1 {
-		a.selectWorkspaceTab(previous[1])
+		a.selectNeighbor(previous[1])
 	}
+}
+
+func (a *App) selectNeighbor(tab storage.Tab) {
+	if tab.Kind == "session" {
+		for _, target := range a.sessions {
+			if target.id == tab.SessionID {
+				a.selectSessionTab(target, false)
+				return
+			}
+		}
+	}
+	a.selectWorkspaceTab(tab)
 }

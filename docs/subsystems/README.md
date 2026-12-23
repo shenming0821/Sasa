@@ -10,6 +10,7 @@
 | Claude 客户端与协议投影 | `internal/claude/` |
 | 应用状态与 turn/提交协调 | `internal/app/` |
 | 原生 UI | `internal/ui/` |
+| [右侧智能体与双向寻址](peer-agents.md) | `internal/ui/peer_panel.go`、`internal/ui/peer.go`、`internal/peer/` |
 | 文件编辑器与恢复副本 | `internal/editor/` |
 | Git 状态、操作和 worktree | `internal/git/` |
 | 工作区文件树与搜索 | `internal/workspace/` |

@@ -271,6 +271,16 @@ func (a *App) drainInputs() {
 			if a.State.ThreadID != threadID {
 				return
 			}
+			if j := a.peer.active; j != nil && j.Turn == turnID {
+				var rejected *agent.RPCError
+				if err == nil {
+					a.application().finishPeer(j, "interrupted", "human_takeover", "")
+				} else if !errors.As(err, &rejected) {
+					a.application().finishPeer(j, "interrupted", "unproven", "")
+				} else {
+					a.application().settlePeer(a.session)
+				}
+			}
 			index := slices.IndexFunc(a.pendingInputs, func(input storage.PendingInput) bool { return input.ID == pending.ID })
 			if err == nil {
 				if index >= 0 {

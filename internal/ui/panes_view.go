@@ -51,6 +51,9 @@ func (a *App) workspacePanes(c *native.Context, leftShown, rightShown bool) {
 		a.paneBounds[node.ID] = box.Bounds()
 		box.Children(func() {
 			a.withPane(root, node, func() {
+				if a.peerPaneControls(pc.Key("peer-controls"), node) {
+					return
+				}
 				if page := a.currentTerminal(); page != nil {
 					a.visibleTerms[page.id] = true
 					a.terminalView(pc.Key(page.id), page, leftShown, rightShown)
@@ -88,7 +91,7 @@ func (a *App) workspacePanes(c *native.Context, leftShown, rightShown bool) {
 		}
 		native.Column(c.Key(node.ID)).Fill().MinWidth(0).MinHeight(0).Clip().Children(func() {
 			a.withPane(root, node, func() { a.sessionTabs(c, leftShown, rightShown) })
-			if split := node.TabSplits[node.Active]; split != nil {
+			if split := node.TabSplits[node.Active]; split != nil && !split.Collapsed {
 				native.SplitPercent(c.Key("tab-split-"+node.Active), &split.Ratio,
 					func() { body(node) },
 					func() { render(split.Right, true, true) },

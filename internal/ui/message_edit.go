@@ -10,6 +10,7 @@ import (
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/attachment"
+	"github.com/shenming0821/Sasa/internal/peer"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
 
@@ -27,6 +28,9 @@ type messageEditing struct {
 var messageEditIcon = icon(`<path d="m14 5 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-4-4L5 15l-1 5Z"/>`)
 
 func (a *App) messageEditReason(message *app.Message) string {
+	if a.agentMessage(message) {
+		return "Agent 消息只读"
+	}
 	if index := slices.IndexFunc(a.pendingInputs, func(input storage.PendingInput) bool { return input.ID == message.ID }); index >= 0 {
 		pending := a.pendingInputs[index]
 		if a.followupSending || pending.Status == "sending" || pending.Status == "accepted" || pending.Status == "uncertain" {
@@ -102,8 +106,10 @@ func (a *App) cancelPreparedMessageEdit() {
 	a = a.forSession(a.session)
 	edit, threadID := a.edit, a.saved.ReplacedThreads[len(a.saved.ReplacedThreads)-1]
 	a.editPreparing = true
+	link := a.branchConnection()
 	go func() {
 		ctx, cancel := agent.RequestContext()
+		ctx = peer.WithConnection(ctx, link)
 		defer cancel()
 		thread, err := backend.ResumeThread(ctx, threadID)
 		var turns []agent.HistoryTurn
@@ -118,13 +124,17 @@ func (a *App) cancelPreparedMessageEdit() {
 		a.update(func() {
 			a.editPreparing = false
 			if a.edit != edit {
+				link.Revoke()
 				return
 			}
 			if err == nil {
 				err = a.switchEditedHistory(agent.HistoryEdit{Thread: thread, Turns: turns}, true)
 			}
 			if err != nil {
+				link.Revoke()
 				a.editError = "取消编辑失败，修改内容已保留：" + err.Error()
+			} else {
+				a.installPeerBranch(link)
 			}
 		})
 	}()
@@ -173,8 +183,10 @@ func (a *App) sendMessageEdit() {
 	}
 	a.editPreparing, a.editError = true, ""
 	threadID := a.State.ThreadID
+	link := a.branchConnection()
 	go func() {
 		ctx, cancel := agent.RequestContext()
+		ctx = peer.WithConnection(ctx, link)
 		defer cancel()
 		result, err := backend.EditHistory(ctx, threadID, edit.TurnID, edit.NativeID)
 		if err == nil {
@@ -185,16 +197,20 @@ func (a *App) sendMessageEdit() {
 		a.update(func() {
 			a.editPreparing = false
 			if a.edit != edit || a.State.ThreadID != threadID {
+				link.Revoke()
 				return
 			}
 			if err != nil {
+				link.Revoke()
 				a.editError = "编辑未发送：" + err.Error()
 				return
 			}
 			if err := a.installEditedHistory(result); err != nil {
+				link.Revoke()
 				a.editError = "编辑未发送：" + err.Error()
 				return
 			}
+			a.installPeerBranch(link)
 			if a.open {
 				a.sendInput(strings.TrimSpace(edit.Text), slices.Clone(edit.Images), true)
 			}
@@ -342,6 +358,10 @@ func (a *App) finishMessageEdit() {
 }
 
 func (a *App) userMessage(c *native.Context, message *app.Message) {
+	if a.agentMessage(message) {
+		a.peerMessage(c, message.Text)
+		return
+	}
 	editing := a.edit != nil && a.edit.ID == message.ID && !slices.Contains(a.startupMessages, message)
 	if editing && !a.editPreparing && !a.editSending {
 		a.messageEditBox(c, message)

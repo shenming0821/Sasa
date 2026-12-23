@@ -28,6 +28,9 @@ func (a *App) restoreWorkspaceTabs(snapshot storage.Snapshot, cwd string) error 
 			a.rightTab = "files"
 		}
 	}
+	if a.rightTab == "agents" {
+		a.rightTab, a.historyOpen = "files", false
+	}
 	if a.rightTab != "files" && a.rightTab != "history" && a.rightTab != "git" {
 		return fmt.Errorf("未知右侧面板 %s，保留原设置", a.rightTab)
 	}

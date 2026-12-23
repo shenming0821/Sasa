@@ -75,11 +75,13 @@ func sessionStatusDot(c *native.Context, s *session) *agentStatusDot {
 	switch {
 	case s == nil:
 		return nil
-	case len(s.State.PendingInteractions()) > 0:
+	case s.peerStatus() == "blocked":
 		return &agentStatusDot{color: t.Warning, pending: true, since: s.pendingSince()}
+	case s.saved.Unread:
+		return &agentStatusDot{color: t.Accent}
 	case s.State.Error != "":
 		return &agentStatusDot{color: t.Danger}
-	case s.State.Busy:
+	case s.State.Busy || s.peer.starting || len(s.peer.queue) > 0:
 		return &agentStatusDot{color: t.Accent}
 	}
 	return nil

@@ -8,6 +8,7 @@ import (
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
+	"github.com/shenming0821/Sasa/internal/peer"
 )
 
 var lockIcon = icon(`<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>`)
@@ -67,13 +68,16 @@ func (a *App) forkSession() {
 	s.forking, s.State.Error = true, ""
 	root.nextSession++
 	newSessionID := root.nextSession
+	link := root.branchConnection()
 	go func() {
 		ctx, cancel := agent.RequestContext()
+		ctx = peer.WithConnection(ctx, link)
 		defer cancel()
 		result, err := backend.ForkThread(ctx, threadID)
 		bound.update(func() {
 			s.forking = false
 			if err != nil {
+				link.Revoke()
 				var rpc *agent.RPCError
 				s.forkUncertain = !errors.As(err, &rpc)
 				s.State.Error = "创建聊天分叉失败：" + err.Error()
@@ -83,6 +87,7 @@ func (a *App) forkSession() {
 				return
 			}
 			if result.ThreadMeta.ID == "" || result.ThreadMeta.ID == threadID || result.Cwd == "" {
+				link.Revoke()
 				s.forkUncertain = true
 				s.State.Error = "分叉返回的信息不完整，请在历史中核验新会话。"
 				return
@@ -91,6 +96,11 @@ func (a *App) forkSession() {
 			// A late result may add a tab, but never replace the user's selection.
 			branch := &session{kind: s.kind, runtimeKey: s.runtimeKey, id: newSessionID, State: app.New(result.Cwd), recoveryBlocked: true, open: true}
 			branch.State.Agent = s.kind.Normalized()
+			if link != nil {
+				branch.saved.PeerID, branch.peer.link = link.ID, link
+				branch.saved.Alias = root.defaultAlias(branch)
+				branch.saved.PeerTurns = s.saved.PeerTurns
+			}
 			branch.State.ThreadID, branch.State.Draft = result.ThreadMeta.ID, draft
 			branch.State.DraftImages = images
 			branch.selectedModel = s.selectedModel

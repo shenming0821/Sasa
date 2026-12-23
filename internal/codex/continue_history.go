@@ -71,7 +71,7 @@ func (c *Client) continueHistory(ctx context.Context, id string, sources []strin
 		return result, fmt.Errorf("没有可继续的历史对话")
 	}
 	params["history"] = history
-	config := map[string]any{"tools.update_plan.enabled": true}
+	config := threadConfig(ctx)
 	if sandbox.Type == "workspace-write" {
 		var workspace map[string]any
 		if err := json.Unmarshal(rawSandbox, &workspace); err != nil {
@@ -84,6 +84,7 @@ func (c *Client) continueHistory(ctx context.Context, id string, sources []strin
 	if err := c.Call(ctx, "thread/resume", params, &result); err != nil {
 		return result, err
 	}
+	c.bindPeer(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy)
 	if result.ThreadMeta.ID == "" || result.Cwd != cwd || result.ThreadMeta.Status.Type != "idle" {
 		return result, fmt.Errorf("Codex 未返回同一目录的空闲会话")
 	}

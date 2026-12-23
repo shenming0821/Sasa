@@ -19,6 +19,9 @@ func (r *execution) setMode(ctx context.Context, mode agent.InteractionMode) err
 		base = current
 	}
 	target := current
+	if mode == "" && r.connection.restoreMode != "" {
+		target = r.connection.restoreMode
+	}
 	switch mode {
 	case agent.ModePlan:
 		if current != "plan" {
@@ -38,6 +41,14 @@ func (r *execution) setMode(ctx context.Context, mode agent.InteractionMode) err
 	}
 	c.mu.Lock()
 	r.connection.permissionMode = target
+	if r.restricted {
+		if r.connection.restoreMode == "" {
+			r.connection.restoreMode = current
+		}
+		c.mu.Unlock()
+		return nil
+	}
+	r.connection.restoreMode = ""
 	r.session.PermissionMode, r.session.BasePermissionMode = target, base
 	err := c.save(r.session)
 	c.mu.Unlock()
@@ -48,7 +59,7 @@ func (r *execution) setMode(ctx context.Context, mode agent.InteractionMode) err
 	if target == "plan" {
 		effective = agent.ModePlan
 	}
-	if mode != "" || target == "plan" {
+	if !r.restricted && (mode != "" || target == "plan") {
 		r.emit("sasa/mode", map[string]any{"threadId": r.session.ID, "mode": effective, "permissionMode": target})
 	}
 	return nil

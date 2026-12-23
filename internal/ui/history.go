@@ -13,6 +13,7 @@ import (
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
+	"github.com/shenming0821/Sasa/internal/peer"
 )
 
 type historyBackend = agent.HistoryBackend
@@ -52,8 +53,10 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 	epoch, threadID := s.recoveryEpoch, s.State.ThreadID
 	kind := s.kind.Normalized()
 	sources := slices.Clone(s.saved.HistorySources)
+	link := a.ensurePeer(s)
 	go func() {
 		ctx, cancel := agent.RequestContext()
+		ctx = peer.WithConnection(ctx, link)
 		defer cancel()
 		var resumed agent.ResumedThread
 		var err error
@@ -235,6 +238,9 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				}
 			}
 			bound.applySessionBatch(controls)
+			if s.saved.Side && s.open && !s.recoveryBlocked && s.kind == agent.Claude {
+				a.application().startSide(s)
+			}
 			s.restoreReading()
 			if s.restoreOffset && !s.hasSavedAnchor() && s.hasOlderHistory() {
 				bound.loadOlder()

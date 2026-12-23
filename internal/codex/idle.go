@@ -53,6 +53,7 @@ func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error)
 	}
 	switch result.Status {
 	case "unsubscribed", "notLoaded", "notSubscribed":
+		c.peerLinks.Delete(id)
 		return true, nil
 	default:
 		return true, fmt.Errorf("unexpected thread/unsubscribe status %q", result.Status)

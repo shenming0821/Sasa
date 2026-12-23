@@ -307,6 +307,7 @@ func (a *App) selectWorkspace(root string) {
 		}
 	}
 	a.activeWorkspace = root
+	a.aliasTarget, a.grantTarget, a.mailbox, a.setupKind = nil, nil, nil, ""
 	w := a.workspace(root)
 	a.historyQuery, a.historyScope = w.historyQuery, w.historyScope
 	if a.canAsync() {

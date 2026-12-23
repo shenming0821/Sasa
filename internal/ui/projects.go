@@ -316,9 +316,8 @@ func (a *App) repositoryRow(c *native.Context, repo project.Repository) {
 				sessions := a.worktreeSessions(w)
 				var latest *session
 				for _, s := range sessions {
-					if s.hasProjectConversation() {
+					if (s.hasProjectConversation() || s.saved.Side) && (latest == nil || s.attention() > latest.attention()) {
 						latest = s
-						break
 					}
 				}
 				wc := rc.Key(w.Path)

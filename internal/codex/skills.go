@@ -6,6 +6,7 @@ import (
 
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/attachment"
+	"github.com/shenming0821/Sasa/internal/peer"
 )
 
 type Skill = agent.Skill
@@ -49,6 +50,24 @@ func (c *Client) SendWithOptions(ctx context.Context, threadID, text string, ski
 		Turn Turn `json:"turn"`
 	}
 	params := map[string]any{"threadId": threadID, "input": input}
+	entry, _ := c.peerLinks.Load(threadID)
+	binding, _ := entry.(*peerBinding)
+	if binding != nil {
+		fragments := map[string]any{}
+		if notes := peer.Notes(ctx); notes != "" {
+			fragments["sasa"] = map[string]string{"kind": "untrusted", "name": "Sasa Agent", "value": notes}
+		}
+		params["additionalContext"] = fragments
+	}
+	if peer.Restricted(ctx) {
+		if binding == nil || binding.link != peer.Link(ctx) || !binding.link.Valid() || !binding.link.ReadOnlyCapable.Load() || !c.isolatedPeerTools(ctx, threadID) {
+			return Turn{}, &agent.NotSubmittedError{Err: fmt.Errorf("无法核验 Codex 外部工具只读权限")}
+		}
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
+		params["approvalPolicy"] = "never"
+	} else if binding != nil && binding.restore {
+		params["sandboxPolicy"], params["approvalPolicy"] = binding.sandbox, binding.approval
+	}
 	if options.Model != "" {
 		params["model"] = options.Model
 	}
@@ -74,6 +93,9 @@ func (c *Client) SendWithOptions(ctx context.Context, threadID, text string, ski
 		}
 	}
 	err := c.Call(ctx, "turn/start", params, &result)
+	if err == nil && binding != nil {
+		binding.restore = peer.Restricted(ctx)
+	}
 	return result.Turn, err
 }
 

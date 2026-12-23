@@ -25,8 +25,11 @@ func (c *Client) ForkThread(ctx context.Context, id string) (ResumedThread, erro
 	params := map[string]any{
 		"threadId": id, "excludeTurns": true, "deferGoalContinuation": true,
 	}
-	params["config"] = map[string]any{"tools.update_plan.enabled": true}
+	params["config"] = threadConfig(ctx)
 	err := c.Call(ctx, "thread/fork", params, &result)
+	if err == nil {
+		c.bindPeer(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy)
+	}
 	return result, err
 }
 
@@ -46,8 +49,13 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 	var result ResumedThread
 	// Preserve the native cwd, model and permission configuration.
 	params := map[string]any{"threadId": id, "excludeTurns": true}
-	params["config"] = map[string]any{"tools.update_plan.enabled": true}
+	params["config"] = threadConfig(ctx)
 	err := c.Call(ctx, "thread/resume", params, &result)
+	defer func() {
+		if err == nil {
+			c.bindPeer(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy)
+		}
+	}()
 	var rpc *RPCError
 	closing := fmt.Sprintf("thread %s is closing; retry thread/resume after the thread is closed", id)
 	if errors.As(err, &rpc) && rpc.Code == -32600 && rpc.Message == closing {

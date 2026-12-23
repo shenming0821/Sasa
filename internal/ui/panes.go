@@ -62,7 +62,7 @@ func collectPaneLeaves(node *storage.PaneNode, visible bool) []*storage.PaneNode
 	}
 	leaves := []*storage.PaneNode{node}
 	for _, id := range node.Tabs {
-		if split := node.TabSplits[id]; split != nil && (!visible || id == node.Active) {
+		if split := node.TabSplits[id]; split != nil && (!visible || id == node.Active && !split.Collapsed) {
 			leaves = append(leaves, collectPaneLeaves(split.Right, visible)...)
 		}
 	}
@@ -79,6 +79,7 @@ func revealPane(node, target *storage.PaneNode) bool {
 	}
 	for id, split := range node.TabSplits {
 		if revealPane(split.Right, target) {
+			split.Collapsed = false
 			node.Active = id
 			return true
 		}
@@ -214,6 +215,9 @@ func (a *App) focusPane(root string, pane *storage.PaneNode) {
 	layout.Focused = pane.ID
 	a.layouts[root] = layout
 	a.setPaneSelection(pane)
+	if a.session != nil && a.saved.Side && pane.Active == sessionTabID(a.id) {
+		a.selectedPeers[root] = a.saved.PeerID
+	}
 	a.rememberFolderTab()
 }
 
@@ -366,7 +370,17 @@ func (a *App) splitCurrentTab(root string, pane *storage.PaneNode) {
 	if pane.TabSplits[pane.Active] != nil {
 		return
 	}
-	if d := a.files[pane.Active]; d != nil {
+	right := a.ensureHorizontalSplit(pane, pane.Active)
+	a.newEmptyTab(root, right)
+	a.paneFocusPending = right.ID
+}
+
+// Opening a split for a background request must not change keyboard focus.
+func (a *App) ensureHorizontalSplit(pane *storage.PaneNode, tab string) *storage.PaneNode {
+	if split := pane.TabSplits[tab]; split != nil {
+		return visiblePaneLeaves(split.Right)[0]
+	}
+	if d := a.files[tab]; d != nil {
 		d.preview = false
 		a.cancelPendingPreview(d)
 	}
@@ -374,9 +388,8 @@ func (a *App) splitCurrentTab(root string, pane *storage.PaneNode) {
 	if pane.TabSplits == nil {
 		pane.TabSplits = map[string]*storage.TabSplit{}
 	}
-	pane.TabSplits[pane.Active] = &storage.TabSplit{Ratio: 50, Right: right}
-	a.newEmptyTab(root, right)
-	a.paneFocusPending = right.ID
+	pane.TabSplits[tab] = &storage.TabSplit{Ratio: 50, Right: right}
+	return right
 }
 
 func canMoveSplitTab(origin, target *storage.PaneNode, id string) bool {
@@ -713,7 +726,7 @@ func validPaneCopy(node *storage.PaneNode, seen map[string]bool, depth int) *sto
 					if copy.TabSplits == nil {
 						copy.TabSplits = map[string]*storage.TabSplit{}
 					}
-					copy.TabSplits[id] = &storage.TabSplit{Ratio: validSplitRatio(split.Ratio), Right: right}
+					copy.TabSplits[id] = &storage.TabSplit{Ratio: validSplitRatio(split.Ratio), Right: right, Collapsed: split.Collapsed}
 				}
 			}
 		}

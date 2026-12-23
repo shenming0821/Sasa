@@ -25,12 +25,13 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 	params := map[string]any{
 		"threadId": threadID, "beforeTurnId": turnID, "excludeTurns": true, "deferGoalContinuation": true,
 	}
-	params["config"] = map[string]any{"tools.update_plan.enabled": true}
+	params["config"] = threadConfig(ctx)
 	err = c.Call(ctx, "thread/fork", params, &result.Thread)
 	if err != nil {
 		return result, err
 	}
 	id := result.Thread.ThreadMeta.ID
+	c.bindPeer(ctx, id, result.Thread.Sandbox, result.Thread.Policy)
 	if id == "" || id == threadID || result.Thread.Cwd == "" {
 		return result, fmt.Errorf("历史编辑返回的会话标识或目录不完整")
 	}

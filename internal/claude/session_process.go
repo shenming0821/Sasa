@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/peer"
 )
 
 const sessionIdleTimeout = 2 * time.Minute
@@ -25,10 +26,12 @@ type nextExecution struct {
 // One reader and writer belong to the process; every turn gets a new execution
 // so old approvals, interrupt timers and projections keep their original owner.
 type sessionProcess struct {
+	link                  *peer.Connection
 	next                  chan nextExecution
 	backgroundRuns        atomic.Int32
 	model, effort, config string
 	permissionMode        string
+	restoreMode           string
 }
 
 func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error) {
@@ -37,9 +40,18 @@ func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error)
 	}
 	c.mu.Lock()
 	s := c.sessions[id]
-	if c.closed || c.failed || s == nil || s.run != nil || len(s.Turns) == 0 {
+	if c.closed || c.failed || s == nil || s.run != nil {
 		c.mu.Unlock()
 		return false, nil
+	}
+	if len(s.Turns) == 0 {
+		run := s.idle
+		s.idle = nil
+		c.mu.Unlock()
+		if run != nil {
+			run.stopProcess()
+		}
+		return true, nil
 	}
 	status := s.Turns[len(s.Turns)-1].Status
 	if status == "inProgress" || status == "unknown" {
@@ -89,7 +101,7 @@ func (r *execution) expireIdle() {
 		c.mu.Unlock()
 		return
 	}
-	if r.connection.backgroundRuns.Load() > 0 {
+	if r.connection.backgroundRuns.Load() > 0 || r.pinned() {
 		r.idleTimer.Reset(sessionIdleTimeout)
 		c.mu.Unlock()
 		return
@@ -147,7 +159,7 @@ func (r *execution) refreshIdleDigest() {
 func (c *Client) trimIdleProcesses() {
 	var idle []*execution
 	for _, s := range c.sessions {
-		if s.idle != nil {
+		if s.idle != nil && !s.idle.pinned() {
 			idle = append(idle, s.idle)
 		}
 	}
@@ -171,7 +183,8 @@ func (c *Client) trimIdleProcesses() {
 
 func (r *execution) continueWith(ctx context.Context, identity agent.TurnIdentity) (*execution, error) {
 	next := &execution{
-		client: r.client, session: r.session, identity: identity,
+		restricted: peer.Restricted(ctx),
+		client:     r.client, session: r.session, identity: identity,
 		process: r.process, done: r.done, writeMu: r.writeMu, controls: r.controls,
 		diagnostics: r.diagnostics, connection: r.connection, turnDone: make(chan struct{}),
 		pending: make(map[string]permission), resolved: make(map[string]bool),

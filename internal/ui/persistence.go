@@ -38,6 +38,9 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 		return err
 	}
 	a.store = store
+	a.selectedPeers = maps.Clone(snapshot.SelectedPeers)
+	a.peerDefaults = maps.Clone(snapshot.PeerDefaults)
+	a.initPeerMaps()
 	a.lastSaved, a.savedSessions = nil, nil
 	a.historyPreview = snapshot.HistoryPreview
 	a.deletedThreads = slices.Clone(snapshot.DeletedThreads)
@@ -105,6 +108,16 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 	defer func() {
 		if resultErr == nil {
 			resultErr = a.restoreWorkspaceTabs(snapshot, cwd)
+			for _, s := range a.sessions {
+				if s.saved.Side {
+					s.peer.dormant = true
+					if !s.open {
+						s.open = true
+						a.placeSide(s, nil)
+					}
+					s.loaded = false
+				}
+			}
 			if resultErr == nil && a.activeTab == sessionTabID(a.session.id) {
 				a.restoreHistoryPreview()
 			}
@@ -207,7 +220,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 	if cwd != "" && (!found || a.State.Cwd != cwd) {
 		found = false
 		for i := len(a.sessions) - 1; i >= 0; i-- {
-			if a.sessions[i].State.Cwd == cwd {
+			if !a.sessions[i].saved.Side && a.sessions[i].State.Cwd == cwd {
 				a.session, found = a.sessions[i], true
 				break
 			}
@@ -235,6 +248,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 func (a *App) snapshot() storage.Snapshot {
 	defer a.beginProjectFrame()()
 	result := storage.Snapshot{
+		SelectedPeers: maps.Clone(a.selectedPeers), PeerDefaults: maps.Clone(a.peerDefaults),
 		DeletedThreads:    slices.Clone(a.deletedThreads),
 		LastClaudeModels:  maps.Clone(a.lastModels),
 		ModelEfforts:      maps.Clone(a.modelEfforts),
@@ -268,7 +282,14 @@ func (a *App) snapshot() storage.Snapshot {
 			item.EditDraft = &draft
 		}
 		item.TurnTimings = maps.Clone(item.TurnTimings)
+		item.PeerTurns = maps.Clone(item.PeerTurns)
 		for _, message := range s.State.Messages {
+			if message.AgentSource && message.TurnID != "" {
+				if item.PeerTurns == nil {
+					item.PeerTurns = make(map[string]string)
+				}
+				item.PeerTurns[message.TurnID] = peerDigest(message.Text)
+			}
 			if message.Role == "user" && message.TurnID != "" && message.Timing != nil {
 				if item.TurnTimings == nil {
 					item.TurnTimings = make(map[string]app.TurnTiming)
