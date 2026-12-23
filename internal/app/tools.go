@@ -133,6 +133,12 @@ func (m *Message) DisplayBytes() int {
 		for _, v := range r.Answers {
 			n += len(v)
 		}
+		for _, answered := range r.Answered {
+			n += len(answered.ID)
+			for _, value := range answered.Values {
+				n += len(value)
+			}
+		}
 	}
 	return n
 }

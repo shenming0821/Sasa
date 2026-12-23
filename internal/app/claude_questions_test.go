@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/shenming0821/Sasa/internal/agent"
@@ -30,6 +31,9 @@ func TestMultipleQuestionSelectionsAndOtherAnswer(t *testing.T) {
 	}
 	if len(request.Selections) != 0 || request.Answers[0] != "" {
 		t.Fatal("submitted answers retained")
+	}
+	if len(request.Answered) != 1 || strings.Join(request.Answered[0].Values, ",") != "Linux,FreeBSD" {
+		t.Fatal("submitted answers were not kept for review", request.Answered)
 	}
 }
 

@@ -216,29 +216,35 @@ func TestQuestionCardSupportsMultiSelectAndBlocksDuplicateSubmit(t *testing.T) {
 	}
 }
 
-func TestResolvedQuestionCardStaysReadOnlyWithoutAnswers(t *testing.T) {
+func TestResolvedQuestionCardReviewsAnswersWithoutControls(t *testing.T) {
 	a := New(stubBackend{}, "test", "/tmp", nil)
 	r := &app.Interaction{
 		Status: "已解决", Outcome: "回答已发送", Answers: []string{"secret-never-display"},
+		Answered: []app.AnsweredQuestion{{ID: "q", Values: []string{"方案 A"}}, {ID: "secret"}},
 		Request: codex.Interaction{
 			Method: "item/tool/requestUserInput",
-			Questions: []codex.Question{{
-				ID: "q", Header: "方案", Question: "选择方案",
-				Options: []codex.Option{{Label: "机密选项"}},
-			}},
+			Questions: []codex.Question{
+				{ID: "q", Header: "方案", Question: "选择方案",
+					Options: []codex.Option{{Label: "方案 A"}, {Label: "未选选项"}}},
+				{ID: "secret", Header: "口令", Question: "输入口令", IsSecret: true},
+			},
 		},
 	}
 	tt := native.NewTester(func(c *native.Context) { a.interactionCard(c, r) }, 640, 360)
-	if tt.HasText("secret-never-display") || tt.HasText("机密选项") {
-		t.Fatal("resolved question exposed its answer or option")
+	for _, text := range []string{"选择方案", "已选：方案 A", "输入口令", "回答已隐藏", "回答已发送"} {
+		if !tt.HasText(text) {
+			t.Fatalf("resolved question lost reviewable text %q", text)
+		}
+	}
+	for _, hidden := range []string{"secret-never-display", "未选选项"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("resolved question exposed %q", hidden)
+		}
 	}
 	for _, label := range []string{"提交", "取消", "自定义回答"} {
 		if _, ok := tt.Find(label); ok {
 			t.Fatalf("resolved question kept editable control %q", label)
 		}
-	}
-	if !tt.HasText("回答已发送") {
-		t.Fatal("resolved outcome is missing")
 	}
 }
 

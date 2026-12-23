@@ -71,12 +71,18 @@ func TestQuestionResponseValidationSecretsAndExpiry(t *testing.T) {
 	if r.Answers[1] != "" || r.Status != "提交中" {
 		t.Fatal("secret retained after submission")
 	}
+	if len(r.Answered) != 2 || r.Answered[0].Values[0] != "A" || len(r.Answered[1].Values) != 0 {
+		t.Fatal("answer review lost a choice or kept a secret", r.Answered)
+	}
 	if _, err := r.Submit(answer); err == nil {
 		t.Fatal("duplicate submission")
 	}
 	apply(&s, "serverRequest/resolved", `{"threadId":"thread","requestId":"q-1"}`)
 	if r.Status != "已解决" {
 		t.Fatal(r.Status)
+	}
+	if len(r.Answered) != 2 || r.Answered[0].Values[0] != "A" {
+		t.Fatal("resolving dropped the kept answers", r.Answered)
 	}
 	r2 := request(&s, `2`, "item/fileChange/requestApproval", "")
 	s.CancelInteractions()

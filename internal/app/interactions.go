@@ -17,7 +17,15 @@ type Interaction struct {
 	FocusInvalid    bool
 	Answers         []string
 	Selections      map[string][]string
+	Answered        []AnsweredQuestion
 	Feedback        string
+}
+
+// AnsweredQuestion keeps a submitted answer for read-only review. Secret
+// answers are never kept.
+type AnsweredQuestion struct {
+	ID     string
+	Values []string
 }
 
 func (r *Interaction) AnswerSelected(question agent.Question, label string) bool {
@@ -59,6 +67,22 @@ func (r *Interaction) ToggleAnswer(index int, label string) {
 }
 
 func (r *Interaction) Active() bool { return r.Status == "待处理" || r.Status == "提交中" }
+
+// keepAnswers records submitted answers for review before the live answers
+// are cleared. Secret answers are never recorded.
+func (r *Interaction) keepAnswers() {
+	r.Answered = r.Answered[:0]
+	for index, question := range r.Request.Questions {
+		var values []string
+		if !question.IsSecret {
+			values = append([]string(nil), r.Selections[question.ID]...)
+			if strings.TrimSpace(r.Answers[index]) != "" {
+				values = append(values, r.Answers[index])
+			}
+		}
+		r.Answered = append(r.Answered, AnsweredQuestion{ID: question.ID, Values: values})
+	}
+}
 
 func (s *State) addInteraction(e agent.Event) {
 	r, err := agent.DecodeInteraction(e)
@@ -218,6 +242,9 @@ func (r *Interaction) Submit(result any) (any, error) {
 	}
 	r.Status, r.Error = "提交中", ""
 	r.InvalidQuestion, r.FocusInvalid = "", false
+	if r.Request.Method == "item/tool/requestUserInput" {
+		r.keepAnswers()
+	}
 	// Answers are sent only in the response, never copied into transcript text.
 	clear(r.Answers)
 	clear(r.Selections)

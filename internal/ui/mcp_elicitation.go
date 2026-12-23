@@ -23,7 +23,7 @@ func (a *App) mcpElicitationCard(c *native.Context, r *app.Interaction) {
 		Border(1, t.Border.Alpha(.6)).Background(t.Surface).Clip()
 	if r.Active() {
 		card.DrawOver(func(painter *native.Painter, bounds native.Rect) {
-			painter.Fill(native.Rect{X: bounds.X, Y: bounds.Y, W: 3, H: bounds.H}, t.Warning, 0)
+			accentBar(painter, bounds, 12, t.Warning)
 		})
 	}
 	card.Children(func() {

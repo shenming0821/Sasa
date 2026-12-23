@@ -47,6 +47,54 @@ func statusPill(c *native.Context, t *app.Tool) {
 	})
 }
 
+// accentBar paints a full-height accent along a rounded card's left edge,
+// following its corners.
+func accentBar(painter *native.Painter, bounds native.Rect, radius float32, color native.Color) {
+	painter.Clip(bounds, radius, func() {
+		painter.Fill(native.Rect{X: bounds.X, Y: bounds.Y, W: 3, H: bounds.H}, color, 0)
+	})
+}
+
+// answeredQuestions lists a resolved question with the answers kept for
+// review. Secret answers are never shown.
+func answeredQuestions(c *native.Context, r *app.Interaction) {
+	t := c.Theme()
+	native.Column(c.Key("answered-questions")).FillWidth().Gap(9).Children(func() {
+		for index, q := range r.Request.Questions {
+			native.Column(c.Key(q.ID)).FillWidth().Gap(2).Children(func() {
+				if q.Header != "" {
+					native.Text(c, q.Header).FontSize(10.5).FontWeight(600).TextColor(t.TextMuted).
+						LineHeight(1.4).SingleLine()
+				}
+				if q.Question != "" {
+					native.Text(c, q.Question).FontSize(12.5).LineHeight(1.5).FillWidth().Selectable()
+				}
+				if summary := answeredSummary(r, index, q); summary != "" {
+					native.Text(c, summary).FontSize(12).LineHeight(1.5).FillWidth().Selectable()
+				}
+			})
+		}
+	})
+}
+
+func answeredSummary(r *app.Interaction, index int, q agent.Question) string {
+	if index >= len(r.Answered) || r.Answered[index].ID != q.ID {
+		return ""
+	}
+	if q.IsSecret {
+		return "回答已隐藏"
+	}
+	values := r.Answered[index].Values
+	if len(values) == 0 {
+		return ""
+	}
+	label := "回答"
+	if q.MultiSelect || len(q.Options) > 0 {
+		label = "已选"
+	}
+	return label + "：" + strings.Join(values, "、")
+}
+
 func pretty(raw json.RawMessage) string {
 	var out bytes.Buffer
 	if json.Indent(&out, raw, "", "  ") == nil {
@@ -167,7 +215,7 @@ func (a *App) interactionCard(c *native.Context, r *app.Interaction) {
 			bar = t.Accent
 		}
 		if bar != (native.Color{}) {
-			painter.Fill(native.Rect{X: bounds.X, Y: bounds.Y, W: 3, H: bounds.H}, bar, 0)
+			accentBar(painter, bounds, 12, bar)
 		}
 	}).Children(func() {
 		native.Row(c).FillWidth().Gap(8).Children(func() {
@@ -177,6 +225,9 @@ func (a *App) interactionCard(c *native.Context, r *app.Interaction) {
 		if !r.Active() && r.Status != "发送待核验" {
 			// Completed forms never retain secret values or editable fields.
 			detailText(c, "操作", request.Command)
+			if request.Method == "item/tool/requestUserInput" {
+				answeredQuestions(c, r)
+			}
 			detailText(c, "处理结果", r.Outcome)
 			if r.Outcome == "" {
 				native.Text(c, "此请求已结束。").FontSize(12).TextColor(t.TextMuted)
