@@ -13,7 +13,7 @@
 - `internal/peer/endpoint.go` 的本机 HTTP MCP 端点检查 Host、Origin 和每条连接的独立 Bearer。原生工具事件提供一次性调用标识，UI 再核对当前会话、原生 thread 和 Send 确认的轮次。Claude 同时校验顶层 prompt 与 tool use。
 - `agent_list` 列出存活会话。`agent_ask` 默认等待 30 秒，最长 45 秒，0 表示异步。遇到同步等待成环、阻塞或超时先返回回执。`agent_note` 只在已有会话下次开轮附入上下文。`agent_inbox` 支持 list、read 和 ack。输入正文上限 64 KiB，回复内联 16 KiB，余下用返回的游标读取。
 - 每个人工轮次默认可发问 1 次。点「往返」选择对方和 2 或 3 跳后，下一轮使用这份共享额度。服务端在受理事务内扣减，按发送方与 clientRequestId 去重。通知轮无发问额度。人工插话成功并入 Codex 当前轮时，中断原请求的回复归属。
-- Claude 自动轮强制计划模式并通过 PreToolUse 限制工具。Codex 自动轮要求工具清单只有 Sasa，使用只读沙箱、关闭网络并禁止审批提权。无法隔离外部 MCP 时，用户可拒绝或点击「仅授权本次修改」，按当前会话原权限执行该请求。待审批和待回答的问题交由用户处理。自动只读通知不可用时，回复可从收件箱查看，仍在等待的会话在下一次真人输入时带入结果。
+- Claude 自动轮强制计划模式并通过 PreToolUse 限制工具，允许 Bash 执行 `git status`、`git diff` 等只读检查，写入由计划模式转为审批。Codex 自动轮要求工具清单只有 Sasa，使用只读沙箱、关闭网络并禁止审批提权。无法隔离外部 MCP 时，用户可拒绝或点击「仅授权本次修改」，按当前会话原权限执行该请求。待审批和待回答的问题交由用户处理。自动只读通知不可用时，回复可从收件箱查看，仍在等待的会话在下一次真人输入时带入结果。
 - `internal/ui/peer.go` 在会话所有者上串行受理，等待在各 HTTP 请求内进行。每个目标单独排队。只通过同轮最终正文和完成事件结算，正文缺失时查询一次原生历史。断连后清除旧队列，已排队项取消，在途结果无法核实时标为中断。
 
 ## 数据及恢复
@@ -23,7 +23,7 @@
 ## 2026-12-23 本机验证
 
 - Codex 0.180.0 与 Claude Code 2.1.333。运行 `SASA_LIVE_PEERS=1 ./scripts/go test ./internal/ui -run '^TestLivePeerRoundTrip$' -count=1 -v`，第二次通过用时 92.24 秒。主 Codex 连续两次询问同一右侧 Claude，45 秒同步窗口内两次收到回复。反向询问触发 Codex 工具隔离限制，测试在临时目录为纯文本请求模拟一次明确同意，Claude 收到一次异步通知。该样本未测长代码审核的超时率、额外 Token 和真实文件修改。
-- `TestLivePeerPinnedAndReadOnly` 通过，5 个 Claude 进程在空闲超过 2 分钟后 PID 保持为 69247、69221、69195、69204、69265。只读轮未创建测试文件，后续人工轮恢复原权限。隔离夹具另外验证 Write、Bash、外部 MCP 和子代理工具被拒绝。
+- `TestLivePeerPinnedAndReadOnly` 通过，5 个 Claude 进程在空闲超过 2 分钟后 PID 保持为 69247、69221、69195、69204、69265。只读轮未创建测试文件，后续人工轮恢复原权限。隔离夹具另外验证 Write、外部 MCP 和子代理工具被拒绝，Bash 交给 Claude 计划模式执行只读检查。
 - 原生 Preview `20261223T135901Z-beb300c283-a2a4d1` 验证两会话通信，Codex 通过 agent_ask 请求 Claude，仅回复 SASA_NATIVE_OK。确认发送者、Agent 消息样式和 replied 回执。后续版本将会话移入 `workspacePanes` 下的原生横向分屏。
 - 原生 Preview `20261223T141951Z-54e4ea2364-c3b8e4` 验证横向分屏。主窗格和右窗格同时显示，文件边栏可单独开关。手动「面板操作 → 横向分屏」建立的 pane-60 在点「+」新建 Codex 后仍为 pane-60。验证恢复 Claude 历史与草稿、同屏多标签、收起再展开、切换主标签再返回、逐个关闭。双向真实 Runtime 测试复跑通过，用时 93.58 秒。
 

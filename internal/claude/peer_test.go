@@ -12,6 +12,19 @@ import (
 	"time"
 )
 
+func TestRestrictedPeerAllowsBash(t *testing.T) {
+	for _, tool := range []string{"Read", "Grep", "Glob", "Bash", "mcp__sasa__agent_ask"} {
+		if !peerToolAllowed(tool) {
+			t.Fatalf("restricted peer denied %s", tool)
+		}
+	}
+	for _, tool := range []string{"Write", "Edit", "Agent", "mcp__other__tool"} {
+		if peerToolAllowed(tool) {
+			t.Fatalf("restricted peer allowed %s", tool)
+		}
+	}
+}
+
 func TestPeerWarmSendLatency(t *testing.T) {
 	client, cwd := persistentFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

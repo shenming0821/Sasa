@@ -86,7 +86,7 @@ for line in sys.stdin:
                     "subtype": "hook_callback", "callback_id": "sasa-peer", "input": {
                     "hook_event_name": "PreToolUse", "tool_name": tool, "session_id": session_id}}})
                 output = json.loads(next(sys.stdin))["response"]["response"].get("hookSpecificOutput", {})
-                if (output.get("permissionDecision") == "deny") != (tool != "Read"):
+                if (output.get("permissionDecision") == "deny") != (tool not in {"Read", "Bash"}):
                     raise RuntimeError(tool)
             complete()
         elif prompt in ("permission", "question", "plan-exit"):

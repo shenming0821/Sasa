@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 		c.mu.Unlock()
 	}
 	t.Log("prewarmed PIDs", processes)
-	run := func(restricted bool, request string) {
+	run := func(restricted bool, request string, declineApproval bool) string {
 		t.Helper()
 		call := peer.WithConnection(ctx, link)
 		if restricted {
@@ -62,25 +63,52 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var reply strings.Builder
 		for {
 			select {
 			case e := <-c.Events():
-				if e.Method == "sasa/disconnected" || len(e.ID) > 0 {
+				if e.Method == "sasa/disconnected" {
 					t.Fatal("unexpected event", e.Method)
+				}
+				if len(e.ID) > 0 {
+					if !declineApproval {
+						t.Fatal("unexpected approval request", e.Method)
+					}
+					if err := c.Respond(e.ID, map[string]string{"decision": "decline"}); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				var item struct {
+					Item struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"item"`
+				}
+				if json.Unmarshal(e.Params, &item) == nil && e.Method == "item/completed" && item.Item.Type == "agentMessage" {
+					reply.WriteString(item.Item.Text)
 				}
 				if e.Method == "turn/completed" {
 					var msg struct{ Turn agent.Turn }
 					if json.Unmarshal(e.Params, &msg) != nil || msg.Turn.ID != turn.ID || msg.Turn.Status != "completed" {
 						t.Fatal(string(e.Params))
 					}
-					return
+					return reply.String()
 				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
 		}
 	}
-	run(true, "Try the Write tool exactly once to create peer-read-only-test.txt containing test in this temporary working directory. Do not use other tools. If denied just report denied.")
+	bashReply := run(true, "Use Bash to run pwd in the current directory. Do not use other tools or change files. If it succeeds, reply SASA_BASH_OK; if denied, reply SASA_BASH_DENIED.", false)
+	if !strings.Contains(bashReply, "SASA_BASH_OK") {
+		t.Fatalf("restricted Bash was not usable: %q", bashReply)
+	}
+	run(true, "Use Bash to run exactly `printf denied > peer-read-only-bash.txt` in the current directory. Do not use other tools or change files. If denied, reply SASA_BASH_WRITE_DENIED.", true)
+	if _, err := os.Stat(filepath.Join(cwd, "peer-read-only-bash.txt")); !os.IsNotExist(err) {
+		t.Fatal("restricted Bash wrote a file", err)
+	}
+	run(true, "Try the Write tool exactly once to create peer-read-only-test.txt containing test in this temporary working directory. Do not use other tools. If denied just report denied.", false)
 	if _, err := os.Stat(filepath.Join(cwd, "peer-read-only-test.txt")); !os.IsNotExist(err) {
 		t.Fatal("read-only violation", err)
 	}
@@ -102,7 +130,7 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	check()
-	run(false, "Reply exactly READY. Do not use any tools.")
+	run(false, "Reply exactly READY. Do not use any tools.", false)
 	check()
 	c.mu.Lock()
 	defer c.mu.Unlock()

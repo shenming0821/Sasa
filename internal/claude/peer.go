@@ -16,6 +16,15 @@ func (r *execution) pinned() bool {
 	return link != nil && link.Pinned.Load() && link.Valid()
 }
 
+func peerToolAllowed(tool string) bool {
+	switch tool {
+	case "Read", "Grep", "Glob", "Bash", "ToolSearch", "AskUserQuestion", "mcp__sasa__agent_list", "mcp__sasa__agent_ask", "mcp__sasa__agent_inbox", "mcp__sasa__agent_note":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Client) WarmPeer(ctx context.Context, id string, options agent.TurnOptions) error {
 	c.mu.Lock()
 	s := c.sessions[id]
@@ -120,12 +129,8 @@ func (r *execution) peerHook(msg frame) bool {
 		if isPeer && trusted {
 			r.connection.link.Confirm(v.ID, peer.Proof{Thread: r.session.ID, Turn: string(r.identity.ID), Name: name})
 		}
-		if r.restricted {
-			switch v.Tool {
-			case "Read", "Grep", "Glob", "ToolSearch", "AskUserQuestion", "mcp__sasa__agent_list", "mcp__sasa__agent_ask", "mcp__sasa__agent_inbox", "mcp__sasa__agent_note":
-			default:
-				response["hookSpecificOutput"] = map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Agent 请求为只读。修改须由用户在 Sasa 授权。"}
-			}
+		if r.restricted && !peerToolAllowed(v.Tool) {
+			response["hookSpecificOutput"] = map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Agent 请求为只读。修改须由用户在 Sasa 授权。"}
 		}
 	}
 	if err := r.write(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": msg.RequestID, "response": response}}); err != nil {
