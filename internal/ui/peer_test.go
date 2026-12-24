@@ -21,6 +21,16 @@ type peerFixture struct {
 	stubBackend
 	frames chan peerFrame
 }
+type peerStartBackend struct {
+	stubBackend
+}
+
+func (peerStartBackend) StartThread(context.Context, string) (agent.Thread, error) {
+	var thread agent.Thread
+	thread.Thread.ID = "started-side"
+	return thread, nil
+}
+
 type peerFrame struct {
 	thread, text, notes string
 	readonly            bool
@@ -161,6 +171,49 @@ func TestPeerQueueProofAndHumanInput(t *testing.T) {
 	}
 	if len(a.peer.notices) != 0 {
 		t.Fatal("reply queued twice")
+	}
+}
+
+func TestPeerAutoCreateUsesRememberedModel(t *testing.T) {
+	a, _, _ := peerApp(t)
+	runtime := "claude-runtime"
+	if err := a.RegisterBackend(agent.Claude, runtime, peerStartBackend{}); err != nil {
+		t.Fatal(err)
+	}
+	key := modelPreferenceKey(agent.Claude, runtime)
+	a.lastModels = map[string]string{}
+	a.lastModels[key] = "provider/remembered"
+	call := peer.Call{Name: "agent_ask", Arguments: peer.Arguments{
+		To: json.RawMessage(`{"runtime":"claude"}`), Message: "review", ClientRequestID: "first",
+	}}
+	job, early, err := a.acceptPeer(a.session, nil, peer.Target{Runtime: "claude"}, call)
+	if err != nil || early != nil || job == nil {
+		t.Fatalf("job=%v early=%v err=%v", job, early, err)
+	}
+	if len(a.sessions) != 2 || a.sessions[1].kind != agent.Claude || a.sessions[1].selectedModel != "provider/remembered" {
+		t.Fatalf("created side did not use remembered model: %+v", a.sessions)
+	}
+}
+
+func TestPeerAutoCreatePrefersDefaultModel(t *testing.T) {
+	a, _, _ := peerApp(t)
+	runtime := "claude-runtime"
+	if err := a.RegisterBackend(agent.Claude, runtime, peerStartBackend{}); err != nil {
+		t.Fatal(err)
+	}
+	key := modelPreferenceKey(agent.Claude, runtime)
+	a.lastModels = map[string]string{}
+	a.lastModels[key] = "provider/remembered"
+	a.peerDefaults[key] = "provider/default"
+	call := peer.Call{Name: "agent_ask", Arguments: peer.Arguments{
+		To: json.RawMessage(`{"runtime":"claude"}`), Message: "review", ClientRequestID: "first",
+	}}
+	job, early, err := a.acceptPeer(a.session, nil, peer.Target{Runtime: "claude"}, call)
+	if err != nil || early != nil || job == nil {
+		t.Fatalf("job=%v early=%v err=%v", job, early, err)
+	}
+	if len(a.sessions) != 2 || a.sessions[1].selectedModel != "provider/default" {
+		t.Fatalf("created side did not prefer default model: %+v", a.sessions)
 	}
 }
 

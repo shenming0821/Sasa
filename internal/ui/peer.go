@@ -477,7 +477,11 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 		if !ask || t.Runtime == "" {
 			return nil, nil, errors.New("目标尚未连接")
 		}
-		model := a.peerDefaults[modelPreferenceKey(agent.AgentKind(t.Runtime), a.agentRuntime(agent.AgentKind(t.Runtime)))]
+		key := modelPreferenceKey(agent.AgentKind(t.Runtime), a.agentRuntime(agent.AgentKind(t.Runtime)))
+		model := a.peerDefaults[key]
+		if model == "" {
+			model = a.lastModels[key]
+		}
 		if model == "" || t.Model != "" && t.Model != model {
 			if root := a.workspaceRoot(s.State.Cwd); a.choices[root] == nil {
 				a.choices[root] = &peerChoice{source: s, create: agent.AgentKind(t.Runtime)}
