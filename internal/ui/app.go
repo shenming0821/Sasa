@@ -366,7 +366,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	automatic := a.peer.sending
 	a.peer.callerTurn = ""
 	job := a.peer.active
-	restricted := automatic && (job == nil || !job.authorized)
 	notes, batch := a.session.peerMessages(true, !automatic)
 	if automatic && job == nil {
 		_, batch = a.session.peerMessages(false, true)
@@ -432,9 +431,6 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	ctx = peer.WithConnection(ctx, link)
 	if notes != "" {
 		ctx = peer.WithNotes(ctx, notes)
-	}
-	if restricted {
-		ctx = peer.ReadOnly(ctx)
 	}
 	a.submitCancel = cancel
 	a.submitStop = false

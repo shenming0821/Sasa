@@ -66,11 +66,11 @@ type peerBudget struct {
 
 type peerJob struct {
 	*peer.Request
-	from, to                          *session
-	budget                            *peerBudget
-	finish                            func(peer.Receipt)
-	result, completion                string
-	authorized, needsApproval, verify bool
+	from, to           *session
+	budget             *peerBudget
+	finish             func(peer.Receipt)
+	result, completion string
+	verify             bool
 }
 
 func (a *App) startPeers() error {
@@ -151,7 +151,7 @@ func (s *session) peerStatus() string {
 	switch {
 	case s.peer.starting || s.recovering:
 		return "starting"
-	case len(s.State.PendingInteractions()) > 0 || s.peer.paused || len(s.peer.queue) > 0 && s.peer.queue[0].needsApproval:
+	case len(s.State.PendingInteractions()) > 0 || s.peer.paused:
 		return "blocked"
 	case s.saved.Unread:
 		return "unread"
@@ -434,8 +434,7 @@ func (s *session) ackMessage(id string) {
 	s.pinPeer()
 }
 
-// A human turn can also collect delayed results if automatic read-only
-// execution was unavailable. A peer request must never absorb another reply.
+// A peer request must never absorb another reply.
 func (s *session) peerMessages(notes, replies bool) (string, []peer.Message) {
 	var text strings.Builder
 	var batch []peer.Message
@@ -623,12 +622,6 @@ func (a *App) drainPeer(s *session) {
 			}
 			return
 		}
-		if !j.authorized && !s.peer.link.ReadOnlyCapable.Load() {
-			j.needsApproval = true
-			j.budget.stopped = true
-			j.wake("target_blocked")
-			return
-		}
 		if err := a.ledger.BindTarget(j.Request.Request, s.State.ThreadID); err != nil {
 			s.State.Error = err.Error()
 			s.peer.paused = true
@@ -646,7 +639,7 @@ func (a *App) drainPeer(s *session) {
 		return
 	}
 	text, _ := s.peerMessages(false, true)
-	if len(text) == 0 || s.State.Draft != "" || s.peer.composing || !s.peer.link.ReadOnlyCapable.Load() {
+	if len(text) == 0 || s.State.Draft != "" || s.peer.composing {
 		return
 	}
 	s.peer.sending = true

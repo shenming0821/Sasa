@@ -33,11 +33,10 @@ func (peerStartBackend) StartThread(context.Context, string) (agent.Thread, erro
 
 type peerFrame struct {
 	thread, text, notes string
-	readonly            bool
 }
 
 func (f *peerFixture) Send(ctx context.Context, id, text string) (agent.Turn, error) {
-	f.frames <- peerFrame{id, text, peer.Notes(ctx), peer.Restricted(ctx)}
+	f.frames <- peerFrame{id, text, peer.Notes(ctx)}
 	return agent.Turn{ID: "target-turn"}, nil
 }
 
@@ -78,7 +77,6 @@ func fixtureSide(a *App, root string) *session {
 	s.State.ThreadID = fmt.Sprint("thread-", s.id)
 	link := a.ensurePeer(s)
 	link.Ready.Store(true)
-	link.ReadOnlyCapable.Store(true)
 	return s
 }
 
@@ -119,7 +117,7 @@ func TestPeerQueueProofAndHumanInput(t *testing.T) {
 	a.drainPeer(side)
 	select {
 	case frame := <-backend.frames:
-		if !frame.readonly || !strings.Contains(frame.notes, "remember") || !strings.HasPrefix(frame.text, "【Sasa Agent") || side.State.Draft != "unfinished draft" {
+		if !strings.Contains(frame.notes, "remember") || !strings.HasPrefix(frame.text, "【Sasa Agent") || side.State.Draft != "unfinished draft" {
 			t.Fatal(frame)
 		}
 	case <-time.After(2 * time.Second):
@@ -181,7 +179,6 @@ type peerOpenBackend struct {
 func (*peerOpenBackend) StartThread(ctx context.Context, _ string) (agent.Thread, error) {
 	link := peer.Link(ctx)
 	link.Ready.Store(true)
-	link.ReadOnlyCapable.Store(true)
 	var thread agent.Thread
 	thread.Thread.ID = link.ID
 	return thread, nil

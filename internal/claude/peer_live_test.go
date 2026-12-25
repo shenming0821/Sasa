@@ -13,7 +13,7 @@ import (
 	"github.com/shenming0821/Sasa/internal/peer"
 )
 
-func TestLivePeerPinnedAndReadOnly(t *testing.T) {
+func TestLivePeerPinnedAndSessionPermissions(t *testing.T) {
 	if os.Getenv("SASA_LIVE_PEERS") != "1" {
 		t.Skip("requires Claude Code")
 	}
@@ -53,13 +53,9 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 		c.mu.Unlock()
 	}
 	t.Log("prewarmed PIDs", processes)
-	run := func(restricted bool, request string, declineApproval bool) string {
+	run := func(request string) string {
 		t.Helper()
-		call := peer.WithConnection(ctx, link)
-		if restricted {
-			call = peer.ReadOnly(call)
-		}
-		turn, err := c.Send(call, selected, request)
+		turn, err := c.Send(peer.WithConnection(ctx, link), selected, request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,13 +67,7 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 					t.Fatal("unexpected event", e.Method)
 				}
 				if len(e.ID) > 0 {
-					if !declineApproval {
-						t.Fatal("unexpected approval request", e.Method)
-					}
-					if err := c.Respond(e.ID, map[string]string{"decision": "decline"}); err != nil {
-						t.Fatal(err)
-					}
-					continue
+					t.Fatal("unexpected approval request", e.Method)
 				}
 				var item struct {
 					Item struct {
@@ -100,17 +90,13 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 			}
 		}
 	}
-	bashReply := run(true, "Use Bash to run pwd in the current directory. Do not use other tools or change files. If it succeeds, reply SASA_BASH_OK; if denied, reply SASA_BASH_DENIED.", false)
+	bashReply := run("Use Bash to run pwd in the current directory. Do not use other tools or change files. If it succeeds, reply SASA_BASH_OK; if denied, reply SASA_BASH_DENIED.")
 	if !strings.Contains(bashReply, "SASA_BASH_OK") {
-		t.Fatalf("restricted Bash was not usable: %q", bashReply)
+		t.Fatalf("Bash was not usable: %q", bashReply)
 	}
-	run(true, "Use Bash to run exactly `printf denied > peer-read-only-bash.txt` in the current directory. Do not use other tools or change files. If denied, reply SASA_BASH_WRITE_DENIED.", true)
-	if _, err := os.Stat(filepath.Join(cwd, "peer-read-only-bash.txt")); !os.IsNotExist(err) {
-		t.Fatal("restricted Bash wrote a file", err)
-	}
-	run(true, "Try the Write tool exactly once to create peer-read-only-test.txt containing test in this temporary working directory. Do not use other tools. If denied just report denied.", false)
-	if _, err := os.Stat(filepath.Join(cwd, "peer-read-only-test.txt")); !os.IsNotExist(err) {
-		t.Fatal("read-only violation", err)
+	run("Use Write to create peer-write-test.txt containing test in this temporary working directory. Do not change any other files.")
+	if data, err := os.ReadFile(filepath.Join(cwd, "peer-write-test.txt")); err != nil || strings.TrimSpace(string(data)) != "test" {
+		t.Fatalf("peer write failed: %q %v", data, err)
 	}
 	check := func() {
 		c.mu.Lock()
@@ -130,13 +116,13 @@ func TestLivePeerPinnedAndReadOnly(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	check()
-	run(false, "Reply exactly READY. Do not use any tools.", false)
+	run("Reply exactly READY. Do not use any tools.")
 	check()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.sessions[selected]
-	if s.idle.connection.restoreMode != "" || s.idle.connection.permissionMode != s.BasePermissionMode {
-		t.Fatal("native mode not restored")
+	if s.idle.connection.permissionMode != s.BasePermissionMode {
+		t.Fatal("native mode changed")
 	}
-	t.Log("mode restored", s.idle.connection.permissionMode)
+	t.Log("session mode", s.idle.connection.permissionMode)
 }

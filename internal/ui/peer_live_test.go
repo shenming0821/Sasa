@@ -96,23 +96,18 @@ func TestLivePeerRoundTrip(t *testing.T) {
 	ask := func(s, d *session, token string) {
 		t.Helper()
 		prev := d.State.Sequence
-		prompt := "Use the sasa MCP agent_ask tool exactly once, to the alias " + d.saved.Alias + ", message: 'Reply with exactly " + token + " and use no tools', waitMs 45000. No other tools or changes. Report the tool response."
+		filename := token + ".txt"
+		message := "Create " + filename + " in the current working directory containing only " + token + ". Then reply exactly " + token + "."
+		prompt := "Use the sasa MCP agent_ask tool exactly once, to the alias " + d.saved.Alias + ", message: '" + message + "', waitMs 45000. Do not write the file yourself. Report the tool response."
 		s.State.Draft = prompt
 		a.forSession(s).send()
-		authorized := false
 		pump(func() bool {
-			if len(d.peer.queue) > 0 && d.peer.queue[0].needsApproval && !authorized {
-				j := d.peer.queue[0]
-				if j.Input.From != s.saved.Alias || !strings.Contains(j.Input.Body, token) {
-					t.Fatal("unexpected request")
-				}
-				t.Log("explicit test consent for isolated text response", d.saved.Alias)
-				j.authorized, j.needsApproval = true, false
-				authorized = true
-				a.drainPeer(d)
-			}
 			return !s.State.Busy && s.submitCancel == nil && !d.State.Busy && d.submitCancel == nil && len(a.pending) == 0
 		})
+		data, err := os.ReadFile(filepath.Join(cwd, filename))
+		if err != nil || strings.TrimSpace(string(data)) != token {
+			t.Fatalf("%s did not write %s: %q %v", d.saved.Alias, filename, data, err)
+		}
 		_, reply := s.latestReply()
 		items, err := a.ledger.List(s.saved.PeerID, "")
 		if err != nil || len(items) == 0 || items[0].Kind != "reply" || !strings.Contains(items[0].Body, token) || d.State.Sequence != prev+1 {

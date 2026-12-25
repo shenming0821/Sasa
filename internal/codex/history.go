@@ -28,7 +28,7 @@ func (c *Client) ForkThread(ctx context.Context, id string) (ResumedThread, erro
 	params["config"] = threadConfig(ctx)
 	err := c.Call(ctx, "thread/fork", params, &result)
 	if err == nil {
-		c.bindPeer(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy)
+		c.bindPeer(ctx, result.ThreadMeta.ID)
 	}
 	return result, err
 }
@@ -53,7 +53,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (ResumedThread, er
 	err := c.Call(ctx, "thread/resume", params, &result)
 	defer func() {
 		if err == nil {
-			c.bindPeer(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy)
+			c.bindPeer(ctx, result.ThreadMeta.ID)
 		}
 	}()
 	var rpc *RPCError

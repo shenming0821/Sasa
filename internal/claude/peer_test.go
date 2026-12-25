@@ -12,19 +12,6 @@ import (
 	"time"
 )
 
-func TestRestrictedPeerAllowsBash(t *testing.T) {
-	for _, tool := range []string{"Read", "Grep", "Glob", "Bash", "mcp__sasa__agent_ask"} {
-		if !peerToolAllowed(tool) {
-			t.Fatalf("restricted peer denied %s", tool)
-		}
-	}
-	for _, tool := range []string{"Write", "Edit", "Agent", "mcp__other__tool"} {
-		if peerToolAllowed(tool) {
-			t.Fatalf("restricted peer allowed %s", tool)
-		}
-	}
-}
-
 func TestPeerWarmSendLatency(t *testing.T) {
 	client, cwd := persistentFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -47,14 +34,10 @@ func TestPeerWarmSendLatency(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := idleExecution(t, client, id)
-	send := func(prompt string, restricted bool) time.Duration {
+	send := func(prompt string, mode agent.InteractionMode) time.Duration {
 		t.Helper()
-		call := ctx
-		if restricted {
-			call = peer.ReadOnly(call)
-		}
 		before := time.Now()
-		if _, err := client.Send(call, id, prompt); err != nil {
+		if _, err := client.SendWithOptions(ctx, id, prompt, nil, nil, agent.TurnOptions{Mode: mode}); err != nil {
 			t.Fatal(err)
 		}
 		elapsed := time.Since(before)
@@ -64,8 +47,12 @@ func TestPeerWarmSendLatency(t *testing.T) {
 		}
 		return elapsed
 	}
-	send("restricted-hook", true)
-	send("ordinary", false)
+	send("peer-hook", "")
+	if _, err := os.Stat(filepath.Join(cwd, "mode-controls")); !os.IsNotExist(err) {
+		t.Fatal("peer changed the native permission mode", err)
+	}
+	send("plan", agent.ModePlan)
+	send("ordinary", agent.ModeDefault)
 	modes, err := os.ReadFile(filepath.Join(cwd, "mode-controls"))
 	if err != nil || string(modes) != "plan\ndefault\n" {
 		t.Fatalf("modes %q %v", modes, err)
@@ -74,7 +61,7 @@ func TestPeerWarmSendLatency(t *testing.T) {
 	for _, group := range []string{"short", "long"} {
 		if group == "long" {
 			for i := 0; i < 12; i++ {
-				send(strings.Repeat("x", 60<<10), true)
+				send(strings.Repeat("x", 60<<10), "")
 			}
 		}
 		info, err := os.Stat(transcript)
@@ -83,7 +70,7 @@ func TestPeerWarmSendLatency(t *testing.T) {
 		}
 		var samples []time.Duration
 		for i := 0; i < 100; i++ {
-			samples = append(samples, send("review", true))
+			samples = append(samples, send("review", ""))
 		}
 		slices.Sort(samples)
 		t.Logf("%s startingBytes=%d n=100 p50=%v p95=%v max=%v pid=%d", group, info.Size(), samples[49], samples[94], samples[99], initial.process.Cmd.Process.Pid)

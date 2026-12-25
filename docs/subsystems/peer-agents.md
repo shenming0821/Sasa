@@ -6,7 +6,7 @@
 
 主会话默认名为 `codex-main` 或 `claude-main`，右侧从 `codex-1` 或 `claude-1` 开始。向主会话输入「请用 agent_ask 让 claude-1 复核这次修改」即可发起请求。右侧也可在用户发起的新一轮中反向询问主会话。
 
-告诉主会话「另开一个 Codex，用 GPT-6.3 low」。主会话可直接调用 `agent_open`，传入 `{"to":{"runtime":"codex","model":"gpt-6.3","effort":"low"}}`。每次新请求都在当前工作区的右侧分屏新建标签。已有分屏时复用窗格。省略 `message` 只开窗口，传入 `message` 同时按原有发问权限异步派发任务。重试时沿用相同的 `clientRequestId`。回执中的 `opened` 表示标签已创建，连接进度可用 `agent_list` 查询。
+告诉主会话「另开一个 Codex，用 GPT-6.3 low」。主会话可直接调用 `agent_open`，传入 `{"to":{"runtime":"codex","model":"gpt-6.3","effort":"low"}}`。每次新请求都在当前工作区的右侧分屏新建标签。已有分屏时复用窗格。省略 `message` 只开窗口，传入 `message` 同时按新会话权限异步派发任务。重试时沿用相同的 `clientRequestId`。回执中的 `opened` 表示标签已创建，连接进度可用 `agent_list` 查询。
 
 模型可传完整 ID 或唯一简称。系统会返回重名候选或可用的推理强度。省略模型时优先使用「设为默认」指定的模型，其次用该 Runtime 上次使用的模型。`agent_open` 在两者均为空时读取模型列表中的默认项。只有用户发起的轮次可以调用 `agent_open`。
 
@@ -17,7 +17,7 @@
 - `internal/peer/endpoint.go` 的本机 HTTP MCP 端点检查 Host、Origin 和每条连接的独立 Bearer。原生工具事件提供一次性调用标识，UI 再核对当前会话、原生 thread 和 Send 确认的轮次。Claude 同时校验顶层 prompt 与 tool use。
 - `agent_list` 列出存活会话。`agent_ask` 默认等待 30 秒，最长 45 秒，0 表示异步。遇到同步等待成环、阻塞或超时先返回回执。`agent_note` 只在已有会话下次开轮附入上下文。`agent_inbox` 支持 list、read 和 ack。输入正文上限 64 KiB，回复内联 16 KiB，余下用返回的游标读取。
 - 每个人工轮次默认可发问 1 次。点「往返」选择对方和 2 或 3 跳后，下一轮使用这份共享额度。服务端在受理事务内扣减，按发送方与 clientRequestId 去重。通知轮无发问额度。人工插话成功并入 Codex 当前轮时，中断原请求的回复归属。
-- Claude 自动轮强制计划模式并通过 PreToolUse 限制工具，允许 Bash 执行 `git status`、`git diff` 等只读检查，写入由计划模式转为审批。Codex 自动轮要求工具清单只有 Sasa，使用只读沙箱、关闭网络并禁止审批提权。无法隔离外部 MCP 时，用户可拒绝或点击「仅授权本次修改」，按当前会话原权限执行该请求。待审批和待回答的问题交由用户处理。自动只读通知不可用时，回复可从收件箱查看，仍在等待的会话在下一次真人输入时带入结果。
+- `agent_open` 携带的任务、`agent_ask` 请求和异步回复均按接收会话的权限执行。Codex 使用该会话的沙箱、网络和审批策略，Claude 沿用当前权限模式。用户选择的计划模式和运行时自身的审批规则仍然生效。
 - `internal/ui/peer.go` 在会话所有者上串行受理，等待在各 HTTP 请求内进行。每个目标单独排队。只通过同轮最终正文和完成事件结算，正文缺失时查询一次原生历史。断连后清除旧队列，已排队项取消，在途结果无法核实时标为中断。
 
 ## 数据及恢复

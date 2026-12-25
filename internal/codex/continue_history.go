@@ -84,7 +84,7 @@ func (c *Client) continueHistory(ctx context.Context, id string, sources []strin
 	if err := c.Call(ctx, "thread/resume", params, &result); err != nil {
 		return result, err
 	}
-	c.bindPeer(ctx, result.ThreadMeta.ID, result.Sandbox, result.Policy)
+	c.bindPeer(ctx, result.ThreadMeta.ID)
 	if result.ThreadMeta.ID == "" || result.Cwd != cwd || result.ThreadMeta.Status.Type != "idle" {
 		return result, fmt.Errorf("Codex 未返回同一目录的空闲会话")
 	}

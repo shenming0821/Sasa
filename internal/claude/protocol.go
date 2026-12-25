@@ -35,7 +35,6 @@ type permission struct {
 }
 
 type execution struct {
-	restricted            bool
 	promptID              string
 	promptText            string
 	notes                 string
@@ -276,7 +275,6 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	run.turnDone = make(chan struct{})
 	run.connection = &sessionProcess{next: make(chan nextExecution), model: model, effort: effort, config: c.processConfiguration(s.Cwd)}
 	run.connection.link = peer.Link(ctx)
-	run.restricted = peer.Restricted(ctx)
 	run.diagnostics = diagnostics
 	if identity.ID != "" {
 		s.run = run
@@ -630,7 +628,7 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		return turn, fmt.Errorf("Claude 旧任务尚待核验，不能重复发送")
 	}
 	if idle := s.idle; idle != nil && idle.connection.backgroundRuns.Load() > 0 {
-		if peer.Restricted(ctx) || idle.connection.link != peer.Link(ctx) {
+		if idle.connection.link != peer.Link(ctx) {
 			c.mu.Unlock()
 			return turn, fmt.Errorf("Claude 后台任务仍在运行，无法隔离当前请求")
 		}
@@ -712,9 +710,6 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		run, _, err = c.spawn(ctx, s, identity, model, effort)
 	}
 	if err == nil {
-		if peer.Restricted(ctx) {
-			mode = agent.ModePlan
-		}
 		err = run.setMode(ctx, mode)
 		if err != nil {
 			run.stopProcess()

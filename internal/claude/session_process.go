@@ -31,7 +31,6 @@ type sessionProcess struct {
 	backgroundRuns        atomic.Int32
 	model, effort, config string
 	permissionMode        string
-	restoreMode           string
 }
 
 func (c *Client) ReleaseIdleThread(ctx context.Context, id string) (bool, error) {
@@ -183,8 +182,7 @@ func (c *Client) trimIdleProcesses() {
 
 func (r *execution) continueWith(ctx context.Context, identity agent.TurnIdentity) (*execution, error) {
 	next := &execution{
-		restricted: peer.Restricted(ctx),
-		client:     r.client, session: r.session, identity: identity,
+		client: r.client, session: r.session, identity: identity,
 		process: r.process, done: r.done, writeMu: r.writeMu, controls: r.controls,
 		diagnostics: r.diagnostics, connection: r.connection, turnDone: make(chan struct{}),
 		pending: make(map[string]permission), resolved: make(map[string]bool),

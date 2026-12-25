@@ -24,20 +24,18 @@ type Endpoint struct {
 }
 
 type Connection struct {
-	Pinned          atomic.Bool
-	Ready           atomic.Bool
-	ReadOnlyCapable atomic.Bool
-	endpoint        *Endpoint
-	token           string
-	ID              string
-	mu              sync.Mutex
-	proofs          map[string]Proof
-	changed         chan struct{}
+	Pinned   atomic.Bool
+	Ready    atomic.Bool
+	endpoint *Endpoint
+	token    string
+	ID       string
+	mu       sync.Mutex
+	proofs   map[string]Proof
+	changed  chan struct{}
 }
 
 type Proof struct{ Thread, Turn, Name string }
 type linkKey struct{}
-type readKey struct{}
 type contextKey struct{}
 
 // Keep queued notes separate from the user's text, commands and attachments.
@@ -59,8 +57,6 @@ func Link(ctx context.Context) *Connection {
 	c, _ := ctx.Value(linkKey{}).(*Connection)
 	return c
 }
-func ReadOnly(ctx context.Context) context.Context { return context.WithValue(ctx, readKey{}, true) }
-func Restricted(ctx context.Context) bool          { return ctx.Value(readKey{}) == true }
 
 func Listen(invoke func(context.Context, *Connection, Call) (any, error)) (*Endpoint, error) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -180,8 +176,8 @@ func tools() []any {
 		list = append(list, map[string]any{"name": name, "description": description, "inputSchema": schema, "annotations": map[string]bool{"readOnlyHint": name == "agent_list", "destructiveHint": false, "openWorldHint": false}})
 	}
 	add("agent_list", "列出同工作区在线和连接中的会话、别名、模型与推理强度", map[string]any{})
-	add("agent_open", "用户要求另开、新建或分屏时优先用此工具直接新开右侧会话。指定 to.runtime、to.model、to.effort。省略 message 只开窗口，提供 message 同时按 agent_ask 权限异步派发。已受理后用 agent_list 查看进度。", map[string]any{"to": launch, "message": str, "clientRequestId": str}, "to")
-	add("agent_ask", "请求其他会话审核或回答。默认只读，受理后不要重复提交。", map[string]any{"to": target, "message": str, "clientRequestId": str, "waitMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 45000}, "maxAutoRounds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3}}, "to", "message")
+	add("agent_open", "用户要求另开、新建或分屏时优先用此工具直接新开右侧会话。指定 to.runtime、to.model、to.effort。省略 message 只开窗口，提供 message 同时按新会话权限异步派发。已受理后用 agent_list 查看进度。", map[string]any{"to": launch, "message": str, "clientRequestId": str}, "to")
+	add("agent_ask", "请其他会话按其当前权限执行任务、审核或回答。受理后不要重复提交。", map[string]any{"to": target, "message": str, "clientRequestId": str, "waitMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 45000}, "maxAutoRounds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3}}, "to", "message")
 	add("agent_note", "给在线会话留言，下一轮读取", map[string]any{"to": target, "message": str, "clientRequestId": str}, "to", "message")
 	add("agent_inbox", "列出、读取或确认收件箱消息", map[string]any{"action": map[string]any{"enum": []string{"list", "read", "ack"}}, "id": str}, "action")
 	return list

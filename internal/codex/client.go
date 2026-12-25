@@ -360,7 +360,7 @@ func (c *Client) StartThread(ctx context.Context, cwd string) (Thread, error) {
 	params["config"] = threadConfig(ctx)
 	err := c.Call(ctx, "thread/start", params, &thread)
 	if err == nil {
-		c.bindPeer(ctx, thread.Thread.ID, thread.Sandbox, thread.ApprovalPolicy)
+		c.bindPeer(ctx, thread.Thread.ID)
 	}
 	return thread, err
 }
@@ -373,45 +373,16 @@ func threadConfig(ctx context.Context) map[string]any {
 	return config
 }
 
-type peerBinding struct {
-	link              *peer.Connection
-	sandbox, approval json.RawMessage
-	restore           bool
-}
-
-func (c *Client) bindPeer(ctx context.Context, id string, sandbox, approval json.RawMessage) {
+func (c *Client) bindPeer(ctx context.Context, id string) {
 	link := peer.Link(ctx)
 	if !link.Valid() || id == "" {
 		return
 	}
-	c.peerLinks.Store(id, &peerBinding{link: link, sandbox: sandbox, approval: approval})
-	link.ReadOnlyCapable.Store(len(sandbox) > 0 && len(approval) > 0 && c.isolatedPeerTools(ctx, id))
-}
-
-// The filesystem sandbox does not constrain external MCP servers. Unknown
-// inventory, pagination or any additional server requires user intervention.
-func (c *Client) isolatedPeerTools(ctx context.Context, id string) bool {
-	var status struct {
-		Data []struct {
-			Name  string
-			Tools map[string]json.RawMessage
-		}
-		NextCursor *string
+	c.peerLinks.Store(id, link)
+	if !link.Ready.Load() {
+		// Wait for Codex to discover Sasa's tools before the side pane checks readiness.
+		_ = c.Call(ctx, "mcpServerStatus/list", map[string]any{"threadId": id, "detail": "toolsAndAuthOnly"}, nil)
 	}
-	params := map[string]any{"threadId": id, "detail": "toolsAndAuthOnly"}
-	if c.Call(ctx, "mcpServerStatus/list", params, &status) != nil || status.NextCursor != nil || len(status.Data) != 1 {
-		return false
-	}
-	server := status.Data[0]
-	if server.Name != "sasa" {
-		return false
-	}
-	for _, name := range []string{"agent_list", "agent_ask", "agent_note", "agent_inbox"} {
-		if server.Tools[name] == nil {
-			return false
-		}
-	}
-	return len(server.Tools) == 4 || len(server.Tools) == 5 && server.Tools["agent_open"] != nil
 }
 
 func (c *Client) confirmPeerCall(raw json.RawMessage) {
@@ -423,7 +394,7 @@ func (c *Client) confirmPeerCall(raw json.RawMessage) {
 		return
 	}
 	if entry, ok := c.peerLinks.Load(event.ThreadID); ok {
-		entry.(*peerBinding).link.Confirm(event.Item.ID, peer.Proof{Thread: event.ThreadID, Turn: event.TurnID, Name: event.Item.Tool})
+		entry.(*peer.Connection).Confirm(event.Item.ID, peer.Proof{Thread: event.ThreadID, Turn: event.TurnID, Name: event.Item.Tool})
 	}
 }
 

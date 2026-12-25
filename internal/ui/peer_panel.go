@@ -504,22 +504,6 @@ func (a *App) peerActions(c *native.Context, s *session, label string) {
 		s.peer.paused = false
 		a.drainPeer(s)
 	}
-	if len(s.peer.queue) > 0 && s.peer.queue[0].needsApproval {
-		j := s.peer.queue[0]
-		native.Text(c, "无法隔离外部工具。授权后将按本会话原有权限执行。").FontSize(12).TextColor(c.Theme().Warning).Padding(4, 10)
-		native.Scroll(c).FillWidth().Height(90).Children(func() {
-			native.Text(c, j.Input.From+" → "+s.saved.Alias+" · "+j.Input.Body).FontSize(12).Padding(6, 10).Selectable()
-		})
-		if quietButtonText(c, "仅授权本次修改") {
-			j.authorized = true
-			j.needsApproval = false
-			a.drainPeer(s)
-		}
-		if quietButtonText(c, "拒绝请求") {
-			a.finishPeer(j, "cancelled", "declined", "")
-			a.drainPeer(s)
-		}
-	}
 }
 func (a *App) peerRename(c *native.Context) {
 	s := a.aliasTarget

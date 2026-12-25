@@ -31,7 +31,7 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 		return result, err
 	}
 	id := result.Thread.ThreadMeta.ID
-	c.bindPeer(ctx, id, result.Thread.Sandbox, result.Thread.Policy)
+	c.bindPeer(ctx, id)
 	if id == "" || id == threadID || result.Thread.Cwd == "" {
 		return result, fmt.Errorf("历史编辑返回的会话标识或目录不完整")
 	}

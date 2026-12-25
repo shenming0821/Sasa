@@ -46,13 +46,14 @@ func TestProtocolHelper(t *testing.T) {
 		switch scenario {
 		case "peer-context":
 			var params struct {
-				AdditionalContext map[string]struct{ Kind, Name, Value string }
+				AdditionalContext             map[string]struct{ Kind, Name, Value string }
+				SandboxPolicy, ApprovalPolicy json.RawMessage
 			}
 			if m.Method != "turn/start" || json.Unmarshal(m.Params, &params) != nil {
 				os.Exit(31)
 			}
 			note := params.AdditionalContext["sasa"]
-			if note.Name != "sasa_agent" || note.Kind != "untrusted" || note.Value != "note" {
+			if params.SandboxPolicy != nil || params.ApprovalPolicy != nil || note.Name != "sasa_agent" || note.Kind != "untrusted" || note.Value != "note" {
 				os.Exit(32)
 			}
 			enc.Encode(envelope{ID: m.ID, Error: &RPCError{Code: -32600, Message: "additional context name must match [a-z][a-z0-9_]{0,63}"}})
@@ -542,7 +543,7 @@ func fixture(t *testing.T, scenario string) *Client {
 }
 func TestPeerContextNameAndRejectedStart(t *testing.T) {
 	c := fixture(t, "peer-context")
-	c.peerLinks.Store("thread", &peerBinding{})
+	c.peerLinks.Store("thread", &peer.Connection{})
 	_, err := c.Send(peer.WithNotes(t.Context(), "note"), "thread", "hello")
 	var rejected *agent.NotSubmittedError
 	if !errors.As(err, &rejected) {
