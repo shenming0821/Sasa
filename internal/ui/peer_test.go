@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	native "github.com/egoist/mygo/ui"
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
+	"github.com/shenming0821/Sasa/internal/codex"
 	"github.com/shenming0821/Sasa/internal/peer"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
@@ -29,6 +31,17 @@ func (peerStartBackend) StartThread(context.Context, string) (agent.Thread, erro
 	var thread agent.Thread
 	thread.Thread.ID = "started-side"
 	return thread, nil
+}
+
+type peerRestoreBackend struct {
+	recoveryBackend
+	cwd     string
+	resumed chan string
+}
+
+func (b *peerRestoreBackend) ResumeThread(_ context.Context, id string) (codex.ResumedThread, error) {
+	b.resumed <- id
+	return codex.ResumedThread{ThreadMeta: codex.ThreadMeta{ID: id, Status: codex.ThreadStatus{Type: "idle"}}, Cwd: b.cwd}, nil
 }
 
 type peerFrame struct {
@@ -395,6 +408,71 @@ func TestPeerAutoCreatePrefersDefaultModel(t *testing.T) {
 	}
 }
 
+func TestPeerMessageShowsAsUserBubble(t *testing.T) {
+	a, _, _ := peerApp(t)
+	side := fixtureSide(a, a.State.Cwd)
+	incoming := peer.Message{ID: "message", Request: "request", From: a.session.saved.Alias, To: side.saved.Alias, Kind: "ask", Body: "复核 peer_panel.go 的改动"}
+	stored := &app.Message{ID: incoming.ID, Role: "user", TurnID: "turn", Text: incoming.Prompt(), Delivery: "sent", Done: true}
+	side.saved.PeerTurns = map[string]string{"turn": peerDigest(stored.Text)}
+	if !side.agentMessage(stored) || a.forSession(side).messageEditReason(stored) != "Agent 消息只读" {
+		t.Fatal("a restored agent request must stay recognised and read-only")
+	}
+	tester := native.NewTester(func(c *native.Context) { a.forSession(side).userMessage(c, stored) }, 640, 320)
+	if !tester.HasText(incoming.Body) || !tester.HasText("来自 "+incoming.From) {
+		t.Fatal("agent request did not render as a user bubble", tester.Texts())
+	}
+	for _, hidden := range []string{"Sasa Agent 消息", "请按本会话当前权限", "不代表用户授权"} {
+		if tester.HasText(hidden) {
+			t.Fatal("routing header leaked into the bubble", hidden)
+		}
+	}
+	matches := sessionFindMatches([]*app.Message{stored}, "peer_panel")
+	if len(matches) != 1 || !strings.HasPrefix(string([]rune(incoming.Body)[matches[0].start:]), "peer_panel") {
+		t.Fatal("find offsets do not follow the displayed body", matches)
+	}
+	if title := (conversationEntry{user: stored}).title(); title != incoming.Body {
+		t.Fatal("navigator titled the request with its routing header", title)
+	}
+	side.State.Messages = []*app.Message{stored}
+	if title := side.title(); title != incoming.Body {
+		t.Fatal("tab titled the session with its routing header", title)
+	}
+	side.saved.Title = "【Sasa Agent 消息 · codex-main …"
+	if title := side.title(); title != incoming.Body {
+		t.Fatal("a header saved by an earlier version became the title", title)
+	}
+	side.State.Messages = nil
+	if title := side.title(); title != "新会话" {
+		t.Fatal("a header saved by an earlier version became the title", title)
+	}
+	side.saved.Title = incoming.Prompt()
+	if _, body, ok := peer.SplitPrompt(side.saved.Title); !ok {
+		t.Fatal("a stored prompt no longer splits")
+	} else if title := side.title(); title != body {
+		t.Fatal("a stored prompt did not yield its body as the title", title)
+	}
+}
+
+func TestPeerRepliesAttachInFull(t *testing.T) {
+	a, _, _ := peerApp(t)
+	s := a.session
+	long := strings.Repeat("好", 10000)
+	s.peer.notices = []peer.Message{{ID: "a", Kind: "reply", From: "codex-1", Body: long}, {ID: "b", Kind: "reply", From: "codex-1", Body: "short"}}
+	text, batch := s.peerMessages(true, true)
+	if strings.Count(text, "好") != 10000 || !strings.HasSuffix(text, "short") || len(batch) != 2 {
+		t.Fatal("a reply was cut or left out of the next turn")
+	}
+	s.peer.notices = []peer.Message{{ID: "c", Kind: "reply", From: "codex-1", Body: strings.Repeat("字", 30000)}}
+	text, batch = s.peerMessages(true, true)
+	if len(text) > 64<<10+64 || !strings.Contains(text, "此处已截断") || !utf8.ValidString(text) || len(batch) != 1 {
+		t.Fatal("an oversized reply did not stop at the context limit")
+	}
+	s.peer.notices = append(s.peer.notices, peer.Message{ID: "d", Kind: "reply", From: "codex-1", Body: "later"})
+	if _, batch = s.peerMessages(true, true); len(batch) != 1 {
+		t.Fatal("the context limit did not defer the next reply")
+	}
+}
+
 func TestPeerCycleCancellationAndRestore(t *testing.T) {
 	a, _, _ := peerApp(t)
 	x := fixtureSide(a, a.State.Cwd)
@@ -427,7 +505,9 @@ func TestPeerCycleCancellationAndRestore(t *testing.T) {
 	if err := a.persist(); err != nil {
 		t.Fatal(err)
 	}
-	restored := New(stubBackend{}, "restore", "", nil)
+	backend := &peerRestoreBackend{cwd: a.State.Cwd, resumed: make(chan string, 4)}
+	backend.pages = []codex.TurnsPage{{}}
+	restored := New(backend, "restore", "", nil)
 	if err := restored.AttachStore(a.store); err != nil {
 		t.Fatal(err)
 	}
@@ -435,9 +515,19 @@ func TestPeerCycleCancellationAndRestore(t *testing.T) {
 		t.Fatal("side selection lost", restored.activeWorkspace, restored.selectedPeers)
 	}
 	for _, s := range restored.sideSessions() {
-		if !s.peer.dormant || s.online() || len(s.peer.queue) > 0 {
-			t.Fatal("automatic startup")
+		if s.peer.dormant || s.online() || s.loaded || len(s.peer.queue) > 0 {
+			t.Fatal("a restored side session must recover like a main tab")
 		}
+	}
+	queue := make(chan func(), 8)
+	restored.dispatch = func(fn func()) { queue <- fn }
+	restored.recoverSelectedSession()
+	resumed := map[string]bool{}
+	for range 2 {
+		resumed[<-backend.resumed] = true
+	}
+	if !resumed["origin"] || !resumed[x.State.ThreadID] || len(backend.resumed) != 0 {
+		t.Fatalf("startup resumed %v; want the main tab and the shown side tab only", resumed)
 	}
 }
 
@@ -482,18 +572,29 @@ func TestPeerPanelAndFocus(t *testing.T) {
 	a.paneFocusPending = ""
 	x := fixtureSide(a, a.State.Cwd)
 	y := fixtureSide(a, a.State.Cwd)
+	x.saved.CustomTitle, y.saved.CustomTitle = "审查界面", "编写测试"
 	a.showSide(x)
 	if a.session != main || a.sessionPane(x) != right || a.sessionPane(y) != right || len(right.Tabs) != 2 || a.rightTab != "files" || !a.historyOpen {
 		t.Fatal("agent tabs must use the manual split without changing the sidebar or main focus")
 	}
 	tt := native.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if err := tt.Click(y.saved.Alias); err != nil {
+	if !tt.HasText("编写测试") || tt.HasText("收件箱") || tt.HasText("右 · "+y.saved.Alias) {
+		t.Fatal("side tabs must show session titles without the agent toolbar", tt.Texts())
+	}
+	if err := tt.Click(fmt.Sprintf("会话标签 %d", y.id)); err != nil {
 		t.Fatal(err)
 	}
 	if a.session != y || owner.Active != sessionTabID(main.id) || right.Active != sessionTabID(y.id) || a.selectedPeers[a.activeWorkspace] != y.saved.PeerID {
 		t.Fatal("normal tab focus or main selection lost")
 	}
+	if err := tt.RightClick("会话面板 " + right.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items := tt.Menu(); !slices.Contains(items, "修改智能体别名") || !slices.Contains(items, "设置往返次数") {
+		t.Fatal("alias and round settings left the pane menu", items)
+	}
+	tt.Key(0, native.KeyEscape)
 	if err := tt.Click("智能体分屏"); err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +609,7 @@ func TestPeerPanelAndFocus(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click("关闭智能体 " + y.saved.Alias); err != nil {
+	if err := tt.Click(fmt.Sprintf("关闭会话标签 %d", y.id)); err != nil {
 		t.Fatal(err)
 	}
 	if y.open || !x.online() || !main.open {
@@ -557,7 +658,7 @@ func TestPeerConcurrentWaitAndTimeout(t *testing.T) {
 	if len(side.peer.queue) != 1 || !side.peer.queue[0].Waiting {
 		t.Fatal("expected queued waiter")
 	}
-	for _, call := range []peer.Call{{Name: "agent_list"}, {Name: "agent_inbox", Arguments: peer.Arguments{Action: "list"}}, ask} {
+	for _, call := range []peer.Call{{Name: "agent_list"}, ask} {
 		read := send(call)
 		dispatch()
 		if result := <-read; result.err != nil {
@@ -604,7 +705,7 @@ func TestPeerRouteLatency(t *testing.T) {
 		}
 		return nil
 	}
-	for _, mode := range []string{"idle", "snapshot", "two-targets", "inbox"} {
+	for _, mode := range []string{"idle", "snapshot", "two-targets"} {
 		var accepted, completed []time.Duration
 		for i := range 100 {
 			a.beginHumanBudget()
@@ -640,11 +741,6 @@ func TestPeerRouteLatency(t *testing.T) {
 			}
 			j := dest.peer.queue[0]
 			a.bindPeerTurn(j, fmt.Sprint(i))
-			if mode == "inbox" {
-				if _, err := a.ledger.List(link.ID, ""); err != nil {
-					t.Fatal(err)
-				}
-			}
 			start = time.Now()
 			a.finishPeer(j, "replied", "", "done")
 			if err := <-done; err != nil {

@@ -546,6 +546,12 @@ func (a *App) paneMenu(root string, pane *storage.PaneNode) func(*native.Menu) {
 		if menu.Item("纵向分屏").Disabled(bounds.H < 440 || bounds.W < 320).Chosen() {
 			a.splitPane(root, pane, "vertical")
 		}
+		for _, target := range a.sessions {
+			if target.open && sessionTabID(target.id) == pane.Active && a.endpoint != nil && (target.saved.Side || len(a.sideSessions()) > 0) {
+				a.peerMenu(menu, target)
+				break
+			}
+		}
 		if len(visiblePaneLeaves(a.layoutFor(root).Root)) == 1 {
 			return
 		}

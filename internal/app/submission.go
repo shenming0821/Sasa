@@ -71,7 +71,7 @@ func (s *State) RejectSubmission() {
 	}
 	message.Delivery = "unsent"
 	if message.AgentSource {
-		s.Notice = "Agent 消息未发送，请在收件箱查看"
+		s.Notice = "Agent 消息未发送"
 		return
 	}
 	if message.Edited {

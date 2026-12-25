@@ -358,16 +358,18 @@ func (a *App) finishMessageEdit() {
 }
 
 func (a *App) userMessage(c *native.Context, message *app.Message) {
-	if a.agentMessage(message) {
-		a.peerMessage(c, message.Text)
-		return
-	}
 	editing := a.edit != nil && a.edit.ID == message.ID && !slices.Contains(a.startupMessages, message)
 	if editing && !a.editPreparing && !a.editSending {
 		a.messageEditBox(c, message)
 		return
 	}
 	text := message.Text
+	var source string
+	if a.agentMessage(message) {
+		if from, body, ok := peer.SplitPrompt(message.Text); ok {
+			source, text = from, body
+		}
+	}
 	if editing {
 		text = strings.TrimSpace(a.edit.Text)
 	}
@@ -377,6 +379,11 @@ func (a *App) userMessage(c *native.Context, message *app.Message) {
 	box.Children(func() {
 		if len(message.Images) > 0 {
 			a.messageImages(c, message)
+		}
+		if source != "" {
+			native.Row(c).FillWidth().Justify(native.End).Children(func() {
+				native.Text(c, "来自 "+source).FontSize(11).TextColor(theme.TextMuted)
+			})
 		}
 		if text != "" {
 			native.Row(c).FillWidth().Justify(native.End).Children(func() {

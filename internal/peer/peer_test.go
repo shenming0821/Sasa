@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 func TestAddressResolution(t *testing.T) {
@@ -34,6 +33,21 @@ func TestAddressResolution(t *testing.T) {
 		}
 		if ids != test.want || (err != nil) != test.fail {
 			t.Errorf("%+v got %s %v", test, ids, err)
+		}
+	}
+}
+
+func TestSplitPrompt(t *testing.T) {
+	for _, kind := range []string{"ask", "reply", "notice"} {
+		m := Message{ID: "m", Request: "r", From: "codex · 1", Kind: kind, Body: "复核 internal/ui/peer_panel.go\n\n第二行"}
+		from, body, ok := SplitPrompt(m.Prompt())
+		if !ok || from != m.From || body != m.Body {
+			t.Fatal(kind, from, body, ok)
+		}
+	}
+	for _, text := range []string{"普通消息", "【Sasa Agent 消息 · a · ask · r】", "【Sasa Agent 消息 · a · ask · r】\n缺少说明\n正文"} {
+		if _, _, ok := SplitPrompt(text); ok {
+			t.Fatal("split a plain message", text)
 		}
 	}
 }
@@ -78,24 +92,11 @@ func TestLedgerRecoveryAndBoundaries(t *testing.T) {
 		t.Fatal("duplicate completion")
 	}
 	receipt, err := l.Replay(a.ID, call, target)
-	if err != nil || !receipt.Truncated || len(receipt.Body) > 16384 || !utf8.ValidString(receipt.Body) {
-		t.Fatal("preview", err)
+	if err != nil || receipt.Body != reply || r.Body != reply {
+		t.Fatal("incomplete reply", err)
 	}
-	if _, err = l.Read(b.ID, r.Reply, false); err == nil {
+	if _, err = l.Read(b.ID, r.Reply); err == nil {
 		t.Fatal("cross-owner read")
-	}
-	var body string
-	for id := r.Reply; id != ""; {
-		page, err := l.Inbox(a.ID, Arguments{Action: "read", ID: id})
-		if err != nil {
-			t.Fatal(err)
-		}
-		data := page.(map[string]any)
-		body += data["message"].(Message).Body
-		id = data["next"].(string)
-	}
-	if body != reply {
-		t.Fatal("lost text")
 	}
 	call.Message = "changed"
 	if _, err = l.Replay(a.ID, call, target); err == nil {
@@ -120,11 +121,11 @@ func TestLedgerRecoveryAndBoundaries(t *testing.T) {
 	if err != nil || got.Status != "interrupted" {
 		t.Fatal(got, err)
 	}
-	if interrupted, err := l.Read(a.ID, got.Reply, false); err != nil || interrupted.Kind != "notice" || interrupted.Request != got.Request {
+	if interrupted, err := l.Read(a.ID, got.Reply); err != nil || interrupted.Kind != "notice" || interrupted.Request != got.Request {
 		t.Fatal("missing interruption notice", interrupted, err)
 	}
-	msg, err := l.Read(a.ID, r.Reply, false)
-	if err != nil || msg.Ack || msg.Body != reply {
+	msg, err := l.Read(a.ID, r.Reply)
+	if err != nil || msg.Body != reply {
 		t.Fatal("reply lost")
 	}
 }

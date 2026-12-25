@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
@@ -31,9 +32,6 @@ type peerState struct {
 	setupKind             agent.AgentKind
 	aliasTarget           *session
 	aliasDraft, peerError string
-	mailbox               *session
-	mail                  []peer.Message
-	detail                *peer.Message
 }
 
 type peerChoice struct {
@@ -270,14 +268,6 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 		case "agent_list":
 			finish(map[string]any{"agents": a.addresses(s, true)}, nil)
 			return
-		case "agent_inbox":
-			value, err := a.ledger.Inbox(link.ID, call.Arguments)
-			if err == nil && call.Action == "ack" {
-				key, _, _ := strings.Cut(call.ID, ":")
-				s.ackMessage(key)
-			}
-			finish(value, err)
-			return
 		case "agent_open":
 			if s.peer.active != nil || s.peer.budget == nil || s.peer.budget.stopped {
 				finish(nil, errors.New("仅支持用户发起的轮次新建会话"))
@@ -447,19 +437,29 @@ func (s *session) peerMessages(notes, replies bool) (string, []peer.Message) {
 			continue
 		}
 		prompt := m.Prompt()
-		if text.Len()+len(prompt)+2 > 64<<10 {
-			prompt = fmt.Sprintf("Agent 消息 %s，请通过 agent_inbox read 读取全文", m.ID)
-			if text.Len()+len(prompt)+2 > 64<<10 {
-				break
-			}
+		if text.Len() > 0 && text.Len()+len(prompt)+2 > 64<<10 {
+			break
 		}
 		if text.Len() > 0 {
 			text.WriteString("\n\n")
 		}
-		text.WriteString(prompt)
+		text.WriteString(clipPrompt(prompt))
 		batch = append(batch, m)
 	}
 	return text.String(), batch
+}
+
+// clipPrompt keeps one oversized reply within the context a turn accepts.
+func clipPrompt(prompt string) string {
+	const limit = 64 << 10
+	if len(prompt) <= limit {
+		return prompt
+	}
+	end := limit
+	for !utf8.RuneStart(prompt[end]) {
+		end--
+	}
+	return prompt[:end] + "\n【内容超过 64 KiB，此处已截断】"
 }
 
 func (a *App) deliveredPeer(s *session, batch []peer.Message) {
@@ -883,6 +883,17 @@ func (s *session) lastAgentSubmission() bool {
 		}
 	}
 	return false
+}
+
+// conversationText is what a message shows as. A request from another agent
+// keeps its routing header in what the runtime receives and shows only its body.
+func conversationText(m *app.Message) string {
+	if m.Role == "user" {
+		if _, body, ok := peer.SplitPrompt(m.Text); ok {
+			return body
+		}
+	}
+	return m.Text
 }
 
 func (a *App) branchConnection() *peer.Connection {

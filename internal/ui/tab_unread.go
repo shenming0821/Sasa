@@ -20,7 +20,7 @@ func (a *App) readingSession(s *session) bool {
 	if s.saved.Side {
 		for _, pane := range visiblePaneLeaves(root.layouts[root.activeWorkspace].Root) {
 			if pane.Active == sessionTabID(s.id) {
-				return root.mainWindowFocused() && root.mailbox != s && root.aliasTarget != s && (root.setupKind == "" || root.setupPane != pane.ID)
+				return root.mainWindowFocused() && root.aliasTarget != s && (root.setupKind == "" || root.setupPane != pane.ID)
 			}
 		}
 		return false

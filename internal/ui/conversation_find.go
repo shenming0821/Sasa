@@ -863,7 +863,7 @@ func sessionFindMatches(messages []*app.Message, query string) []sessionMatch {
 		if m == nil || m.Text == "" || m.Role != "user" && m.Role != "assistant" || m.ContextCompaction {
 			continue
 		}
-		text := m.Text
+		text := conversationText(m)
 		ranges := sessionFindRanges(text, query)
 		if m.Role == "assistant" {
 			ranges = append(sessionFindRangeMarks(m.Text, ranges, [2]int{-1, -1}).covers, sessionFindCodeRanges(m.Text, query)...)

@@ -154,9 +154,9 @@ type Call struct {
 	Arguments
 }
 type Arguments struct {
-	To                                   json.RawMessage
-	Message, ClientRequestID, Action, ID string
-	WaitMS, MaxAutoRounds                *int
+	To                       json.RawMessage
+	Message, ClientRequestID string
+	WaitMS, MaxAutoRounds    *int
 }
 
 func tools() []any {
@@ -179,7 +179,6 @@ func tools() []any {
 	add("agent_open", "用户要求另开、新建或分屏时优先用此工具直接新开右侧会话。指定 to.runtime，用户指定模型或推理强度时再传 to.model 或 to.effort。省略 message 只开窗口，提供 message 同时按新会话权限异步派发。已受理后用 agent_list 查看进度。", map[string]any{"to": launch, "message": str, "clientRequestId": str}, "to")
 	add("agent_ask", "请其他会话按其当前权限执行任务、审核或回答。受理后不要重复提交。", map[string]any{"to": target, "message": str, "clientRequestId": str, "waitMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 45000}, "maxAutoRounds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3}}, "to", "message")
 	add("agent_note", "给在线会话留言，下一轮读取", map[string]any{"to": target, "message": str, "clientRequestId": str}, "to", "message")
-	add("agent_inbox", "列出、读取或确认收件箱消息", map[string]any{"action": map[string]any{"enum": []string{"list", "read", "ack"}}, "id": str}, "action")
 	return list
 }
 

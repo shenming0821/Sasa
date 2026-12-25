@@ -486,6 +486,61 @@ func TestClosingLastTabRemovesItsSplitPane(t *testing.T) {
 	}
 }
 
+// A list builds the rows it did not plan for while it lays out, after the
+// focused pane's session was selected again. Those rows must still read
+// their own conversation: per-session message IDs such as user-11 repeat
+// across sessions, and one row handle cannot belong to two rows.
+func TestSplitConversationLateRowsKeepTheirSession(t *testing.T) {
+	const root = "/project"
+	a := New(stubBackend{}, "test", root, nil)
+	a.dispatch = func(work func()) { work() }
+	owner := a.session
+	left := focusedPane(a.layoutFor(root))
+	a.splitCurrentTab(root, left)
+	right := left.TabSplits[sessionTabID(owner.id)].Right
+	a.newSession(root)
+	child := a.session
+	a.selectSession(child)
+	message := func(id, turn, role, text string) *app.Message {
+		return &app.Message{ID: id, TurnID: turn, Role: role, Text: text, Delivery: "sent", Done: true, SentAt: time.Now()}
+	}
+	round := func(index int) []*app.Message {
+		turn := fmt.Sprintf("turn-%d", index)
+		return []*app.Message{
+			message(fmt.Sprintf("user-%d", index+1), turn, "user", fmt.Sprintf("主会话第 %d 问", index+1)),
+			message(fmt.Sprintf("owner-answer-%d", index), turn, "assistant", fmt.Sprintf("主会话第 %d 答。", index+1)),
+		}
+	}
+	for index := range 12 {
+		owner.State.Messages = append(owner.State.Messages, round(index)...)
+	}
+	child.State.Messages = []*app.Message{
+		message("user-11", "child-turn", "user", "子会话第一问"),
+		message("child-answer", "child-turn", "assistant", "子会话第一答"),
+	}
+	if len(visiblePaneLeaves(a.layoutFor(root).Root)) != 2 {
+		t.Fatal("fixture did not create two visible split panes")
+	}
+	a.focusPane(root, right)
+	// A short window plans the last rows only. Growing it, like a pane that
+	// gains room, leaves the rows above to be built while it lays out.
+	tester := native.NewTester(a.view, 1400, 240)
+	tester.Frame()
+	owner.State.Messages = append(owner.State.Messages, round(12)...)
+	tester.SetSize(1400, 900)
+	tester.Frame()
+	first, last := owner.list.Visible()
+	if !tester.HasText("主会话第 13 问") || !tester.HasText("子会话第一问") {
+		t.Fatal("a pane stopped showing its conversation")
+	}
+	built := owner.conversationRows()
+	for index := first; index < last && index < len(built); index++ {
+		if owner.rows[built[index].message.ID] == nil {
+			t.Fatalf("visible row %q was built under another session", built[index].message.ID)
+		}
+	}
+}
+
 func TestPaneSessionNavigationAndFileTarget(t *testing.T) {
 	a, queue, root := p4App(t)
 	first := a.session

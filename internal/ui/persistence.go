@@ -111,7 +111,6 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 			resultErr = a.restoreWorkspaceTabs(snapshot, cwd)
 			for _, s := range a.sessions {
 				if s.saved.Side {
-					s.peer.dormant = true
 					if !s.open {
 						s.open = true
 						a.placeSide(s, nil)

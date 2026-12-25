@@ -59,7 +59,7 @@ func conversationExcerpt(text string, limit int) string {
 }
 
 func (entry conversationEntry) title() string {
-	if title := conversationExcerpt(entry.user.Text, 100); title != "" {
+	if title := conversationExcerpt(conversationText(entry.user), 100); title != "" {
 		return title
 	}
 	if len(entry.user.Images) > 0 {

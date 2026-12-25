@@ -367,7 +367,7 @@ func (a *App) tabTooltip(tab storage.Tab) string {
 			if s.id == tab.SessionID {
 				title := a.tabTitle(tab)
 				if s.saved.Side {
-					title = s.saved.Alias + " · " + a.address(s, false).Model
+					title += "\n" + s.saved.Alias + " · " + a.address(s, false).Model
 				}
 				if s.saved.Unread {
 					title += "\n有未读回复"

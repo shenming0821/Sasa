@@ -256,21 +256,30 @@ func (a *App) showSide(s *session) {
 }
 
 func (a *App) resumeSide(s *session) {
-	if s.peer.dormant {
-		s.peer.dormant = false
-		s.State.Disconnected = a.forSession(s).sessionBackend() == nil
-		if s.State.ThreadID == "" {
-			a.startSide(s)
-		} else if !s.State.Disconnected {
-			a.recoverSession(s)
-		} else {
-			s.peer.dormant = true
-		}
+	if !s.peer.dormant {
+		return
 	}
+	s.peer.dormant = false
+	s.State.Disconnected = a.forSession(s).sessionBackend() == nil
+	if s.State.Disconnected {
+		s.peer.dormant = true
+		return
+	}
+	a.connectSide(s)
+}
+
+// connectSide attaches an open side session that has no live thread. A session
+// whose thread was never created starts one; the rest resume their history.
+func (a *App) connectSide(s *session) {
+	if s.State.ThreadID == "" {
+		a.startSide(s)
+		return
+	}
+	a.recoverSession(s)
 }
 
 func (a *App) rightEditing() bool {
-	if a.aliasTarget != nil || a.setupKind != "" || a.mailbox != nil || a.grantTarget != nil {
+	if a.aliasTarget != nil || a.setupKind != "" || a.grantTarget != nil {
 		return true
 	}
 	for _, pane := range visiblePaneLeaves(a.layouts[a.activeWorkspace].Root) {
@@ -293,8 +302,6 @@ func (a *App) sideSessions() []*session {
 	return sides
 }
 
-var statusLabels = map[string]string{"starting": "连接中", "offline": "未运行", "working": "工作中", "idle": "空闲", "unread": "未读", "blocked": "待处理"}
-
 func (a *App) peerBadge(c *native.Context, glyph native.Element) {
 	if a.choices[a.activeWorkspace] != nil {
 		glyph.TextColor(c.Theme().Warning)
@@ -315,18 +322,6 @@ func (a *App) peerBadge(c *native.Context, glyph native.Element) {
 	case 2:
 		glyph.TextColor(c.Theme().Accent)
 	}
-}
-
-func (a *App) peerTabLabel(c *native.Context, s *session) {
-	model := a.forSession(s).selectedModelDisplayName()
-	if model == "" {
-		model = shortModel(a.address(s, false).Model)
-	}
-	native.Column(c).Grow(1).MinWidth(0).Children(func() {
-		native.Text(c, s.saved.Alias).FontSize(12).SingleLine()
-		label := statusLabels[s.peerStatus()] + " · " + modelButtonLabel(model)
-		native.Text(c, label).TextColor(c.Theme().TextMuted).FontSize(10).SingleLine()
-	})
 }
 
 func (a *App) peerSplitButton(c *native.Context, pane *storage.PaneNode) {
@@ -371,11 +366,9 @@ func (a *App) beginPeerSetup(pane *storage.PaneNode, kind agent.AgentKind) {
 		pane = visiblePaneLeaves(split.Right)[0]
 	}
 	a.setupPane, a.setupKind = pane.ID, kind
-	a.mailbox, a.aliasTarget, a.grantTarget = nil, nil, nil
+	a.aliasTarget, a.grantTarget = nil, nil
 }
 
-// Only the setup and mailbox screens replace a pane's body. Conversations
-// use the normal pane sessionView with its keyboard, scroll and paste bindings.
 func (a *App) peerPaneControls(c *native.Context, pane *storage.PaneNode) bool {
 	if a.endpoint == nil {
 		return false
@@ -392,9 +385,8 @@ func (a *App) peerPaneControls(c *native.Context, pane *storage.PaneNode) bool {
 		a.peerRename(c)
 		return true
 	}
-	if a.mailbox == s {
-		a.peerMailbox(c)
-		return true
+	if a.grantTarget == s {
+		a.peerGrant(c, s)
 	}
 	root := a.activeWorkspace
 	if selection := a.choices[root]; selection != nil && selection.source == s {
@@ -418,14 +410,14 @@ func (a *App) peerPaneControls(c *native.Context, pane *storage.PaneNode) bool {
 			delete(a.choices, root)
 		}
 	}
+	if s.peer.paused && quietButtonText(c, "继续排队请求") {
+		s.peer.paused = false
+		a.drainPeer(s)
+	}
 	if !s.saved.Side {
-		if len(s.peer.queue) > 0 || s.peer.paused || len(s.peer.notices) > 0 || len(a.sideSessions()) > 0 || s.peer.outstanding > 0 {
-			a.peerActions(c, s, "主")
-		}
 		return false
 	}
-	a.peerActions(c, s, "右")
-	if s.peer.starting || s.recovering {
+	if s.peer.starting {
 		native.Text(c, "正在连接 "+s.saved.Alias).FontSize(12).Padding(12)
 		return true
 	}
@@ -452,62 +444,48 @@ func quietButtonText(c *native.Context, text string) bool {
 	return b.Clicked()
 }
 
-func (a *App) peerActions(c *native.Context, s *session, label string) {
-	if s.saved.Alias == "" {
-		s.saved.Alias = a.defaultAlias(s)
+func (a *App) peerMenu(menu *native.Menu, target *session) {
+	menu.Separator()
+	if target.saved.Alias != "" && menu.Item("修改智能体别名").Chosen() {
+		a.grantTarget = nil
+		a.aliasTarget = target
+		a.aliasDraft = target.saved.Alias
+		a.peerError = ""
 	}
-	native.Row(c).FillWidth().Padding(0, 8).Gap(2).AlignItems(native.Center).Children(func() {
-		if quietButtonText(c, label+" · "+s.saved.Alias) {
-			a.aliasTarget = s
-			a.aliasDraft = s.saved.Alias
-			a.peerError = ""
+	if len(a.addresses(target, false)) > 1 || target.peer.nextPartner != "" {
+		label := "设置往返次数"
+		if target.peer.nextPartner != "" {
+			label = fmt.Sprintf("设置往返次数（已授权 %d 跳）", target.peer.nextLimit)
 		}
-		native.Spacer(c)
-		if s.saved.PeerID != "" && a.ledger != nil && quietButtonText(c, "收件箱") {
-			a.mailbox = s
-			a.detail = nil
-			a.mail, _ = a.ledger.List(s.saved.PeerID, "")
+		if menu.Item(label).Chosen() {
+			a.aliasTarget = nil
+			a.grantTarget = target
 		}
-		choices := a.addresses(s, false)
-		if len(choices) > 1 {
-			name := "往返"
-			if s.peer.nextPartner != "" {
-				name = fmt.Sprintf("已授权 %d 跳", s.peer.nextLimit)
-			}
-			b := quietButton(c, name)
-			b.Children(func() { native.Text(c, name).FontSize(11) })
-
-			if b.Clicked() {
-				a.grantTarget = s
-			}
-		}
-	})
-	if a.grantTarget == s {
-		native.Text(c, "下一轮授权往返（含首次）").FontSize(12).Padding(4, 10)
-		for _, addr := range a.addresses(s, false) {
-			if addr.Self {
-				continue
-			}
-			native.Row(c.Key(addr.ID)).FillWidth().AlignItems(native.Center).Children(func() {
-				native.Text(c, addr.Alias).FontSize(12).SingleLine().Grow(1)
-				for _, limit := range []int{2, 3} {
-					if quietButtonText(c, fmt.Sprintf("%d 跳", limit)) {
-						s.peer.nextPartner, s.peer.nextLimit = addr.ID, limit
-						a.grantTarget = nil
-					}
-				}
-			})
-		}
-		if quietButtonText(c, "取消授权") {
-			s.peer.nextPartner = ""
-			a.grantTarget = nil
-		}
-	}
-	if s.peer.paused && quietButtonText(c, "继续排队请求") {
-		s.peer.paused = false
-		a.drainPeer(s)
 	}
 }
+
+func (a *App) peerGrant(c *native.Context, s *session) {
+	native.Text(c, "下一轮授权往返（含首次）").FontSize(12).Padding(4, 10)
+	for _, addr := range a.addresses(s, false) {
+		if addr.Self {
+			continue
+		}
+		native.Row(c.Key(addr.ID)).FillWidth().AlignItems(native.Center).Children(func() {
+			native.Text(c, addr.Alias).FontSize(12).SingleLine().Grow(1)
+			for _, limit := range []int{2, 3} {
+				if quietButtonText(c, fmt.Sprintf("%d 跳", limit)) {
+					s.peer.nextPartner, s.peer.nextLimit = addr.ID, limit
+					a.grantTarget = nil
+				}
+			}
+		})
+	}
+	if quietButtonText(c, "取消授权") {
+		s.peer.nextPartner = ""
+		a.grantTarget = nil
+	}
+}
+
 func (a *App) peerRename(c *native.Context) {
 	s := a.aliasTarget
 	native.TextInput(c, &a.aliasDraft).Label("会话别名").FillWidth()
@@ -604,46 +582,5 @@ func (a *App) peerSetup(c *native.Context) {
 				})
 			}
 		})
-	})
-}
-
-func (a *App) peerMailbox(c *native.Context) {
-	s := a.mailbox
-	if quietButtonText(c, "返回会话") {
-		a.mailbox = nil
-		return
-	}
-	native.Scroll(c).Grow(1).FillWidth().Children(func() {
-		native.Column(c).FillWidth().Padding(10).Gap(8).Children(func() {
-			if a.detail != nil {
-				if quietButtonText(c, "返回列表") {
-					a.detail = nil
-					return
-				}
-				native.Text(c, a.detail.From+" · "+a.detail.Kind).FontSize(12).Bold()
-				native.Text(c, a.detail.Body).FontSize(13).Selectable()
-				return
-			}
-			for i, m := range a.mail {
-				b := quietButton(c, m.From+" · "+m.ID).FillWidth()
-				b.Children(func() { native.Text(c, m.From+" · "+m.Kind+"\n"+m.Body).FontSize(12).MaxLines(3) })
-				if b.Clicked() {
-					if full, err := a.ledger.Read(s.saved.PeerID, m.ID, false); err == nil {
-						a.detail = &full
-					}
-				}
-				if i == 19 && quietButtonText(c, "更早消息") {
-					a.mail, _ = a.ledger.List(s.saved.PeerID, m.ID)
-				}
-			}
-		})
-	})
-}
-func (a *App) peerMessage(c *native.Context, text string) {
-	header, tail, _ := strings.Cut(text, "\n")
-	_, body, _ := strings.Cut(tail, "\n")
-	native.Column(c).FillWidth().Gap(6).Padding(10, 12).Background(c.Theme().Accent.Alpha(.08)).Radius(10).Children(func() {
-		native.Text(c, strings.Trim(header, "【】")).FontSize(11).TextColor(c.Theme().Accent).SingleLine()
-		native.Text(c, body).FontSize(13).Selectable()
 	})
 }

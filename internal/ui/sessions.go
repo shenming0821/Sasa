@@ -9,6 +9,7 @@ import (
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/attachment"
+	"github.com/shenming0821/Sasa/internal/peer"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
 
@@ -176,7 +177,11 @@ func (a *App) selectSessionTab(s *session, explicit bool) {
 		}
 	}
 	if !s.loaded && !s.releasing && (a.win != nil || a.dispatch != nil) {
-		a.recoverSession(s)
+		if s.saved.Side {
+			a.connectSide(s)
+		} else {
+			a.recoverSession(s)
+		}
 	}
 	if a.canAsync() {
 		a.forSession(s).drainInputs()
@@ -276,9 +281,6 @@ func (a *App) closeSessionTab(s *session) {
 	if a.grantTarget == s {
 		a.grantTarget = nil
 	}
-	if a.mailbox == s {
-		a.mailbox = nil
-	}
 	if s.saved.Side {
 		root := a.workspaceRoot(s.State.Cwd)
 		if model := s.peerModelID(); model != "" {
@@ -301,7 +303,11 @@ func (a *App) recoverSelectedSession() {
 	for _, pane := range visiblePaneLeaves(layout.Root) {
 		for _, target := range a.sessions {
 			if pane.Active == sessionTabID(target.id) && target.open && !target.peer.dormant && !target.loaded && !target.recovering && !target.releasing {
-				a.recoverSession(target)
+				if target.saved.Side {
+					a.connectSide(target)
+				} else {
+					a.recoverSession(target)
+				}
 			}
 		}
 	}
@@ -332,12 +338,23 @@ func (s *session) title() string {
 	if s.saved.AutoTitle != "" {
 		return s.saved.AutoTitle
 	}
-	if s.saved.Title != "" && s.saved.Title != "新会话" {
-		return s.saved.Title
+	// A side session's first input is another agent's request. The routing
+	// header, saved by an earlier version or repeated by a runtime's thread
+	// preview, is not a title.
+	stored := s.saved.Title
+	if peer.AgentPrompt(stored) {
+		if _, body, ok := peer.SplitPrompt(stored); ok {
+			stored = body
+		} else {
+			stored = ""
+		}
+	}
+	if stored != "" && stored != "新会话" {
+		return stored
 	}
 	for _, m := range s.State.Messages {
 		if m.Role == "user" {
-			title := strings.Join(strings.Fields(m.Text), " ")
+			title := strings.Join(strings.Fields(conversationText(m)), " ")
 			if title == "" && len(m.Images) > 0 {
 				title = "图片提问"
 			}
@@ -348,8 +365,8 @@ func (s *session) title() string {
 			return title
 		}
 	}
-	if s.saved.Title != "" {
-		return s.saved.Title
+	if stored != "" {
+		return stored
 	}
 	return "新会话"
 }

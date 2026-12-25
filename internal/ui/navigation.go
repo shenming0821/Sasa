@@ -192,9 +192,6 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 					row := native.Row(tc).Width(168).FillHeight().Padding(0, 4, 0, 0).AlignItems(native.Center)
 					focused := a.paneIsFocused()
 					side := target != nil && target.saved.Side
-					if side && scroll.Bounds().W >= 412 {
-						row.Width(206)
-					}
 					if (focused || side) && tab.ID == a.activeTab {
 						row.Background(t.Background)
 						if side && a.renderingPane != nil {
@@ -213,9 +210,6 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 						if tab.Kind == "session" {
 							label = fmt.Sprintf("会话标签 %d", tab.SessionID)
 							closeLabel = fmt.Sprintf("关闭会话标签 %d", tab.SessionID)
-							if target.saved.Side {
-								label, closeLabel = target.saved.Alias, "关闭智能体 "+target.saved.Alias
-							}
 						} else if tab.Kind == "terminal" {
 							label = "终端标签 " + tab.ID
 							closeLabel = "关闭终端标签 " + tab.ID
@@ -265,10 +259,6 @@ func (a *App) sessionTabs(c *native.Context, leftShown, rightShown bool) {
 										glyph = gitIcon
 									}
 									native.Icon(tc, glyph).Size(12, 12).TextColor(t.TextMuted)
-								}
-								if target != nil && target.saved.Side {
-									a.peerTabLabel(tc, target)
-									return
 								}
 								title := native.Text(tc, a.tabTitle(tab)).FontSize(12).TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
 								if d := a.files[tab.ID]; d != nil && d.preview {

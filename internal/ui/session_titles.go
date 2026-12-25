@@ -380,7 +380,7 @@ func titlePrompt(original string, messages []*app.Message) string {
 	var firstQuestion string
 	for _, m := range messages {
 		if m.Role == "user" && m.Done && m.Delivery != "unsent" && m.Delivery != "pending" {
-			firstQuestion = titleProse(m.Text, 600)
+			firstQuestion = titleProse(conversationText(m), 600)
 			break
 		}
 	}
@@ -391,7 +391,7 @@ func titlePrompt(original string, messages []*app.Message) string {
 			m.Delivery == "unsent" || m.Delivery == "pending" {
 			continue
 		}
-		text := titleProse(m.Text, min(budget, 1000))
+		text := titleProse(conversationText(m), min(budget, 1000))
 		if text == "" {
 			continue
 		}

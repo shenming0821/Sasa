@@ -249,6 +249,7 @@ func (a *App) sessionView(c *native.Context) {
 }
 
 func (a *App) conversation(c *native.Context) {
+	s := a.session
 	t := c.Theme()
 	if a.returnLatest {
 		a.scrollToLatest()
@@ -293,13 +294,18 @@ func (a *App) conversation(c *native.Context) {
 	}
 	a.list.Key = func(i int) any {
 		if i == len(messages) {
-			return thinkingKey{a.State.Sequence}
+			return thinkingKey{s.State.Sequence}
 		}
 		return messages[i].ID
 	}
 	native.Box(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		// Keep the latest content clear of the floating control, even while it is hidden.
 		list := native.List(c, &a.list, count, func(i int) {
+			// The list also builds rows while it lays out, after the focused
+			// pane selected its session again. This row still belongs to s.
+			selected := a.session
+			a.session = s
+			defer func() { a.session = selected }()
 			gap := conversationSpacing(rows, i)
 			if i == len(messages) {
 				native.Column(c).FillWidth().Padding(gap, 0, 0, 0).Children(func() {
