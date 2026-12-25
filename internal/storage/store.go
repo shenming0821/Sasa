@@ -88,6 +88,7 @@ type MessageEdit struct {
 type Snapshot struct {
 	SelectedPeers      map[string]string `json:",omitempty"`
 	PeerDefaults       map[string]string `json:",omitempty"`
+	ClosedPeerModels   map[string]string `json:",omitempty"`
 	WorkspaceLayouts   map[string]WorkspaceLayout
 	DeletedThreads     []DeletedThread
 	LastClaudeModels   map[string]string

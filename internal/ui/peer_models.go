@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,12 +12,71 @@ import (
 	"github.com/shenming0821/Sasa/internal/peer"
 )
 
-func (a *App) preferredPeerModel(kind agent.AgentKind) string {
-	key := modelPreferenceKey(kind, a.agentRuntime(kind))
-	if model := a.peerDefaults[key]; model != "" {
-		return model
+func (s *session) peerModelID() string {
+	model := cmp.Or(s.selectedModel, s.State.Model)
+	if model == "default" {
+		return ""
 	}
-	return a.lastModels[key]
+	return model
+}
+
+// A background request belongs to its originating tab's split.
+func (a *App) activePeerTab(source *session) string {
+	tab := sessionTabID(source.id)
+	if source.saved.Side {
+		return tab
+	}
+	pane := a.sessionPane(source)
+	if pane == nil || pane.TabSplits[tab] == nil {
+		return ""
+	}
+	panes := visiblePaneLeaves(pane.TabSplits[tab].Right)
+	if len(panes) == 0 {
+		return ""
+	}
+	return panes[0].Active
+}
+
+func (a *App) preferredPeerModel(source *session, kind agent.AgentKind) string {
+	root := a.workspaceRoot(source.State.Cwd)
+	runtime := a.agentRuntime(kind)
+	active := a.activePeerTab(source)
+	catalog := agent.CacheKey{Agent: kind, Runtime: runtime, Cwd: root}
+	entry := a.modelCatalogs[catalog.ModelCatalogKey()]
+	usable := func(model string) bool {
+		if model == "" || entry == nil || !entry.loaded {
+			return model != ""
+		}
+		return slices.ContainsFunc(entry.models, func(m agent.Model) bool {
+			return m.Model == model && availableModel(m)
+		})
+	}
+	var selected, latest string
+	var latestID int
+	for _, s := range a.sessions {
+		if !s.open || !s.saved.Side || s.kind.Normalized() != kind || s.runtimeKey != runtime || a.workspaceRoot(s.State.Cwd) != root {
+			continue
+		}
+		model := s.peerModelID()
+		if !usable(model) {
+			continue
+		}
+		if sessionTabID(s.id) == active {
+			return model
+		}
+		if s.saved.PeerID == a.selectedPeers[root] {
+			selected = model
+		}
+		if s.id > latestID {
+			latestID, latest = s.id, model
+		}
+	}
+	key := modelPreferenceKey(kind, runtime)
+	closed := a.closedPeerModels[key+"\x00"+root]
+	if !usable(closed) {
+		closed = ""
+	}
+	return cmp.Or(selected, latest, closed, a.peerDefaults[key], a.lastModels[key])
 }
 
 // Match the provider ID first. A shorthand must identify one visible model,
@@ -91,9 +151,6 @@ func (a *App) resolvePeerTarget(root string, t peer.Target, resume func()) (peer
 			return t, false, errors.New(entry.error)
 		}
 		return t, false, errors.New("目标模型列表尚不可用")
-	}
-	if t.Model == "" {
-		t.Model = a.preferredPeerModel(kind)
 	}
 	if t.Model == "" {
 		t.Model = catalogDefaultModel(entry.models)

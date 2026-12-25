@@ -252,24 +252,60 @@ func TestPeerOpenFreshAndDispatch(t *testing.T) {
 	if result := run(bad); result.err == nil || len(a.sessions) != 2 {
 		t.Fatal("invalid effort opened another tab", result)
 	}
+	a.peerDefaults[modelPreferenceKey(agent.Codex, "")] = "provider/other"
+	call.To = json.RawMessage(`{"runtime":"codex"}`)
+	call.ClientRequestID = "inherit"
+	result = run(call)
+	if result.err != nil || result.value.(peer.Receipt).Model != model || len(a.sessions) != 3 {
+		t.Fatal("new tab lost the original peer's model", result)
+	}
+	for a.sessions[2].peer.starting {
+		pumpUpdate(t, updates)
+	}
+	call.To = json.RawMessage(`{"runtime":"codex","effort":"low"}`)
 	call.ClientRequestID, call.Message = "second", "review"
 	result = run(call)
-	if result.err != nil || len(a.sessions) != 3 || result.value.(peer.Receipt).To == opened.To {
+	if result.err != nil || len(a.sessions) != 4 || result.value.(peer.Receipt).To == opened.To {
 		t.Fatal("expected a fresh target despite an exact online match", result, result.err)
 	}
-	next := a.sessions[2]
+	next := a.sessions[3]
 	for next.peer.starting || next.submitCancel != nil {
 		pumpUpdate(t, updates)
 	}
 	select {
 	case req := <-backend.request:
-		if req.options.Model != model || req.options.Effort != "low" || a.preferredPeerModel(agent.Codex) != "provider/other" || a.rememberedModelEffort(agent.Codex, "", model) != "high" {
+		if req.options.Model != model || req.options.Effort != "low" || a.lastModels[modelPreferenceKey(agent.Codex, "")] != "provider/other" || a.rememberedModelEffort(agent.Codex, "", model) != "high" {
 			t.Fatal("turn options or preferences changed", req)
 		}
 	default:
 		t.Fatal("missing initial task", next.State.Error)
 	}
 	a.catalogWrites.Wait()
+}
+
+func TestPeerModelFollowsOriginalSplit(t *testing.T) {
+	a, _, _ := peerApp(t)
+	main := a.session
+	root := a.activeWorkspace
+	first := fixtureSide(a, root)
+	first.selectedModel = "provider/first"
+	other := fixtureSide(a, root)
+	other.selectedModel = "provider/other"
+	a.showSide(first)
+	a.selectedPeers[root] = other.saved.PeerID
+	foreign := fixtureSide(a, t.TempDir())
+	foreign.selectedModel = "provider/foreign"
+	if got := a.preferredPeerModel(main, agent.Codex); got != first.selectedModel {
+		t.Fatalf("expected the selected tab in the original split, got %q", got)
+	}
+	other.runtimeKey = "another-runtime"
+	a.showSide(other)
+	if got := a.preferredPeerModel(main, agent.Codex); got != first.selectedModel {
+		t.Fatalf("expected the last compatible peer, got %q", got)
+	}
+	if got := a.preferredPeerModel(main, agent.Claude); got != "" {
+		t.Fatalf("unexpected cross-agent model %q", got)
+	}
 }
 
 func TestPeerModelRequiresUniqueMatch(t *testing.T) {
@@ -283,6 +319,36 @@ func TestPeerModelRequiresUniqueMatch(t *testing.T) {
 	}
 	if _, err := peerModel(models, models[1].Model); err == nil {
 		t.Fatal("hidden model selected")
+	}
+}
+
+func TestClosedPeerModelSurvivesRestart(t *testing.T) {
+	a, _, _ := peerApp(t)
+	a.State.Busy = false
+	a.rememberModel("provider/main")
+	side := fixtureSide(a, a.State.Cwd)
+	side.selectedModel = "provider/side"
+	a.closeSessionTab(side)
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	restored := New(stubBackend{}, "restore", "", nil)
+	if err := restored.AttachStore(a.store); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.preferredPeerModel(restored.session, agent.Codex); got != "provider/side" {
+		t.Fatalf("lost last closed peer model: %q", got)
+	}
+	restored.modelCatalogs = map[agent.CacheKey]*modelCatalogEntry{
+		{Agent: agent.Codex}: {loaded: true, models: []agent.Model{{Model: "provider/main"}}},
+	}
+	if got := restored.preferredPeerModel(restored.session, agent.Codex); got != "provider/main" {
+		t.Fatalf("reused a removed model: %q", got)
+	}
+	restored.modelCatalogs = nil
+	restored.newSession(t.TempDir())
+	if got := restored.preferredPeerModel(restored.session, agent.Codex); got != "provider/main" {
+		t.Fatalf("model leaked into another workspace: %q", got)
 	}
 }
 

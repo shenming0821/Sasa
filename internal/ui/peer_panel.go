@@ -27,6 +27,9 @@ func (a *App) initPeerMaps() {
 	if a.peerDefaults == nil {
 		a.peerDefaults = map[string]string{}
 	}
+	if a.closedPeerModels == nil {
+		a.closedPeerModels = map[string]string{}
+	}
 }
 
 func (a *App) beginHumanBudget() {

@@ -40,6 +40,7 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 	a.store = store
 	a.selectedPeers = maps.Clone(snapshot.SelectedPeers)
 	a.peerDefaults = maps.Clone(snapshot.PeerDefaults)
+	a.closedPeerModels = maps.Clone(snapshot.ClosedPeerModels)
 	a.initPeerMaps()
 	a.lastSaved, a.savedSessions = nil, nil
 	a.historyPreview = snapshot.HistoryPreview
@@ -249,6 +250,7 @@ func (a *App) snapshot() storage.Snapshot {
 	defer a.beginProjectFrame()()
 	result := storage.Snapshot{
 		SelectedPeers: maps.Clone(a.selectedPeers), PeerDefaults: maps.Clone(a.peerDefaults),
+		ClosedPeerModels:  maps.Clone(a.closedPeerModels),
 		DeletedThreads:    slices.Clone(a.deletedThreads),
 		LastClaudeModels:  maps.Clone(a.lastModels),
 		ModelEfforts:      maps.Clone(a.modelEfforts),

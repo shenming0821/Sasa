@@ -25,6 +25,7 @@ type peerState struct {
 	ledger                *peer.Ledger
 	selectedPeers         map[string]string
 	peerDefaults          map[string]string
+	closedPeerModels      map[string]string
 	pending               map[string]*peerJob
 	choices               map[string]*peerChoice
 	setupKind             agent.AgentKind
@@ -308,8 +309,11 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 			}
 		}
 		// Existing exact matches can be reached even during a catalog refresh.
-		needsDefault := open && a.preferredPeerModel(agent.AgentKind(t.Runtime)) == ""
-		if len(candidates) == 0 && (t.Model != "" || t.Effort != "" || needsDefault) {
+		needsCatalog := t.Model != "" || t.Effort != ""
+		if len(candidates) == 0 && t.Model == "" && (open || t.Effort != "") {
+			t.Model = a.preferredPeerModel(s, agent.AgentKind(t.Runtime))
+		}
+		if len(candidates) == 0 && (needsCatalog || open && t.Model == "") {
 			var loading bool
 			t, loading, err = a.resolvePeerTarget(root, t, dispatch)
 			if loading {
@@ -513,17 +517,16 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 			return nil, nil, errors.New("目标尚未连接")
 		}
 		kind := agent.AgentKind(t.Runtime)
-		model := t.Model
-		if model == "" {
-			model = a.preferredPeerModel(kind)
+		if t.Model == "" {
+			t.Model = a.preferredPeerModel(s, kind)
 		}
-		if model == "" {
+		if t.Model == "" {
 			if root := a.workspaceRoot(s.State.Cwd); a.choices[root] == nil {
 				a.choices[root] = &peerChoice{source: s, create: agent.AgentKind(t.Runtime)}
 			}
 			return nil, map[string]any{"accepted": false, "reason": "selection_required", "runtime": t.Runtime}, nil
 		}
-		dest = a.makeSide(a.workspaceRoot(s.State.Cwd), kind, model)
+		dest = a.makeSide(a.workspaceRoot(s.State.Cwd), kind, t.Model)
 		if t.Effort != "" {
 			dest.selectedEffort = t.Effort
 		}

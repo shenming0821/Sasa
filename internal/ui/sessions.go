@@ -280,8 +280,12 @@ func (a *App) closeSessionTab(s *session) {
 		a.mailbox = nil
 	}
 	if s.saved.Side {
+		root := a.workspaceRoot(s.State.Cwd)
+		if model := s.peerModelID(); model != "" {
+			a.closedPeerModels[modelPreferenceKey(s.kind, s.runtimeKey)+"\x00"+root] = model
+		}
 		s.saved.Side, s.peer.dormant = false, false
-		if root := a.workspaceRoot(s.State.Cwd); a.selectedPeers[root] == s.saved.PeerID {
+		if a.selectedPeers[root] == s.saved.PeerID {
 			delete(a.selectedPeers, root)
 		}
 	}
