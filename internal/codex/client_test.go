@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/peer"
 )
 
 type failedPipe struct{ io.WriteCloser }
@@ -41,6 +44,18 @@ func TestProtocolHelper(t *testing.T) {
 			os.Exit(0)
 		}
 		switch scenario {
+		case "peer-context":
+			var params struct {
+				AdditionalContext map[string]struct{ Kind, Name, Value string }
+			}
+			if m.Method != "turn/start" || json.Unmarshal(m.Params, &params) != nil {
+				os.Exit(31)
+			}
+			note := params.AdditionalContext["sasa"]
+			if note.Name != "sasa_agent" || note.Kind != "untrusted" || note.Value != "note" {
+				os.Exit(32)
+			}
+			enc.Encode(envelope{ID: m.ID, Error: &RPCError{Code: -32600, Message: "additional context name must match [a-z][a-z0-9_]{0,63}"}})
 		case "background-panel":
 			var params struct {
 				Thread  string `json:"threadId"`
@@ -525,6 +540,16 @@ func fixture(t *testing.T, scenario string) *Client {
 	t.Cleanup(c.Close)
 	return c
 }
+func TestPeerContextNameAndRejectedStart(t *testing.T) {
+	c := fixture(t, "peer-context")
+	c.peerLinks.Store("thread", &peerBinding{})
+	_, err := c.Send(peer.WithNotes(t.Context(), "note"), "thread", "hello")
+	var rejected *agent.NotSubmittedError
+	if !errors.As(err, &rejected) {
+		t.Fatalf("expected a rejected submission, got %v", err)
+	}
+}
+
 func TestNotificationFloodDoesNotBlockResponse(t *testing.T) {
 	c := fixture(t, "flood")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

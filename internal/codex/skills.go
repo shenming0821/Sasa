@@ -2,7 +2,9 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/attachment"
@@ -55,7 +57,7 @@ func (c *Client) SendWithOptions(ctx context.Context, threadID, text string, ski
 	if binding != nil {
 		fragments := map[string]any{}
 		if notes := peer.Notes(ctx); notes != "" {
-			fragments["sasa"] = map[string]string{"kind": "untrusted", "name": "Sasa Agent", "value": notes}
+			fragments["sasa"] = map[string]string{"kind": "untrusted", "name": "sasa_agent", "value": notes}
 		}
 		params["additionalContext"] = fragments
 	}
@@ -93,6 +95,10 @@ func (c *Client) SendWithOptions(ctx context.Context, threadID, text string, ski
 		}
 	}
 	err := c.Call(ctx, "turn/start", params, &result)
+	var rpc *RPCError
+	if errors.As(err, &rpc) && rpc.Code == -32600 && strings.HasPrefix(rpc.Message, "additional context name must match ") {
+		return Turn{}, &agent.NotSubmittedError{Err: err}
+	}
 	if err == nil && binding != nil {
 		binding.restore = peer.Restricted(ctx)
 	}
