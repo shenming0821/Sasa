@@ -184,13 +184,14 @@ func (a *App) address(s *session, self bool) peer.Address {
 	if s.saved.Side {
 		loc = "right"
 	}
-	model := a.forSession(s).turnModel()
+	bound := a.forSession(s)
+	model := bound.turnModel()
 	if model == "" {
 		model = s.State.Model
 	}
 	return peer.Address{
 		ID: s.saved.PeerID, Alias: s.saved.Alias, Runtime: string(s.kind.Normalized()),
-		Model: model, Location: loc, Status: s.peerStatus(), Self: self,
+		Model: model, Effort: bound.chosenModelEffort(), Location: loc, Status: s.peerStatus(), Self: self,
 		Workspace: a.workspaceRoot(s.State.Cwd), Config: s.runtimeKey, Thread: s.State.ThreadID,
 	}
 }
@@ -225,6 +226,9 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 	if call.WaitMS != nil {
 		wait = *call.WaitMS
 	}
+	if call.Name == "agent_open" {
+		wait = 0
+	}
 	if wait < 0 || wait > 45000 {
 		return nil, errors.New("等待时间应为 0 到 45000 毫秒")
 	}
@@ -246,7 +250,8 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 		default:
 		}
 	}
-	a.update(func() {
+	var dispatch func()
+	dispatch = func() {
 		if ctx.Err() != nil {
 			return
 		}
@@ -262,7 +267,7 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 		}
 		switch call.Name {
 		case "agent_list":
-			finish(map[string]any{"agents": a.addresses(s, false)}, nil)
+			finish(map[string]any{"agents": a.addresses(s, true)}, nil)
 			return
 		case "agent_inbox":
 			value, err := a.ledger.Inbox(link.ID, call.Arguments)
@@ -272,6 +277,11 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 			}
 			finish(value, err)
 			return
+		case "agent_open":
+			if s.peer.active != nil || s.peer.budget == nil || s.peer.budget.stopped {
+				finish(nil, errors.New("仅支持用户发起的轮次新建会话"))
+				return
+			}
 		case "agent_note", "agent_ask":
 		default:
 			finish(nil, errors.New("未知工具"))
@@ -288,10 +298,35 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 			return
 		}
 		ask := call.Name == "agent_ask"
-		candidates, err := peer.Select(t, a.addresses(s, ask), a.selectedPeers[root])
-		if err != nil {
-			finish(nil, err)
-			return
+		open := call.Name == "agent_open"
+		var candidates []peer.Address
+		if !open {
+			candidates, err = peer.Select(t, a.addresses(s, ask), a.selectedPeers[root])
+			if err != nil {
+				finish(nil, err)
+				return
+			}
+		}
+		// Existing exact matches can be reached even during a catalog refresh.
+		needsDefault := open && a.preferredPeerModel(agent.AgentKind(t.Runtime)) == ""
+		if len(candidates) == 0 && (t.Model != "" || t.Effort != "" || needsDefault) {
+			var loading bool
+			t, loading, err = a.resolvePeerTarget(root, t, dispatch)
+			if loading {
+				dispatch = nil // Only wait once, including when the catalog request failed.
+				return
+			}
+			if err != nil {
+				finish(nil, err)
+				return
+			}
+			if !open {
+				candidates, err = peer.Select(t, a.addresses(s, ask), a.selectedPeers[root])
+				if err != nil {
+					finish(nil, err)
+					return
+				}
+			}
 		}
 		accept := func(id string) {
 			if ctx.Err() != nil || s.peer.link != link || !s.online() || s.State.TurnID != call.Proof.Turn || s.peer.callerTurn != call.Proof.Turn || !s.State.Busy || s.State.Stopping() || a.quitting || a.quitStopping || a.workspaceRoot(s.State.Cwd) != root {
@@ -376,7 +411,8 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 		} else {
 			accept(candidates[0].ID)
 		}
-	})
+	}
+	a.update(dispatch)
 	select {
 	case result := <-done:
 		return result.value, result.err
@@ -464,7 +500,7 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	if dest != nil && (dest == s || a.workspaceRoot(s.State.Cwd) != a.workspaceRoot(dest.State.Cwd)) {
 		return nil, nil, errors.New("仅支持同一工作区的其他会话")
 	}
-	ask := call.Name == "agent_ask"
+	ask := call.Asks()
 	budget := s.peer.budget
 	if ask && (budget == nil || budget.stopped || s.peer.active != nil && s.peer.active.budget != budget) {
 		return nil, nil, errors.New("本轮没有自动发问授权")
@@ -474,21 +510,24 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	}
 	fresh := dest == nil
 	if fresh {
-		if !ask || t.Runtime == "" {
+		if call.Name == "agent_note" || t.Runtime == "" {
 			return nil, nil, errors.New("目标尚未连接")
 		}
-		key := modelPreferenceKey(agent.AgentKind(t.Runtime), a.agentRuntime(agent.AgentKind(t.Runtime)))
-		model := a.peerDefaults[key]
+		kind := agent.AgentKind(t.Runtime)
+		model := t.Model
 		if model == "" {
-			model = a.lastModels[key]
+			model = a.preferredPeerModel(kind)
 		}
-		if model == "" || t.Model != "" && t.Model != model {
+		if model == "" {
 			if root := a.workspaceRoot(s.State.Cwd); a.choices[root] == nil {
 				a.choices[root] = &peerChoice{source: s, create: agent.AgentKind(t.Runtime)}
 			}
 			return nil, map[string]any{"accepted": false, "reason": "selection_required", "runtime": t.Runtime}, nil
 		}
-		dest = a.makeSide(a.workspaceRoot(s.State.Cwd), agent.AgentKind(t.Runtime), model)
+		dest = a.makeSide(a.workspaceRoot(s.State.Cwd), kind, model)
+		if t.Effort != "" {
+			dest.selectedEffort = t.Effort
+		}
 		if a.forSession(dest).sessionBackend() == nil {
 			return nil, nil, errors.New("目标 Runtime 不可用")
 		}
@@ -496,6 +535,9 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	target := a.address(dest, false)
 	if t.Model != "" && target.Model != t.Model {
 		return nil, nil, errors.New("目标模型已变更")
+	}
+	if t.Effort != "" && target.Effort != t.Effort {
+		return nil, nil, errors.New("目标推理强度已变更")
 	}
 	var key string
 	var limit int
@@ -520,27 +562,34 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	if err != nil {
 		return nil, nil, err
 	}
-	if !ask {
+	if call.Name == "agent_note" {
 		dest.peer.notices = append(dest.peer.notices, r.Input)
 		dest.saved.Unread = true
 		dest.pinPeer()
 		return nil, r.Receipt, nil
 	}
-	budget.limit = limit
-	if budget.second == "" {
-		budget.second = target.ID
+	var j *peerJob
+	if ask {
+		budget.limit = limit
+		if budget.second == "" {
+			budget.second = target.ID
+		}
+		j = &peerJob{Request: r, from: s, to: dest, budget: budget}
+		a.pending[r.Request] = j
+		s.peer.outstanding++
+		dest.peer.queue = append(dest.peer.queue, j)
+		s.pinPeer()
 	}
-	j := &peerJob{Request: r, from: s, to: dest, budget: budget}
-	a.pending[r.Request] = j
-	s.peer.outstanding++
-	dest.peer.queue = append(dest.peer.queue, j)
-	s.pinPeer()
 	if fresh {
 		a.sessions = append(a.sessions, dest)
 		a.placeSide(dest, s)
 		if err := a.persist(); err != nil {
-			a.finishPeer(j, "failed", "storage_error", "")
 			dest.peer.dormant = true
+			if j == nil {
+				dest.State.Error = err.Error()
+				return nil, nil, errors.Join(err, a.ledger.FailOpen(r.Request))
+			}
+			a.finishPeer(j, "failed", "storage_error", "")
 			return nil, j.Receipt, nil
 		}
 		a.startSide(dest)
@@ -548,6 +597,9 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	dest.pinPeer()
 	if dest.saved.Side && a.workspaceRoot(dest.State.Cwd) == a.activeWorkspace && !a.rightEditing() {
 		a.showSide(dest)
+	}
+	if j == nil {
+		return nil, r.Receipt, nil
 	}
 	return j, nil, nil
 }
@@ -562,7 +614,9 @@ func (a *App) drainPeer(s *session) {
 	}
 	if len(s.peer.queue) > 0 {
 		j := s.peer.queue[0]
-		if j.Target != s.saved.PeerID || a.workspaceRoot(j.from.State.Cwd) != a.workspaceRoot(s.State.Cwd) || j.Model != "" && j.Model != a.address(s, false).Model {
+		target := a.address(s, false)
+		if j.Target != s.saved.PeerID || a.workspaceRoot(j.from.State.Cwd) != target.Workspace ||
+			j.RequestedModel != "" && j.RequestedModel != target.Model || j.RequestedEffort != "" && j.RequestedEffort != target.Effort {
 			a.finishPeer(j, "cancelled", "target_changed", "")
 			if j.Terminal() {
 				a.drainPeer(s)

@@ -403,7 +403,15 @@ func (c *Client) isolatedPeerTools(ctx context.Context, id string) bool {
 		return false
 	}
 	server := status.Data[0]
-	return server.Name == "sasa" && len(server.Tools) == 4 && server.Tools["agent_list"] != nil
+	if server.Name != "sasa" {
+		return false
+	}
+	for _, name := range []string{"agent_list", "agent_ask", "agent_note", "agent_inbox"} {
+		if server.Tools[name] == nil {
+			return false
+		}
+	}
+	return len(server.Tools) == 4 || len(server.Tools) == 5 && server.Tools["agent_open"] != nil
 }
 
 func (c *Client) confirmPeerCall(raw json.RawMessage) {

@@ -165,7 +165,12 @@ type Arguments struct {
 
 func tools() []any {
 	str := map[string]string{"type": "string"}
-	target := map[string]any{"oneOf": []any{str, map[string]any{"type": "object", "properties": map[string]any{"runtime": map[string]any{"enum": []string{"claude", "codex"}}, "model": str}, "required": []string{"runtime"}, "additionalProperties": false}}}
+	launch := map[string]any{"type": "object", "properties": map[string]any{
+		"runtime": map[string]any{"enum": []string{"claude", "codex"}},
+		"model":   map[string]string{"type": "string", "description": "模型 ID 或唯一简称，如 gpt-6.3。省略时沿用默认或上次模型"},
+		"effort":  map[string]string{"type": "string", "description": "该模型支持的推理强度，如 low。仅用于目标会话"},
+	}, "required": []string{"runtime"}, "additionalProperties": false}
+	target := map[string]any{"oneOf": []any{str, launch}}
 	var list []any
 	add := func(name, description string, props map[string]any, required ...string) {
 		schema := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
@@ -174,7 +179,8 @@ func tools() []any {
 		}
 		list = append(list, map[string]any{"name": name, "description": description, "inputSchema": schema, "annotations": map[string]bool{"readOnlyHint": name == "agent_list", "destructiveHint": false, "openWorldHint": false}})
 	}
-	add("agent_list", "列出同工作区在线会话及别名", map[string]any{})
+	add("agent_list", "列出同工作区在线和连接中的会话、别名、模型与推理强度", map[string]any{})
+	add("agent_open", "用户要求另开、新建或分屏时优先用此工具直接新开右侧会话。指定 to.runtime、to.model、to.effort。省略 message 只开窗口，提供 message 同时按 agent_ask 权限异步派发。已受理后用 agent_list 查看进度。", map[string]any{"to": launch, "message": str, "clientRequestId": str}, "to")
 	add("agent_ask", "请求其他会话审核或回答。默认只读，受理后不要重复提交。", map[string]any{"to": target, "message": str, "clientRequestId": str, "waitMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 45000}, "maxAutoRounds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3}}, "to", "message")
 	add("agent_note", "给在线会话留言，下一轮读取", map[string]any{"to": target, "message": str, "clientRequestId": str}, "to", "message")
 	add("agent_inbox", "列出、读取或确认收件箱消息", map[string]any{"action": map[string]any{"enum": []string{"list", "read", "ack"}}, "id": str}, "action")

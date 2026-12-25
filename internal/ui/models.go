@@ -20,6 +20,7 @@ type optionSender = agent.OptionSender
 type modelCatalog = agent.ModelCatalog
 
 type modelCatalogEntry struct {
+	onLoaded           []func()
 	models             []agent.Model
 	loading            bool
 	loaded             bool
@@ -120,6 +121,11 @@ func (a *App) loadModelCatalog(manual bool) {
 				}
 			}
 			root.applyModelCatalog(key, entry)
+			waiters := entry.onLoaded
+			entry.onLoaded = nil
+			for _, ready := range waiters {
+				ready()
+			}
 		})
 	}()
 }

@@ -554,10 +554,10 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 					}
 				}
 				a.activeOptions.Model = options.Model
-				if a.rememberedModelEffort(a.kind, a.runtimeKey, options.Model) == "" {
+				if (job == nil || job.RequestedEffort == "") && a.rememberedModelEffort(a.kind, a.runtimeKey, options.Model) == "" {
 					a.rememberModelEffort(options.Model, options.Effort)
 				}
-				if a.selectedModel == "" || a.selectedModel == options.Model {
+				if (job == nil || job.RequestedModel == "") && (a.selectedModel == "" || a.selectedModel == options.Model) {
 					a.rememberModel(options.Model)
 				}
 				if options.Model != "" && a.kind.Normalized() != agent.Claude {

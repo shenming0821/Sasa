@@ -18,21 +18,25 @@ import (
 type Target struct {
 	Runtime string `json:"runtime"`
 	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
 	Alias   string `json:"-"`
 }
 
-func (a Arguments) Target() (Target, error) {
+func (a Call) Target() (Target, error) {
 	var t Target
 	if len(a.Message) > 64<<10 {
 		return t, errors.New("正文超过 64 KiB，请摘要后再发")
 	}
-	if strings.TrimSpace(a.Message) == "" || len(a.ClientRequestID) > 256 {
+	if len(a.ClientRequestID) > 256 || !a.OpenOnly() && strings.TrimSpace(a.Message) == "" {
 		return t, errors.New("消息内容或请求标识无效")
 	}
 	if a.WaitMS != nil && (*a.WaitMS < 0 || *a.WaitMS > 45000) || a.MaxAutoRounds != nil && (*a.MaxAutoRounds < 1 || *a.MaxAutoRounds > 3) {
 		return t, errors.New("等待时间或跳数越界")
 	}
 	if json.Unmarshal(a.To, &t.Alias) == nil && strings.TrimSpace(t.Alias) != "" {
+		if a.Name == "agent_open" {
+			return t, errors.New("新建会话请指定 Runtime")
+		}
 		t.Alias = strings.TrimSpace(t.Alias)
 		return t, nil
 	}
@@ -41,7 +45,17 @@ func (a Arguments) Target() (Target, error) {
 	if d.Decode(&t) != nil || t.Runtime != "claude" && t.Runtime != "codex" {
 		return t, errors.New("请指定别名或 Runtime")
 	}
+	t.Model = strings.TrimSpace(t.Model)
+	t.Effort = strings.ToLower(strings.TrimSpace(t.Effort))
 	return t, nil
+}
+
+func (a Call) OpenOnly() bool {
+	return a.Name == "agent_open" && a.Message == ""
+}
+
+func (a Call) Asks() bool {
+	return a.Name == "agent_ask" || a.Name == "agent_open" && a.Message != ""
 }
 
 type Address struct {
@@ -52,6 +66,7 @@ type Address struct {
 	Alias     string `json:"alias"`
 	Runtime   string `json:"runtime"`
 	Model     string `json:"model"`
+	Effort    string `json:"effort,omitempty"`
 	Location  string `json:"location"`
 	Status    string `json:"status"`
 	Self      bool   `json:"self"`
@@ -69,7 +84,7 @@ func Select(t Target, addresses []Address, active string) ([]Address, error) {
 			}
 			continue
 		}
-		if a.Self || t.Runtime != a.Runtime || t.Model != "" && t.Model != a.Model {
+		if a.Self || t.Runtime != a.Runtime || t.Model != "" && t.Model != a.Model || t.Effort != "" && t.Effort != a.Effort {
 			continue
 		}
 		if active == a.ID && a.Location == "right" {
@@ -98,6 +113,8 @@ type Receipt struct {
 	Request   string `json:"requestId"`
 	Message   string `json:"messageId"`
 	To        string `json:"to"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
 	Status    string `json:"status"`
 	Reason    string `json:"reason,omitempty"`
 	Reply     string `json:"replyMessageId,omitempty"`
@@ -106,9 +123,10 @@ type Receipt struct {
 }
 type Request struct {
 	Receipt
-	Input                               Message
-	Source, Target, Model, Budget, Turn string
-	Waiting                             bool
+	Input                           Message
+	Source, Target, Budget, Turn    string
+	Waiting                         bool
+	RequestedModel, RequestedEffort string
 }
 type Ledger struct{ db *sql.DB }
 
@@ -182,7 +200,17 @@ func (l *Ledger) interrupt(reason string) error {
 	return tx.Commit()
 }
 func signature(call Call, t Target) string {
-	raw, _ := json.Marshal([]any{call.Name, t.Alias, t.Runtime, t.Model, call.Message, call.MaxAutoRounds})
+	// Retries refer to the caller's input, even if the catalog or default changed.
+	if len(call.To) != 0 {
+		if original, err := call.Target(); err == nil {
+			t = original
+		}
+	}
+	fields := []any{call.Name, t.Alias, t.Runtime, t.Model, call.Message, call.MaxAutoRounds}
+	if t.Effort != "" {
+		fields = append(fields, t.Effort)
+	}
+	raw, _ := json.Marshal(fields)
 	return string(raw)
 }
 func (l *Ledger) Replay(sender string, call Call, t Target) (*Receipt, error) {
@@ -191,7 +219,8 @@ func (l *Ledger) Replay(sender string, call Call, t Target) (*Receipt, error) {
 	}
 	var r Receipt
 	var sig string
-	err := l.db.QueryRow("SELECT id,original,target,status,reason,reply,signature FROM requests WHERE sender=? AND client=?", sender, call.ClientRequestID).Scan(&r.Request, &r.Message, &r.To, &r.Status, &r.Reason, &r.Reply, &sig)
+	err := l.db.QueryRow(`SELECT id,original,target,status,reason,reply,signature,target_model
+ FROM requests JOIN routes ON routes.request=requests.id WHERE sender=? AND client=?`, sender, call.ClientRequestID).Scan(&r.Request, &r.Message, &r.To, &r.Status, &r.Reason, &r.Reply, &sig, &r.Model)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -202,6 +231,7 @@ func (l *Ledger) Replay(sender string, call Call, t Target) (*Receipt, error) {
 		return nil, errors.New("idempotency_conflict")
 	}
 	r.Accepted = true
+	r.Effort = t.Effort
 	if r.Reply != "" {
 		m, err := l.Read(sender, r.Reply, false)
 		if err != nil {
@@ -232,9 +262,12 @@ func (l *Ledger) Accept(from, to Address, call Call, t Target, budget string, li
 		return nil, err
 	}
 	defer tx.Rollback()
-	kind, status := "note", "stored"
+	kind, status, delivery := "note", "stored", "pending"
 	var used int
-	if call.Name == "agent_ask" {
+	if call.OpenOnly() {
+		kind, status, delivery = "open", "opened", "sync"
+		budget = ""
+	} else if call.Asks() {
 		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE budget=?", budget).Scan(&used); err != nil {
 			return nil, err
 		}
@@ -246,13 +279,18 @@ func (l *Ledger) Accept(from, to Address, call Call, t Target, budget string, li
 		budget = ""
 	}
 	m := Message{ID: rand.Text(), Request: rand.Text(), From: from.Alias, To: to.Alias, Kind: kind, Body: call.Message, Created: time.Now().UTC()}
-	_, err = tx.Exec(`INSERT INTO requests(id,sender,recipient,client,signature,original,target,status,budget)
- VALUES(?,?,?,NULLIF(?,''),?,?,?,?,?)`, m.Request, from.ID, to.ID, call.ClientRequestID, signature(call, t), m.ID, to.Alias, status, budget)
+	if call.OpenOnly() {
+		m.ID = ""
+	}
+	_, err = tx.Exec(`INSERT INTO requests(id,sender,recipient,client,signature,original,target,status,budget,delivery)
+ VALUES(?,?,?,NULLIF(?,''),?,?,?,?,?,?)`, m.Request, from.ID, to.ID, call.ClientRequestID, signature(call, t), m.ID, to.Alias, status, budget, delivery)
 	if err != nil {
 		return nil, err
 	}
-	if err = put(tx, to.ID, m); err != nil {
-		return nil, err
+	if !call.OpenOnly() {
+		if err = put(tx, to.ID, m); err != nil {
+			return nil, err
+		}
 	}
 	root, parent := m.Request, ""
 	if used > 0 {
@@ -272,11 +310,18 @@ func (l *Ledger) Accept(from, to Address, call Call, t Target, budget string, li
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &Request{Receipt: Receipt{Accepted: true, Request: m.Request, Message: m.ID, To: to.Alias, Status: status}, Input: m, Source: from.ID, Target: to.ID, Model: t.Model, Budget: budget}, nil
+	receipt := Receipt{Accepted: true, Request: m.Request, Message: m.ID, To: to.Alias, Status: status, Model: to.Model, Effort: to.Effort}
+	return &Request{Receipt: receipt, Input: m, Source: from.ID, Target: to.ID, RequestedModel: t.Model, RequestedEffort: t.Effort, Budget: budget}, nil
 }
 
 func (l *Ledger) BindTarget(request, thread string) error {
 	_, err := l.db.Exec("UPDATE routes SET target_thread=? WHERE request=? AND target_thread=''", thread, request)
+	return err
+}
+
+// An empty tab has no queued message to settle if the workspace save fails.
+func (l *Ledger) FailOpen(request string) error {
+	_, err := l.db.Exec("UPDATE requests SET status='failed', reason='storage_error' WHERE id=? AND status='opened'", request)
 	return err
 }
 

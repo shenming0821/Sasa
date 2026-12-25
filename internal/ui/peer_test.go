@@ -174,6 +174,121 @@ func TestPeerQueueProofAndHumanInput(t *testing.T) {
 	}
 }
 
+type peerOpenBackend struct {
+	modelCaptureBackend
+}
+
+func (*peerOpenBackend) StartThread(ctx context.Context, _ string) (agent.Thread, error) {
+	link := peer.Link(ctx)
+	link.Ready.Store(true)
+	link.ReadOnlyCapable.Store(true)
+	var thread agent.Thread
+	thread.Thread.ID = link.ID
+	return thread, nil
+}
+
+func (*peerOpenBackend) ListModels(context.Context) ([]agent.Model, error) {
+	return []agent.Model{{
+		Model: "provider/codex/gpt-6.3-astra", DisplayName: "GPT-6.3 Astra",
+		SupportedReasoningEfforts: []agent.ReasoningEffortOption{{ReasoningEffort: "low"}, {ReasoningEffort: "high"}},
+	}, {Model: "provider/other", IsDefault: true}}, nil
+}
+
+func TestPeerOpenFreshAndDispatch(t *testing.T) {
+	a, _, updates := peerApp(t)
+	backend := &peerOpenBackend{}
+	backend.request = make(chan modelRequest, 1)
+	a.backend = backend
+	main := a.session
+	const model = "provider/codex/gpt-6.3-astra"
+	a.rememberModel("provider/other")
+	a.rememberModelEffort(model, "high")
+	run := func(call peer.Call) peerResponse {
+		t.Helper()
+		call.Proof = peer.Proof{Thread: "origin", Turn: "human"}
+		done := make(chan peerResponse, 1)
+		go func() {
+			value, err := a.peerCall(t.Context(), main.peer.link, call)
+			done <- peerResponse{value, err}
+		}()
+		timeout := time.After(3 * time.Second)
+		for {
+			select {
+			case fn := <-updates:
+				fn()
+			case response := <-done:
+				return response
+			case <-timeout:
+				t.Fatal("peer call timed out")
+			}
+		}
+	}
+	call := peer.Call{Name: "agent_open", Arguments: peer.Arguments{
+		To: json.RawMessage(`{"runtime":"codex","model":"gpt6.3","effort":"Low"}`), ClientRequestID: "first",
+	}}
+	result := run(call)
+	opened, ok := result.value.(peer.Receipt)
+	if result.err != nil || !ok || opened.Status != "opened" || opened.Model != model || opened.Effort != "low" || len(a.sessions) != 2 {
+		t.Fatal(result, result.err)
+	}
+	side := a.sessions[1]
+	for side.peer.starting {
+		pumpUpdate(t, updates)
+	}
+	if !side.online() || a.session != main || a.sessionPane(side) == a.sessionPane(main) || a.selectedPeers[a.activeWorkspace] != side.saved.PeerID {
+		t.Fatal("side was not opened in its own pane", side.State.Error)
+	}
+	if messages, err := a.ledger.List(side.saved.PeerID, ""); err != nil || len(messages) != 0 || side.State.Sequence != 0 || len(a.pending) != 0 {
+		t.Fatal("opening an empty tab sent a message", messages, err)
+	}
+	retry := run(call)
+	if retry.err != nil || *retry.value.(*peer.Receipt) != opened || len(a.sessions) != 2 {
+		t.Fatal("retry created another tab", retry)
+	}
+	bad := call
+	bad.To = json.RawMessage(`{"runtime":"codex","model":"gpt-6.3","effort":"high"}`)
+	if result := run(bad); result.err == nil || !strings.Contains(result.err.Error(), "idempotency_conflict") {
+		t.Fatal("effort change must invalidate the retry", result)
+	}
+	bad.ClientRequestID = "invalid"
+	bad.To = json.RawMessage(`{"runtime":"codex","model":"gpt-6.3","effort":"invalid"}`)
+	if result := run(bad); result.err == nil || len(a.sessions) != 2 {
+		t.Fatal("invalid effort opened another tab", result)
+	}
+	call.ClientRequestID, call.Message = "second", "review"
+	result = run(call)
+	if result.err != nil || len(a.sessions) != 3 || result.value.(peer.Receipt).To == opened.To {
+		t.Fatal("expected a fresh target despite an exact online match", result, result.err)
+	}
+	next := a.sessions[2]
+	for next.peer.starting || next.submitCancel != nil {
+		pumpUpdate(t, updates)
+	}
+	select {
+	case req := <-backend.request:
+		if req.options.Model != model || req.options.Effort != "low" || a.preferredPeerModel(agent.Codex) != "provider/other" || a.rememberedModelEffort(agent.Codex, "", model) != "high" {
+			t.Fatal("turn options or preferences changed", req)
+		}
+	default:
+		t.Fatal("missing initial task", next.State.Error)
+	}
+	a.catalogWrites.Wait()
+}
+
+func TestPeerModelRequiresUniqueMatch(t *testing.T) {
+	models := []agent.Model{{Model: "a/gpt-6.3-astra"}, {Model: "b/gpt-6.3-astra"}}
+	if _, err := peerModel(models, "gpt6.3"); err == nil {
+		t.Fatal("ambiguous shorthand")
+	}
+	models[1].Hidden = true
+	if model, err := peerModel(models, "gpt6.3"); err != nil || model.Model != models[0].Model {
+		t.Fatal(model, err)
+	}
+	if _, err := peerModel(models, models[1].Model); err == nil {
+		t.Fatal("hidden model selected")
+	}
+}
+
 func TestPeerAutoCreateUsesRememberedModel(t *testing.T) {
 	a, _, _ := peerApp(t)
 	runtime := "claude-runtime"
