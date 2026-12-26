@@ -154,9 +154,20 @@ type Call struct {
 	Arguments
 }
 type Arguments struct {
+	Context                  *ContextSelection
 	To                       json.RawMessage
 	Message, ClientRequestID string
 	WaitMS, MaxAutoRounds    *int
+}
+
+type ContextSelection struct {
+	Messages    []string `json:"messages,omitempty"`
+	RecentTurns int      `json:"recentTurns,omitempty"`
+	Images      []string `json:"images,omitempty"`
+	Files       []string `json:"files,omitempty"`
+	Code        string   `json:"code,omitempty"`
+	Diff        string   `json:"diff,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
 }
 
 func tools() []any {
@@ -175,9 +186,15 @@ func tools() []any {
 		}
 		list = append(list, map[string]any{"name": name, "description": description, "inputSchema": schema, "annotations": map[string]bool{"readOnlyHint": name == "agent_list", "destructiveHint": false, "openWorldHint": false}})
 	}
-	add("agent_list", "列出同工作区在线和连接中的会话、别名、模型与推理强度", map[string]any{})
-	add("agent_open", "用户要求另开、新建或分屏时优先用此工具直接新开右侧会话。指定 to.runtime，用户指定模型或推理强度时再传 to.model 或 to.effort。省略 message 只开窗口，提供 message 同时按新会话权限异步派发。已受理后用 agent_list 查看进度。", map[string]any{"to": launch, "message": str, "clientRequestId": str}, "to")
-	add("agent_ask", "请其他会话按其当前权限执行任务、审核或回答。受理后不要重复提交。", map[string]any{"to": target, "message": str, "clientRequestId": str, "waitMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 45000}, "maxAutoRounds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3}}, "to", "message")
+	names := map[string]any{"type": "array", "items": str, "maxItems": 20}
+	selection := map[string]any{"type": "object", "additionalProperties": false,
+		"description": "可选。messages 引用 agent_list 中本会话的消息 ID，images 引用带图片的消息 ID。files 传工作区相对路径，code / diff 传正文，skills 传目标技能名。",
+		"properties": map[string]any{"messages": names, "images": names, "files": names, "skills": names,
+			"code": str, "diff": str, "recentTurns": map[string]any{"type": "integer", "minimum": 1, "maximum": 10}}}
+	rounds := map[string]any{"type": "integer", "minimum": 1, "maximum": 8, "description": "该协作任务的双向发问总次数，含首次"}
+	add("agent_list", "列出同工作区会话、状态和本会话可引用的消息。休眠会话收到任务自动唤醒。", map[string]any{})
+	add("agent_open", "按要求新开右侧会话。省略 message 只开窗口，携带 message 异步派发。并行时为每个任务分别调用，全部完成后自动回传并汇总。", map[string]any{"to": launch, "message": str, "clientRequestId": str, "maxAutoRounds": rounds, "context": selection}, "to")
+	add("agent_ask", "向其他会话派发任务或反向澄清。并行时对不同目标分别传 waitMs=0，结果自动回传。受理后不要重复提交。", map[string]any{"to": target, "message": str, "clientRequestId": str, "waitMs": map[string]any{"type": "integer", "minimum": 0, "maximum": 45000}, "maxAutoRounds": rounds, "context": selection}, "to", "message")
 	add("agent_note", "给在线会话留言，下一轮读取", map[string]any{"to": target, "message": str, "clientRequestId": str}, "to", "message")
 	return list
 }

@@ -320,6 +320,12 @@ func (a *App) withPane(root string, pane *storage.PaneNode, build func()) {
 }
 
 func (a *App) paneTextKey(callback func(native.TextKey) bool) func(native.TextKey) bool {
+	if s := a.detached; s != nil {
+		return func(k native.TextKey) (handled bool) {
+			a.withPeerWindow(s, func() { handled = callback(k) })
+			return
+		}
+	}
 	pane, root := a.renderingPane, a.activeWorkspace
 	if pane == nil {
 		return callback
@@ -332,6 +338,12 @@ func (a *App) paneTextKey(callback func(native.TextKey) bool) func(native.TextKe
 }
 
 func (a *App) panePaste(callback func(string) bool) func(string) bool {
+	if s := a.detached; s != nil {
+		return func(text string) (handled bool) {
+			a.withPeerWindow(s, func() { handled = callback(text) })
+			return
+		}
+	}
 	pane, root := a.renderingPane, a.activeWorkspace
 	if pane == nil {
 		return callback
@@ -397,6 +409,26 @@ func canMoveSplitTab(origin, target *storage.PaneNode, id string) bool {
 	return split == nil || !slices.Contains(paneLeaves(split.Right), target)
 }
 
+// A split belongs to its left tab. Dropping that tab on the right swaps
+// the two sessions and transfers ownership without creating a layout cycle.
+func (a *App) swapPeerTabs(root string, origin, target *storage.PaneNode, id string) bool {
+	other := target.Active
+	left, right := a.tabByID(id), a.tabByID(other)
+	if left == nil || right == nil || left.Kind != "session" || right.Kind != "session" || target.TabSplits[other] != nil || origin.Active != id {
+		return false
+	}
+	i, j := slices.Index(origin.Tabs, id), slices.Index(target.Tabs, other)
+	if i < 0 || j < 0 {
+		return false
+	}
+	origin.Tabs[i], target.Tabs[j] = other, id
+	origin.Active, target.Active = other, id
+	transferTabSplit(origin, origin, id, other)
+	a.focusPane(root, target)
+	a.syncFolderTabOrder(root)
+	return true
+}
+
 func (a *App) movePaneTab(root string, target *storage.PaneNode, source paneTabDrag) bool {
 	if source.Workspace != root {
 		return false
@@ -413,8 +445,11 @@ func (a *App) movePaneTab(root string, target *storage.PaneNode, source paneTabD
 			break
 		}
 	}
-	if origin == nil || origin == target || !canMoveSplitTab(origin, target, source.Tab) {
+	if origin == nil || origin == target {
 		return false
+	}
+	if !canMoveSplitTab(origin, target, source.Tab) {
+		return a.swapPeerTabs(root, origin, target, source.Tab)
 	}
 	if d := a.files[source.Tab]; d != nil {
 		d.preview = false
@@ -447,8 +482,11 @@ func (a *App) movePaneTabAt(root string, target *storage.PaneNode, source paneTa
 			break
 		}
 	}
-	if origin == nil || !canMoveSplitTab(origin, target, source.Tab) {
+	if origin == nil {
 		return false
+	}
+	if !canMoveSplitTab(origin, target, source.Tab) {
+		return a.swapPeerTabs(root, origin, target, source.Tab)
 	}
 	index = max(0, min(index, len(target.Tabs)))
 	if origin == target {
@@ -514,6 +552,7 @@ func (a *App) movePaneTabAt(root string, target *storage.PaneNode, source paneTa
 // panes' displayed order, so neighbour selection, restore and the saved
 // workspace tab order agree with the tab strips.
 func (a *App) syncFolderTabOrder(root string) {
+	a.syncPeerPositions(root)
 	var order []string
 	for _, pane := range paneLeaves(a.layoutFor(root).Root) {
 		order = append(order, pane.Tabs...)
@@ -547,7 +586,7 @@ func (a *App) paneMenu(root string, pane *storage.PaneNode) func(*native.Menu) {
 			a.splitPane(root, pane, "vertical")
 		}
 		for _, target := range a.sessions {
-			if target.open && sessionTabID(target.id) == pane.Active && a.endpoint != nil && (target.saved.Side || len(a.sideSessions()) > 0) {
+			if target.open && sessionTabID(target.id) == pane.Active && a.endpoint != nil {
 				a.peerMenu(menu, target)
 				break
 			}

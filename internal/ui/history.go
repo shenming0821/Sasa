@@ -109,6 +109,16 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				return
 			}
 			s.recovering = false
+			defer func() {
+				root := a.application()
+				if !s.reachable() || !s.loaded {
+					for _, job := range slices.Clone(s.peer.queue) {
+						root.finishPeer(job, "failed", "restore_failed", "")
+					}
+					return
+				}
+				root.drainPeer(s)
+			}()
 			s.writerOccupied = occupied
 			if err != nil {
 				if occupied {
@@ -238,7 +248,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				}
 			}
 			bound.applySessionBatch(controls)
-			if s.saved.Side && s.open && !s.recoveryBlocked && s.kind == agent.Claude {
+			if s.open && !s.recoveryBlocked && s.kind == agent.Claude && a.application().endpoint != nil {
 				a.application().startSide(s)
 			}
 			s.restoreReading()

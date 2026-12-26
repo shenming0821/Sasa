@@ -107,6 +107,9 @@ func (r *execution) expireIdle() {
 	}
 	r.session.idle = nil
 	r.session.retiring = r
+	if link := r.connection.link; link != nil {
+		link.Ready.Store(false)
+	}
 	if r.idleTimer != nil {
 		r.idleTimer.Stop()
 	}
@@ -176,6 +179,9 @@ func (c *Client) trimIdleProcesses() {
 	}
 	oldest.session.idle = nil
 	oldest.session.retiring = oldest
+	if link := oldest.connection.link; link != nil {
+		link.Ready.Store(false)
+	}
 	oldest.idleTimer.Stop()
 	go oldest.stopProcess()
 }

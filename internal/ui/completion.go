@@ -48,6 +48,7 @@ type completionItem struct {
 	skill             *agent.Skill
 	path              string
 	dir               bool
+	mention           bool
 }
 
 var slashCommands = []completionItem{
@@ -95,7 +96,7 @@ func completionKey(q completionQuery) string {
 
 func (a *App) completionItems(q completionQuery) []completionItem {
 	if q.kind == '@' {
-		return a.completionFileItems(q)
+		return append(a.mentionItems(q), a.completionFileItems(q)...)
 	}
 	var items []completionItem
 	query := strings.ToLower(q.query)
@@ -115,6 +116,9 @@ func (a *App) completionItems(q completionQuery) []completionItem {
 			}
 			if strings.Contains("/clear", query) {
 				items = append(items, completionItem{name: "/clear", description: "清空上下文，开始新对话；保留旧历史"})
+			}
+			if strings.Contains("/new", query) {
+				items = append(items, slashCommands[1])
 			}
 			if strings.Contains("/plan", query) {
 				items = append(items, completionItem{name: "/plan", description: "切换计划模式，先讨论方案再执行"})
@@ -191,12 +195,14 @@ func (a *App) runSlashCommand(text string) bool {
 		a.clearConversation()
 		return true
 	}
+	if text == "/new" {
+		a.clearConversation()
+		return true
+	}
 	if a.kind.Normalized() != agent.Codex {
 		return false
 	}
 	switch text {
-	case "/new":
-		a.newConversation()
 	case "/resume":
 		a.State.Draft = ""
 		root := a.application()
@@ -222,7 +228,7 @@ func (a *App) acceptCompletion(q completionQuery, item completionItem) {
 		a.State.Draft = item.name + " "
 		a.completion.caret = len([]rune(a.State.Draft))
 		a.completion.focus = true
-	} else if q.kind == '/' && item.name == "/plan" {
+	} else if q.kind == '/' && (item.name == "/plan" || item.name == "/new") {
 		a.runSlashCommand(item.name)
 	} else if a.kind.Normalized() != agent.Codex && q.kind != '@' {
 		a.State.Draft = item.name + " "
@@ -234,7 +240,9 @@ func (a *App) acceptCompletion(q completionQuery, item completionItem) {
 		r := []rune(a.State.Draft)
 		// Directories keep the token open so typing continues into their children.
 		token, caret := "@"+escapeFileReferencePath(item.path)+" ", 0
-		if item.dir {
+		if item.mention {
+			token = "@" + escapeFileReferencePath(item.path) + ": "
+		} else if item.dir {
 			token = "@" + escapeFileReferencePath(item.path) + "/"
 		} else if q.end < len(r) && unicode.IsSpace(r[q.end]) {
 			token, caret = "@"+escapeFileReferencePath(item.path), 1
@@ -298,7 +306,7 @@ func (a *App) completionPanel(c *native.Context, editor native.Element, q comple
 		title := "命令"
 		switch {
 		case q.kind == '@':
-			title = "路径"
+			title = "智能体与路径"
 		case runtimeSkills:
 			title = "技能与命令"
 		case q.kind == '$':
@@ -367,7 +375,9 @@ func (a *App) completionPanel(c *native.Context, editor native.Element, q comple
 						row.Padding(6, 8)
 						row.Children(func() {
 							native.Row(c).FillWidth().AlignItems(native.Center).Gap(8).Children(func() {
-								if item.dir {
+								if item.mention {
+									native.Icon(c, peersIcon).Size(13, 13).Shrink(0).TextColor(t.Accent)
+								} else if item.dir {
 									native.Icon(c, folderIcon).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 								} else {
 									drawFileIcon(c, item.name, 13, false)

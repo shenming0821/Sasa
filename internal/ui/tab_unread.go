@@ -17,7 +17,13 @@ func (a *App) readingSession(s *session) bool {
 	if root.settingsOpen || root.viewerOpen || !s.loaded || s.recovering || s.historyLoading || s.history.messages != nil {
 		return false
 	}
-	if s.saved.Side {
+	if len(s.State.Messages) > 0 && !s.list.AtEnd() {
+		return false
+	}
+	if w := root.peerWindows[s]; w != nil {
+		return w.IsFocused()
+	}
+	if root.layouts[root.activeWorkspace].Root != nil {
 		for _, pane := range visiblePaneLeaves(root.layouts[root.activeWorkspace].Root) {
 			if pane.Active == sessionTabID(s.id) {
 				return root.mainWindowFocused() && root.aliasTarget != s && (root.setupKind == "" || root.setupPane != pane.ID)

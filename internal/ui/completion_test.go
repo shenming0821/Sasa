@@ -240,7 +240,10 @@ func TestClaudeSlashCompletionLoadsRuntimeSkills(t *testing.T) {
 	if _, ok := tt.Find("候选 /compact"); !ok {
 		t.Fatal("compact command missing from slash menu")
 	}
-	for _, command := range []string{"model", "new", "resume"} {
+	if _, ok := tt.Find("候选 /new"); !ok {
+		t.Fatal("missing local new conversation command")
+	}
+	for _, command := range []string{"model", "resume"} {
 		if _, ok := tt.Find("候选 /" + command); ok {
 			t.Fatalf("non-skill command /%s shown", command)
 		}

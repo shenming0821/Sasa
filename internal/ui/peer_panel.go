@@ -33,15 +33,9 @@ func (a *App) initPeerMaps() {
 }
 
 func (a *App) beginHumanBudget() {
-	if a.peer.budget != nil {
-		a.peer.budget.stopped = true
-	}
-	budget := &peerBudget{id: rand.Text(), first: a.saved.PeerID, limit: 1}
-	if a.peer.nextPartner != "" {
-		budget.second = a.peer.nextPartner
-		budget.limit = min(3, max(1, a.peer.nextLimit))
-		a.peer.nextPartner = ""
-	}
+	budget := &peerBudget{first: a.saved.PeerID, limit: a.application().peerRounds(), branches: make(map[string]*peerBudget)}
+	budget.second, budget.override = a.peer.nextPartner, a.peer.nextLimit
+	a.peer.nextPartner = ""
 	a.peer.budget = budget
 	a.peer.paused = false
 }
@@ -87,6 +81,7 @@ func (a *App) startSide(s *session) {
 	s.State.Error = ""
 	cwd, id, options := s.State.Cwd, s.State.ThreadID, bound.selectedTurnOptions()
 	ctx, cancel := agent.RequestContext()
+	ctx = agent.WithThreadPermissions(ctx, s.peer.permissions)
 	s.peer.startCancel = cancel
 	go func() {
 		defer cancel()
@@ -210,7 +205,11 @@ func (a *App) paneHasSide(pane *storage.PaneNode) bool {
 }
 
 func (a *App) rightSplitPane(pane *storage.PaneNode) bool {
-	for _, owner := range paneLeaves(a.layouts[a.activeWorkspace].Root) {
+	return isRightPane(a.layouts[a.activeWorkspace].Root, pane)
+}
+
+func isRightPane(root, pane *storage.PaneNode) bool {
+	for _, owner := range paneLeaves(root) {
 		for _, split := range owner.TabSplits {
 			if slices.Contains(paneLeaves(split.Right), pane) {
 				return true
@@ -218,6 +217,26 @@ func (a *App) rightSplitPane(pane *storage.PaneNode) bool {
 		}
 	}
 	return false
+}
+
+func (a *App) syncPeerPositions(root string) {
+	layout := a.layouts[root]
+	for _, s := range a.sessions {
+		if !s.open || a.workspaceRoot(s.State.Cwd) != root {
+			continue
+		}
+		pane := a.sessionPane(s)
+		if pane == nil {
+			continue
+		}
+		s.saved.Side = isRightPane(layout.Root, pane)
+		if !s.saved.Side && s.saved.PeerID == a.selectedPeers[root] {
+			delete(a.selectedPeers, root)
+		}
+		if s.saved.Side && pane.Active == sessionTabID(s.id) && pane.ID == layout.Focused {
+			a.selectedPeers[root] = s.saved.PeerID
+		}
+	}
 }
 
 func (a *App) showSide(s *session) {
@@ -370,15 +389,15 @@ func (a *App) beginPeerSetup(pane *storage.PaneNode, kind agent.AgentKind) {
 }
 
 func (a *App) peerPaneControls(c *native.Context, pane *storage.PaneNode) bool {
-	if a.endpoint == nil {
+	if a.endpoint == nil || pane == nil {
 		return false
 	}
-	if a.setupKind != "" && a.setupPane == pane.ID {
+	if a.detached == nil && a.setupKind != "" && a.setupPane == pane.ID {
 		a.peerSetup(c)
 		return true
 	}
 	s := a.session
-	if s == nil || !s.open || pane.Active != sessionTabID(s.id) {
+	if s == nil || !s.open || a.detached != s && pane.Active != sessionTabID(s.id) {
 		return false
 	}
 	if a.aliasTarget == s {
@@ -414,9 +433,6 @@ func (a *App) peerPaneControls(c *native.Context, pane *storage.PaneNode) bool {
 		s.peer.paused = false
 		a.drainPeer(s)
 	}
-	if !s.saved.Side {
-		return false
-	}
 	if s.peer.starting {
 		native.Text(c, "正在连接 "+s.saved.Alias).FontSize(12).Padding(12)
 		return true
@@ -432,7 +448,7 @@ func (a *App) peerPaneControls(c *native.Context, pane *storage.PaneNode) bool {
 		})
 		return true
 	}
-	if s.saved.Unread && a.readingSession(s) && s.list.AtEnd() {
+	if s.saved.Unread && a.readingSession(s) {
 		s.saved.Unread = false
 		a.scheduleSave()
 	}
@@ -446,6 +462,16 @@ func quietButtonText(c *native.Context, text string) bool {
 
 func (a *App) peerMenu(menu *native.Menu, target *session) {
 	menu.Separator()
+	a.ensurePeer(target)
+	if menu.Item("智能体协作").Chosen() {
+		a.board = target
+	}
+	if menu.Item("复制配置并新建会话").Chosen() {
+		a.duplicatePeer(target)
+	}
+	if menu.Item("在独立窗口打开").Chosen() {
+		a.openPeerWindow(target)
+	}
 	if target.saved.Alias != "" && menu.Item("修改智能体别名").Chosen() {
 		a.grantTarget = nil
 		a.aliasTarget = target
@@ -472,8 +498,8 @@ func (a *App) peerGrant(c *native.Context, s *session) {
 		}
 		native.Row(c.Key(addr.ID)).FillWidth().AlignItems(native.Center).Children(func() {
 			native.Text(c, addr.Alias).FontSize(12).SingleLine().Grow(1)
-			for _, limit := range []int{2, 3} {
-				if quietButtonText(c, fmt.Sprintf("%d 跳", limit)) {
+			for limit := 1; limit <= 8; limit++ {
+				if quietButtonText(c, fmt.Sprint(limit)) {
 					s.peer.nextPartner, s.peer.nextLimit = addr.ID, limit
 					a.grantTarget = nil
 				}

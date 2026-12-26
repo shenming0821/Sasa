@@ -366,7 +366,7 @@ func (a *App) tabTooltip(tab storage.Tab) string {
 		for _, s := range a.sessions {
 			if s.id == tab.SessionID {
 				title := a.tabTitle(tab)
-				if s.saved.Side {
+				if s.saved.Alias != "" {
 					title += "\n" + s.saved.Alias + " · " + a.address(s, false).Model
 				}
 				if s.saved.Unread {

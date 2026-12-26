@@ -110,6 +110,12 @@ func (buffer *diagnosticBuffer) hint() string {
 }
 
 type frame struct {
+	Usage struct {
+		Input  int64 `json:"input_tokens"`
+		Output int64 `json:"output_tokens"`
+		Read   int64 `json:"cache_read_input_tokens"`
+		Write  int64 `json:"cache_creation_input_tokens"`
+	} `json:"usage"`
 	Type       string          `json:"type"`
 	Subtype    string          `json:"subtype"`
 	UUID       string          `json:"uuid"`
@@ -233,6 +239,9 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	}
 	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
 	warm := identity.ID == "" && s.ID != "" && peer.Link(ctx) != nil
+	if s.CopiedMode != "" {
+		args = append(args, "--permission-mode", s.CopiedMode)
+	}
 	if identity.ID != "" || warm {
 		if s.ResumeSource != "" {
 			args = append(args, "--resume", s.ResumeSource, "--resume-session-at", s.ResumeAt, "--fork-session", "--session-id", s.ID)
@@ -892,6 +901,12 @@ func (r *execution) finishTurn(exitErr error) {
 	}
 	if problem != nil {
 		turn["error"] = map[string]any{"message": problem.Error()}
+	}
+	if result != nil {
+		usage := result.Usage
+		if tokens := usage.Input + usage.Output + usage.Read + usage.Write; tokens > 0 {
+			r.emit("thread/tokenUsage/updated", map[string]any{"threadId": s.ID, "turnId": r.identity.ID, "tokenUsage": map[string]any{"last": map[string]int64{"totalTokens": tokens}}})
+		}
 	}
 	r.emit("turn/completed", map[string]any{"threadId": s.ID, "turn": turn})
 	if status == "unknown" {

@@ -119,6 +119,7 @@ func (a *App) view(c *native.Context) {
 	a.worktreeRenameView(c)
 	a.worktreeCreateView(c)
 	a.sessionRenameView(c)
+	a.peerOverview(c)
 	a.fileActionView(c)
 	a.quickOpenView(c)
 	a.gitBranchPickerView(c)
@@ -242,6 +243,7 @@ func (a *App) sessionView(c *native.Context) {
 					}
 				}
 				a.backgroundTerminalsView(c.Key("background-terminals"), session.LayoutBounds().H)
+				a.peerActivity(c.Key("peer-activity"))
 				a.composer(c)
 			})
 		})
@@ -427,6 +429,10 @@ func (a *App) composer(c *native.Context) {
 		}
 		composer.OnPaste(a.panePaste(func(_ string) bool { return a.pasteImages() }))
 		composing := composer.Composing()
+		if a.peer.composing && !composing && len(a.peer.notices) > 0 {
+			s := a.session
+			a.update(func() { a.application().drainPeer(s) })
+		}
 		a.peer.composing = composing
 		a.peer.focused = box.FocusWithin()
 		// Element handles are valid during build; key callbacks use the captured caret.

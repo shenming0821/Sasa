@@ -51,6 +51,17 @@ func (a *App) workspacePanes(c *native.Context, leftShown, rightShown bool) {
 		a.paneBounds[node.ID] = box.Bounds()
 		box.Children(func() {
 			a.withPane(root, node, func() {
+				if s := a.session; s != nil && node.Active == sessionTabID(s.id) && a.peerWindows[s] != nil {
+					native.Column(pc).Fill().Center().Gap(10).Children(func() {
+						if actionButton(pc, "前往独立窗口").Clicked() {
+							a.jumpPeer(s)
+						}
+						if quietButtonText(pc, "移回主窗口") {
+							a.closePeerWindow(s)
+						}
+					})
+					return
+				}
 				if a.peerPaneControls(pc.Key("peer-controls"), node) {
 					return
 				}

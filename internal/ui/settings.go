@@ -47,12 +47,15 @@ var settingsIcon = icon(`<path d="M9.59356 3.94014C9.68397 3.39768 10.1533 3.000
 // defaultPreferences sets the theme the app ships with: the default
 // palette and the appearance following the system.
 func defaultPreferences() storage.Preferences {
-	return storage.Preferences{DiffViewMode: diffViewModeInline, KeepAwake: power.Never, Terminal: terminal.Ghostty, Theme: "system", EnglishFont: latinFont, ChineseFont: ".PingFang UI SC", CodeFont: latinFont, CompletionNotification: true}
+	return storage.Preferences{PeerRounds: 3, DiffViewMode: diffViewModeInline, KeepAwake: power.Never, Terminal: terminal.Ghostty, Theme: "system", EnglishFont: latinFont, ChineseFont: ".PingFang UI SC", CodeFont: latinFont, CompletionNotification: true}
 }
 
 func (a *App) normalizePreferences() {
 	p := &a.preferences
 	d := defaultPreferences()
+	if p.PeerRounds < 1 || p.PeerRounds > 8 {
+		p.PeerRounds = 3
+	}
 	if p.DiffViewMode != diffViewModeInline && p.DiffViewMode != diffViewModeSplit {
 		p.DiffViewMode = diffViewModeInline
 	}
@@ -321,7 +324,7 @@ func (a *App) applicationMenu() *mygo.Menu {
 			{ID: "quick-open", Label: "快速打开文件", Accelerator: "CmdOrCtrl+P", Click: func(*mygo.MenuItem, *mygo.Window) { a.update(a.openQuickOpen) }},
 			{ID: "go-to-line", Label: "跳转到行", Accelerator: "Ctrl+G", Click: func(*mygo.MenuItem, *mygo.Window) { a.update(a.openGoToLine) }},
 			{ID: "close-current-page", Label: "关闭当前页签", Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-				if w != nil && w == a.settingsWindow {
+				if w != nil && w != a.win {
 					w.Close()
 					return
 				}

@@ -29,6 +29,7 @@ type Client struct {
 }
 
 type session struct {
+	CopiedMode         string                  `json:"copiedMode,omitempty"`
 	ID                 string                  `json:"id"`
 	Cwd                string                  `json:"cwd"`
 	Title              string                  `json:"title"`
@@ -209,6 +210,14 @@ func (c *Client) StartThread(ctx context.Context, cwd string) (agent.Thread, err
 		return thread, fmt.Errorf("Claude 连接已关闭")
 	}
 	s := &session{ID: id, Cwd: path, Model: "default"}
+	if policy := agent.CopiedPermissions(ctx).Policy; policy != "" {
+		if err := json.Unmarshal([]byte(policy), &s.CopiedMode); err != nil {
+			return thread, err
+		}
+		if s.CopiedMode == "plan" {
+			s.CopiedMode = ""
+		}
+	}
 	if err := c.save(s); err != nil {
 		return thread, err
 	}

@@ -24,13 +24,17 @@ type Target struct {
 
 func (a Call) Target() (Target, error) {
 	var t Target
+	if c := a.Context; c != nil && (!a.Asks() || c.RecentTurns < 0 || c.RecentTurns > 10 ||
+		len(c.Files) > 20 || len(c.Images) > 20 || len(c.Messages) > 20 || len(c.Skills) > 20) {
+		return t, errors.New("任务上下文范围无效")
+	}
 	if len(a.Message) > 64<<10 {
 		return t, errors.New("正文超过 64 KiB，请摘要后再发")
 	}
 	if len(a.ClientRequestID) > 256 || !a.OpenOnly() && strings.TrimSpace(a.Message) == "" {
 		return t, errors.New("消息内容或请求标识无效")
 	}
-	if a.WaitMS != nil && (*a.WaitMS < 0 || *a.WaitMS > 45000) || a.MaxAutoRounds != nil && (*a.MaxAutoRounds < 1 || *a.MaxAutoRounds > 3) {
+	if a.WaitMS != nil && (*a.WaitMS < 0 || *a.WaitMS > 45000) || a.MaxAutoRounds != nil && (*a.MaxAutoRounds < 1 || *a.MaxAutoRounds > 8) {
 		return t, errors.New("等待时间或跳数越界")
 	}
 	if json.Unmarshal(a.To, &t.Alias) == nil && strings.TrimSpace(t.Alias) != "" {
@@ -87,7 +91,7 @@ func Select(t Target, addresses []Address, active string) ([]Address, error) {
 		if a.Self || t.Runtime != a.Runtime || t.Model != "" && t.Model != a.Model || t.Effort != "" && t.Effort != a.Effort {
 			continue
 		}
-		if active == a.ID && a.Location == "right" {
+		if active == a.ID {
 			return []Address{a}, nil
 		}
 		matches = append(matches, a)
@@ -205,6 +209,9 @@ func signature(call Call, t Target) string {
 		}
 	}
 	fields := []any{call.Name, t.Alias, t.Runtime, t.Model, call.Message, call.MaxAutoRounds}
+	if call.Context != nil {
+		fields = append(fields, call.Context)
+	}
 	if t.Effort != "" {
 		fields = append(fields, t.Effort)
 	}
@@ -252,6 +259,10 @@ func put(tx *sql.Tx, owner string, m Message) error {
 // The caller serializes acceptance with queue insertion and retries on the
 // same owner. The transaction is also the quota reservation for a new target.
 func (l *Ledger) Accept(from, to Address, call Call, t Target, budget string, limit int) (*Request, error) {
+	return l.AcceptMessage(from, to, call, t, budget, limit, call.Message)
+}
+
+func (l *Ledger) AcceptMessage(from, to Address, call Call, t Target, budget string, limit int, body string) (*Request, error) {
 	if from.ID == to.ID || from.ID == "" || to.ID == "" || from.Workspace != to.Workspace {
 		return nil, errors.New("无效收发身份")
 	}
@@ -276,7 +287,7 @@ func (l *Ledger) Accept(from, to Address, call Call, t Target, budget string, li
 	} else {
 		budget = ""
 	}
-	m := Message{ID: rand.Text(), Request: rand.Text(), From: from.Alias, To: to.Alias, Kind: kind, Body: call.Message, Created: time.Now().UTC()}
+	m := Message{ID: rand.Text(), Request: rand.Text(), From: from.Alias, To: to.Alias, Kind: kind, Body: body, Created: time.Now().UTC()}
 	if call.OpenOnly() {
 		m.ID = ""
 	}

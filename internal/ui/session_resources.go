@@ -34,7 +34,7 @@ func (s *session) runtimeReleaseSafe() bool {
 }
 
 func (s *session) canReleaseOpenRuntime() bool {
-	return s.open && !s.saved.Side && s.peer.outstanding == 0 && len(s.peer.queue) == 0 && s.kind.Normalized() == agent.Codex &&
+	return s.open && !s.peer.starting && s.peer.outstanding == 0 && len(s.peer.queue) == 0 && s.kind.Normalized() == agent.Codex &&
 		s.releasedThread != s.State.ThreadID && s.State.PendingSubmission() == nil &&
 		s.runtimeReleaseSafe()
 }
@@ -118,7 +118,10 @@ func (a *App) releaseSessionRuntime(s *session, now time.Time) {
 			// An uncertain response can mean unsubscribe succeeded. Require a
 			// fresh resume before sending; retain the existing display and draft.
 			s.releasedThread = threadID
-			a.disconnectPeer(s, "released")
+			// Idle release preserves the address, unread notes and pending replies.
+			s.peer.link.Revoke()
+			s.peer.link = nil
+			s.peer.callerTurn = ""
 			if wasOpen && s.open {
 				bound.drainInputs()
 				return

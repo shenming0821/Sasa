@@ -35,6 +35,9 @@ func (a *App) sessionMenu(target *session) func(*native.Menu) {
 		if menu.Item("重命名").Disabled(target == nil || a.quitting || a.quitDialog).Chosen() {
 			a.beginSessionRename(target)
 		}
+		if target != nil && target.open && a.endpoint != nil {
+			a.peerMenu(menu, target)
+		}
 		if job := a.application().titleJob; job != nil && job.target == target {
 			menu.Item("正在生成标题…").Disabled(true)
 		}

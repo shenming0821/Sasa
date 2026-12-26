@@ -278,6 +278,9 @@ func (a *App) send() {
 		return
 	}
 	a.composerFocus = true
+	if a.dispatchMention() {
+		return
+	}
 	if comments := a.saved.DraftComments; len(comments) > 0 {
 		draft := a.State.Draft
 		text := codeCommentPrompt(comments, draft)
@@ -375,8 +378,13 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		a.beginHumanBudget()
 	}
 	skills := a.draftSkills(text)
+	var requestedSkills []string
+	catalogKey := agent.CacheKey{Agent: a.kind.Normalized(), Runtime: a.runtimeKey, Cwd: a.State.Cwd}
 	if automatic {
 		skills = nil
+		if job != nil {
+			requestedSkills = job.skills
+		}
 	}
 	if edited {
 		chosen := make(map[string]agent.Skill)
@@ -429,6 +437,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	models := a.models
 	ctx, cancel := agent.RequestContext()
 	ctx = peer.WithConnection(ctx, link)
+	ctx = agent.WithThreadPermissions(ctx, a.peer.permissions)
 	if notes != "" {
 		ctx = peer.WithNotes(ctx, notes)
 	}
@@ -436,6 +445,14 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	a.submitStop = false
 	go func() {
 		defer cancel()
+		if len(requestedSkills) > 0 {
+			var err error
+			skills, err = resolvePeerSkills(ctx, backend, catalogKey, requestedSkills)
+			if err != nil {
+				a.fail(sequence, text, &agent.NotSubmittedError{Err: err}, false)
+				return
+			}
+		}
 		if resume {
 			if err := a.resumeReleasedThread(ctx, backend, sequence, threadID, cwd, "正在发送"); err != nil {
 				a.fail(sequence, text, err, false)
@@ -628,7 +645,7 @@ func (a *App) applySubmissionFailure(sequence int, text string, err error, turnS
 	a.editSendFailed()
 	if a.State.Disconnected {
 		a.application().disconnectPeer(a.session, "unproven")
-		a.peer.dormant = a.saved.Side
+		a.peer.dormant = true
 	} else if j := a.peer.active; j != nil {
 		a.application().finishPeer(j, "failed", "send_rejected", "")
 		a.peer.paused = len(a.peer.queue) > 0
@@ -784,6 +801,10 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			a.generation = e.Generation
 		}
 		if !a.session.accepts(e) {
+			continue
+		}
+		if e.Method == "thread/tokenUsage/updated" {
+			a.session.recordPeerTokens(e)
 			continue
 		}
 		if e.Method == "sasa/commands" {
@@ -1000,5 +1021,10 @@ func (a *App) updateView(fn func()) {
 		a.dispatch(fn)
 		return
 	}
-	a.win.Update(fn)
+	a.win.Update(func() {
+		fn()
+		for _, window := range a.application().peerWindows {
+			window.Invalidate()
+		}
+	})
 }

@@ -447,8 +447,11 @@ func TestTabSplitRestoresWhileHiddenAndFollowsOwner(t *testing.T) {
 		t.Fatal("selecting the right session did not reveal its owner tab")
 	}
 	source := paneTabDrag{Workspace: root, Pane: left.ID, Tab: ownerID}
-	if restored.movePaneTab(root, split.Right, source) {
-		t.Fatal("owner tab moved into its own split")
+	if !restored.movePaneTab(root, split.Right, source) || left.Active != rightID || split.Right.Active != ownerID || left.TabSplits[rightID] != split {
+		t.Fatal("dragging the owner should exchange the sessions and transfer the split")
+	}
+	if !restored.movePaneTab(root, split.Right, paneTabDrag{Workspace: root, Pane: left.ID, Tab: rightID}) || left.Active != ownerID {
+		t.Fatal("could not exchange the sessions back")
 	}
 	destination := restored.splitPane(root, left, "vertical")
 	if !restored.movePaneTab(root, destination, source) || destination.TabSplits[ownerID] != split {

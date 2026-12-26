@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,12 +170,12 @@ func (a *App) selectSessionTab(s *session, explicit bool) {
 	s.detailsOpen = false
 	if s.saved.Side {
 		a.selectedPeers[a.activeWorkspace] = s.saved.PeerID
-		if s.peer.dormant {
-			if explicit {
-				a.resumeSide(s)
-			}
-			return
+	}
+	if s.peer.dormant {
+		if explicit {
+			a.resumeSide(s)
 		}
+		return
 	}
 	if !s.loaded && !s.releasing && (a.win != nil || a.dispatch != nil) {
 		if s.saved.Side {
@@ -212,51 +213,26 @@ func (a *App) clearConversation() {
 		modelsCwd: previous.State.Cwd,
 	}
 	fresh.State.Agent = previous.kind
+	fresh.selectedMode = previous.selectedMode
+	fresh.saved.PeerPartner = previous.saved.PeerPartner
+	fresh.peer.permissions = previous.peer.permissions
+	fresh.saved.Alias, previous.saved.Alias = previous.saved.Alias, ""
 	fresh.completion.focus = true
 	root.disconnectPeer(previous, "conversation_replaced")
-	if previous.saved.Side {
-		fresh.saved.Side, fresh.open = true, true
-		fresh.saved.Alias, previous.saved.Alias = previous.saved.Alias, ""
-		previous.saved.Side = false
-		root.sessions = append(root.sessions, fresh)
-		if pane := root.sessionPane(previous); pane != nil {
-			root.mountSide(pane, fresh)
-		}
-		root.selectSession(fresh)
-		root.closeSession(previous)
-		root.startSide(fresh)
-		_ = root.persist()
-		return
-	}
+	fresh.saved.Side, fresh.open = previous.saved.Side, true
+	previous.saved.Side = false
 	root.sessions = append(root.sessions, fresh)
+	if pane := root.sessionPane(previous); pane != nil {
+		root.ensureSessionTab(fresh)
+		oldID, newID := sessionTabID(previous.id), sessionTabID(fresh.id)
+		pane.Tabs = slices.Insert(pane.Tabs, slices.Index(pane.Tabs, oldID), newID)
+		transferTabSplit(pane, pane, oldID, newID)
+	}
 	root.selectSession(fresh)
 	root.closeSession(previous)
-	_ = root.persist()
-}
-
-func (a *App) newConversation() {
-	if a.saved.Side {
-		a.clearConversation()
-		return
+	if fresh.saved.Side && root.endpoint != nil {
+		root.startSide(fresh)
 	}
-	if !a.canSend() || !a.canSubmitTask() || len(a.pendingInputs) > 0 {
-		return
-	}
-	if len(a.State.DraftImages) > 0 {
-		a.State.Error = "开始新对话前请移除图片附件"
-		return
-	}
-	root, previous := a.application(), a.session
-	draft := previous.State.Draft
-	previous.State.Draft = ""
-	if err := root.persist(); err != nil {
-		previous.State.Draft = draft
-		previous.State.Error = err.Error()
-		return
-	}
-	root.newSession(previous.State.Cwd)
-	root.session.completion.focus = true
-	root.closeSession(previous)
 	_ = root.persist()
 }
 
@@ -275,6 +251,7 @@ func (a *App) closeSessionTab(s *session) {
 		return
 	}
 	a.application().disconnectPeer(s, "closed")
+	a.closePeerWindow(s)
 	if a.aliasTarget == s {
 		a.aliasTarget = nil
 	}

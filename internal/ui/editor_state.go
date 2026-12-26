@@ -234,7 +234,10 @@ func (a *App) removeWorkspaceTab(id string) {
 						}
 					}
 					pane.Tabs = slices.DeleteFunc(pane.Tabs, func(other string) bool { return other == id })
-					releaseTabSplit(pane, id)
+					if pane.TabSplits[id] != nil {
+						releaseTabSplit(pane, id)
+						a.syncPeerPositions(root)
+					}
 					if pane.Active == id {
 						pane.Active = ""
 					}

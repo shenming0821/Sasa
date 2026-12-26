@@ -52,6 +52,7 @@ func (a *App) settingsCategories() []settingsCategory {
 		{"字体", settingsFontIcon, fonts},
 		{"通用", settingsIcon, []settingsField{
 			{"默认终端", "Ghostty terminal", a.terminalSetting},
+			{"智能体往返次数", "Agent 协作", a.peerRoundSetting},
 			{"让这台 Mac 保持唤醒状态", "电源 睡眠 awake", a.awakeSetting},
 			{"辅助模型", "Claude Code model", a.auxiliaryModelRow},
 			{"自动生成会话标题", "辅助模型 title", a.auxiliaryTitleRow},

@@ -357,7 +357,36 @@ type Turn = agent.Turn
 func (c *Client) StartThread(ctx context.Context, cwd string) (Thread, error) {
 	var thread Thread
 	params := map[string]any{"cwd": cwd}
-	params["config"] = threadConfig(ctx)
+	config := threadConfig(ctx)
+	params["config"] = config
+	permissions := agent.CopiedPermissions(ctx)
+	if permissions.Policy != "" {
+		params["approvalPolicy"] = json.RawMessage(permissions.Policy)
+	}
+	if permissions.Sandbox != "" {
+		var sandbox struct {
+			Type                                                string
+			WritableRoots                                       []string
+			NetworkAccess, ExcludeTmpdirEnvVar, ExcludeSlashTmp bool
+		}
+		if err := json.Unmarshal([]byte(permissions.Sandbox), &sandbox); err != nil {
+			return thread, err
+		}
+		switch sandbox.Type {
+		case "readOnly":
+			params["sandbox"] = "read-only"
+		case "workspaceWrite":
+			params["sandbox"] = "workspace-write"
+			config["sandbox_workspace_write"] = map[string]any{
+				"writable_roots": sandbox.WritableRoots, "network_access": sandbox.NetworkAccess,
+				"exclude_tmpdir_env_var": sandbox.ExcludeTmpdirEnvVar, "exclude_slash_tmp": sandbox.ExcludeSlashTmp,
+			}
+		case "dangerFullAccess":
+			params["sandbox"] = "danger-full-access"
+		default:
+			return thread, fmt.Errorf("无法复制沙箱类型 %q", sandbox.Type)
+		}
+	}
 	err := c.Call(ctx, "thread/start", params, &thread)
 	if err == nil {
 		c.bindPeer(ctx, thread.Thread.ID)

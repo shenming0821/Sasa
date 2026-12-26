@@ -13,12 +13,17 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
 	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
+	"github.com/shenming0821/Sasa/internal/attachment"
 	"github.com/shenming0821/Sasa/internal/peer"
 )
 
 type peerState struct {
+	peerWindows           map[*session]*mygo.Window
+	detached              *session
+	board                 *session
 	grantTarget           *session
 	setupPane             string
 	revealSide            map[string]string
@@ -42,6 +47,8 @@ type peerChoice struct {
 }
 
 type peerSession struct {
+	permissions                          agent.ThreadPermissions
+	recent                               []*peerProgress
 	link                                 *peer.Connection
 	callerTurn                           string
 	startCancel                          context.CancelFunc
@@ -58,12 +65,20 @@ type peerSession struct {
 }
 
 type peerBudget struct {
+	branches          map[string]*peerBudget
+	override          int
+	parent            *peerBudget
 	id, first, second string
 	limit             int
 	stopped           bool
 }
 
 type peerJob struct {
+	progress *peerProgress
+	direct   bool
+	previous *peerBudget
+	images   []attachment.Image
+	skills   []string
 	*peer.Request
 	from, to           *session
 	budget             *peerBudget
@@ -112,7 +127,7 @@ func (a *App) ensurePeer(s *session) *peer.Connection {
 
 func (s *session) pinPeer() {
 	if s.peer.link != nil {
-		s.peer.link.Pinned.Store(s.open && (s.saved.Side || s.peer.outstanding > 0 || len(s.peer.queue) > 0))
+		s.peer.link.Pinned.Store(s.open && (s.peer.outstanding > 0 || len(s.peer.queue) > 0))
 	}
 }
 
@@ -146,18 +161,25 @@ func (a *App) defaultAlias(s *session) string {
 func (s *session) online() bool {
 	return s.open && s.loaded && s.peer.link.Valid() && s.peer.link.Ready.Load() && !s.peer.starting && !s.peer.dormant && !s.recovering && !s.releasing && !s.recoveryBlocked && !s.writerOccupied && !s.State.Disconnected && s.State.ThreadID != "" && s.releasedThread != s.State.ThreadID
 }
+
+func (s *session) reachable() bool {
+	return s.open && !s.releasing && !s.writerOccupied && !s.historyReadOnly && !s.State.Disconnected &&
+		!s.peer.dormant && (!s.recoveryBlocked || !s.loaded || s.recovering)
+}
 func (s *session) peerStatus() string {
 	switch {
 	case s.peer.starting || s.recovering:
 		return "starting"
 	case len(s.State.PendingInteractions()) > 0 || s.peer.paused:
 		return "blocked"
-	case s.saved.Unread:
-		return "unread"
 	case s.State.Busy || len(s.peer.queue) > 0:
 		return "working"
+	case s.saved.Unread:
+		return "unread"
 	case s.online():
 		return "idle"
+	case s.reachable():
+		return "sleeping"
 	default:
 		return "offline"
 	}
@@ -180,7 +202,9 @@ func (s *session) attention() int {
 }
 func (a *App) address(s *session, self bool) peer.Address {
 	loc := "main"
-	if s.saved.Side {
+	if a.peerWindows[s] != nil {
+		loc = "window"
+	} else if s.saved.Side {
 		loc = "right"
 	}
 	bound := a.forSession(s)
@@ -206,7 +230,8 @@ func (a *App) addresses(s *session, creating bool) []peer.Address {
 	root := a.workspaceRoot(s.State.Cwd)
 	var list []peer.Address
 	for _, target := range a.sessions {
-		if (target.online() || creating && target.peer.starting && target.open) && root == a.workspaceRoot(target.State.Cwd) {
+		if target.reachable() && (creating || !target.peer.starting) && root == a.workspaceRoot(target.State.Cwd) {
+			a.ensurePeer(target)
 			list = append(list, a.address(target, s == target))
 		}
 	}
@@ -266,7 +291,7 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 		}
 		switch call.Name {
 		case "agent_list":
-			finish(map[string]any{"agents": a.addresses(s, true)}, nil)
+			finish(map[string]any{"agents": a.addresses(s, true), "context": s.peerReferences()}, nil)
 			return
 		case "agent_open":
 			if s.peer.active != nil || s.peer.budget == nil || s.peer.budget.stopped {
@@ -292,7 +317,7 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 		open := call.Name == "agent_open"
 		var candidates []peer.Address
 		if !open {
-			candidates, err = peer.Select(t, a.addresses(s, ask), a.selectedPeers[root])
+			candidates, err = peer.Select(t, a.addresses(s, ask), a.preferredPartner(s))
 			if err != nil {
 				finish(nil, err)
 				return
@@ -315,7 +340,7 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 				return
 			}
 			if !open {
-				candidates, err = peer.Select(t, a.addresses(s, ask), a.selectedPeers[root])
+				candidates, err = peer.Select(t, a.addresses(s, ask), a.preferredPartner(s))
 				if err != nil {
 					finish(nil, err)
 					return
@@ -328,7 +353,7 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 				return
 			}
 			dest := a.findPeer(id)
-			if id != "" && (dest == nil || !dest.open || !dest.online() && !dest.peer.starting || a.workspaceRoot(dest.State.Cwd) != root) {
+			if id != "" && (dest == nil || !dest.reachable() || a.workspaceRoot(dest.State.Cwd) != root) {
 				finish(nil, errors.New("目标已变化"))
 				return
 			}
@@ -367,8 +392,9 @@ func (a *App) peerCall(ctx context.Context, link *peer.Connection, call peer.Cal
 						return
 					}
 					delete(a.choices, root)
-					if target := a.findPeer(id); target != nil && target.saved.Side && target.online() && a.workspaceRoot(target.State.Cwd) == root && root == a.activeWorkspace {
-						a.selectSession(target)
+					if target := a.findPeer(id); target != nil && target.reachable() && a.workspaceRoot(target.State.Cwd) == root && root == a.activeWorkspace {
+						s.saved.PeerPartner = id
+						a.jumpPeer(target)
 					}
 				}
 				a.choices[root] = choice
@@ -505,7 +531,7 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	}
 	ask := call.Asks()
 	budget := s.peer.budget
-	if ask && (budget == nil || budget.stopped || s.peer.active != nil && s.peer.active.budget != budget) {
+	if ask && (budget == nil || budget.stopped || budget.parent != nil && budget.parent.stopped || s.peer.active != nil && s.peer.active.budget != budget) {
 		return nil, nil, errors.New("本轮没有自动发问授权")
 	}
 	if old, err := a.ledger.Replay(s.saved.PeerID, call, t); old != nil || err != nil {
@@ -547,6 +573,21 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 		if s.peer.active != nil && s.peer.active.Status != "running" {
 			return nil, nil, errors.New("当前请求尚未运行或已暂停")
 		}
+		if budget.parent == nil {
+			branch := budget.branches[target.ID]
+			if branch == nil {
+				branch = &peerBudget{id: rand.Text(), first: s.saved.PeerID, second: target.ID, parent: budget, limit: budget.limit}
+				if budget.second == target.ID {
+					branch.limit = budget.override
+				} else if call.MaxAutoRounds != nil {
+					branch.limit = *call.MaxAutoRounds
+				}
+			}
+			budget = branch
+		}
+		if budget.stopped {
+			return nil, nil, errors.New("本次协作已结束")
+		}
 		for _, existing := range a.pending {
 			if existing.budget == budget && existing.from == s {
 				return nil, nil, errors.New("当前往返已有未完成请求")
@@ -560,7 +601,11 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 			limit = min(limit, *call.MaxAutoRounds)
 		}
 	}
-	r, err := a.ledger.Accept(a.address(s, true), target, call, t, key, limit)
+	body, images, err := s.shareContext(call.Message, call.Context)
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err := a.ledger.AcceptMessage(a.address(s, true), target, call, t, key, limit, body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -573,10 +618,16 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	var j *peerJob
 	if ask {
 		budget.limit = limit
-		if budget.second == "" {
-			budget.second = target.ID
+		budget.parent.branches[budget.second] = budget
+		j = &peerJob{Request: r, from: s, to: dest, budget: budget, images: images}
+		if call.Context != nil {
+			j.skills = slices.Clone(call.Context.Skills)
 		}
-		j = &peerJob{Request: r, from: s, to: dest, budget: budget}
+		j.progress = &peerProgress{request: r.Request, target: dest, preview: fmt.Sprintf("%.160s", r.Input.Body), status: r.Status}
+		s.peer.recent = append(s.peer.recent, j.progress)
+		if len(s.peer.recent) > 12 {
+			s.peer.recent = slices.Clone(s.peer.recent[len(s.peer.recent)-12:])
+		}
 		a.pending[r.Request] = j
 		s.peer.outstanding++
 		dest.peer.queue = append(dest.peer.queue, j)
@@ -597,6 +648,9 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 		a.startSide(dest)
 	}
 	dest.pinPeer()
+	if !fresh && ask && !dest.loaded && !dest.recovering {
+		a.connectSide(dest)
+	}
 	if dest.saved.Side && a.workspaceRoot(dest.State.Cwd) == a.activeWorkspace && !a.rightEditing() {
 		a.showSide(dest)
 	}
@@ -607,7 +661,7 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 }
 
 func (a *App) drainPeer(s *session) {
-	if a.ledger == nil || !s.online() || s.peer.active != nil || s.peer.paused || s.State.Busy || s.submitCancel != nil || s.followupSending || len(s.pendingInputs) > 0 || s.edit != nil || len(s.State.PendingInteractions()) > 0 || s.State.NeedsSnapshot || s.State.Incomplete || a.quitting || a.quitStopping {
+	if a.ledger == nil || !s.reachable() || !s.loaded || s.peer.starting || s.recovering || s.peer.active != nil || s.peer.paused || s.State.Busy || s.submitCancel != nil || s.followupSending || len(s.pendingInputs) > 0 || s.edit != nil || len(s.State.PendingInteractions()) > 0 || s.State.NeedsSnapshot || s.State.Incomplete || a.quitting || a.quitStopping {
 		return
 	}
 	bound := a.forSession(s)
@@ -625,6 +679,10 @@ func (a *App) drainPeer(s *session) {
 			}
 			return
 		}
+		if s.State.ThreadID == "" {
+			a.startSide(s)
+			return
+		}
 		if err := a.ledger.BindTarget(j.Request.Request, s.State.ThreadID); err != nil {
 			s.State.Error = err.Error()
 			s.peer.paused = true
@@ -632,18 +690,25 @@ func (a *App) drainPeer(s *session) {
 			return
 		}
 		s.peer.active = j
+		j.previous = s.peer.budget
 		s.peer.budget = j.budget
 		s.peer.sending = true
-		bound.sendInputForMessage(j.Input.Prompt(), nil, false, j.Message, bound.selectedTurnOptions())
+		bound.sendInputForMessage(j.Input.Prompt(), j.images, false, j.Message, bound.selectedTurnOptions())
 		s.peer.sending = false
 		if !s.State.Busy && s.peer.active == j {
 			a.finishPeer(j, "failed", "send_rejected", "")
 		}
 		return
 	}
-	text, _ := s.peerMessages(false, true)
-	if len(text) == 0 || s.State.Draft != "" || s.peer.composing {
+	if s.peer.outstanding > 0 {
 		return
+	}
+	text, batch := s.peerMessages(false, true)
+	if len(text) == 0 || s.peer.composing {
+		return
+	}
+	if len(batch) > 1 {
+		text += "\n\n请汇总以上协作结果，说明已完成项和仍需处理的问题。"
 	}
 	s.peer.sending = true
 	s.peer.budget = nil
@@ -668,21 +733,30 @@ func (a *App) finishPeer(j *peerJob, status, reason, body string) {
 		j.budget.stopped = true
 	}
 	j.wake("")
+	j.progress.status = status
 	delete(a.pending, j.Request.Request)
 	s := j.to
 	s.peer.queue = slices.DeleteFunc(s.peer.queue, func(other *peerJob) bool { return j == other })
 	if s.peer.active == j {
 		s.peer.active = nil
+		s.peer.budget = j.previous
 	}
+	j.previous = nil
+	j.images = nil
 	s.pinPeer()
 	from := j.from
 	from.peer.outstanding = max(0, from.peer.outstanding-1)
 	if result != nil && !wasWaiting && from.saved.PeerID == j.Source {
 		from.saved.Unread = true
-		if from.online() && from.peer.budget == j.budget && !from.peer.paused && !from.State.Stopping() {
+		if from.open && !from.State.Stopping() && !j.budget.parent.stopped {
+			if j.direct {
+				result.Body = "任务：" + j.Input.Body + "\n结果：" + result.Body
+			}
 			from.peer.notices = append(from.peer.notices, *result)
-			a.drainPeer(from)
 		}
+	}
+	if from.open && len(from.peer.notices) > 0 {
+		a.drainPeer(from)
 	}
 	from.pinPeer()
 }
@@ -735,17 +809,19 @@ func (a *App) peerEvent(s *session, e agent.Event) {
 	}
 	if e.Method == "thread/closed" {
 		var event struct{ ThreadID string }
-		if json.Unmarshal(e.Params, &event) != nil || event.ThreadID != s.State.ThreadID || s.releasing {
+		// Unsubscribe can acknowledge before thread/closed arrives. A newly
+		// issued link may already own the next queued request during resume.
+		if json.Unmarshal(e.Params, &event) != nil || event.ThreadID != s.State.ThreadID || s.releasing || s.releasedThread == event.ThreadID {
 			return
 		}
 		a.disconnectPeer(s, "thread_closed")
 		s.releasedThread = s.State.ThreadID
-		s.peer.dormant = s.saved.Side
+		s.peer.dormant = false
 		return
 	}
 	if e.Method == "sasa/disconnected" || e.Method == "sasa/eventGap" || e.Method == "sasa/peerOffline" {
 		a.disconnectPeer(s, e.Method)
-		if s.saved.Side {
+		if e.Method != "sasa/peerOffline" || s.State.Busy {
 			s.peer.dormant = true
 			s.State.Error = "智能体连接已断开，请重新核验会话"
 		}

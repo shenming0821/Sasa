@@ -118,4 +118,55 @@ func TestLivePeerRoundTrip(t *testing.T) {
 	ask(main, side, "SASA_FIRST")
 	ask(main, side, "SASA_SECOND")
 	ask(side, main, "SASA_BACK")
+	second := a.makeSide(cwd, agent.Codex, main.selectedModel)
+	a.sessions = append(a.sessions, second)
+	a.placeSide(second, main)
+	a.startSide(second)
+	pump(func() bool { return second.online() || second.State.Error != "" })
+	if second.State.Error != "" {
+		t.Fatal(second.State.Error)
+	}
+	before := main.State.Sequence
+	main.State.Draft = "@" + side.saved.Alias + ": @" + second.saved.Alias + ": Reply exactly SASA_PARALLEL_OK. No tools."
+	a.forSession(main).send()
+	if len(a.pending) != 2 {
+		t.Fatal("expected two parallel tasks", main.State.Error, len(a.pending))
+	}
+	pump(func() bool { return len(a.pending) == 0 && !main.State.Busy && main.submitCancel == nil })
+	if main.State.Sequence != before+1 {
+		t.Fatal("expected one summary turn", before, main.State.Sequence)
+	}
+	for _, target := range []*session{side, second} {
+		_, reply := target.latestReply()
+		if !strings.Contains(reply, "SASA_PARALLEL_OK") {
+			t.Fatal(target.saved.Alias, target.State.Error, reply)
+		}
+		t.Log("parallel reply", target.saved.Alias, "tokens", target.saved.TokenTotal)
+		if target.saved.TokenTotal <= 0 {
+			t.Fatal("missing token usage", target.saved.Alias)
+		}
+	}
+	// Advance the UI's idle deadline while exercising real native unsubscribe
+	// and resume on the original Codex thread.
+	original := second.State.ThreadID
+	a.maintainSessionResources(time.Now())
+	a.maintainSessionResources(time.Now().Add(codexThreadIdleTimeout + time.Second))
+	pump(func() bool { return !second.releasing && !main.releasing })
+	if second.releasedThread != original || !second.reachable() {
+		t.Fatal("idle agent did not park", second.State.Error)
+	}
+	main.State.Draft = "@" + second.saved.Alias + " Reply exactly SASA_WAKE_OK. No tools."
+	a.forSession(main).send()
+	if len(a.pending) != 1 {
+		t.Fatal("wake task was not queued", main.State.Draft, main.State.Error)
+	}
+	wake := second.peer.queue[0]
+	pump(func() bool {
+		return len(a.pending) == 0 && !main.State.Busy && main.submitCancel == nil && !second.State.Busy && second.submitCancel == nil
+	})
+	_, reply := second.latestReply()
+	if wake.Status != "replied" || second.State.ThreadID != original || !strings.Contains(reply, "SASA_WAKE_OK") {
+		t.Fatal("wake failed", wake.Status, wake.Reason, second.State.Phase, second.State.Error, reply)
+	}
+	t.Log("resumed original Codex thread and delivered reply")
 }

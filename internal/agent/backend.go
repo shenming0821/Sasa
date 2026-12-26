@@ -38,6 +38,22 @@ type Backend interface {
 	Events() <-chan Event
 }
 
+// ThreadPermissions applies only to a fresh thread explicitly copied by the user.
+type ThreadPermissions struct {
+	Policy, Sandbox string
+}
+
+type permissionsKey struct{}
+
+func WithThreadPermissions(ctx context.Context, permissions ThreadPermissions) context.Context {
+	return context.WithValue(ctx, permissionsKey{}, permissions)
+}
+
+func CopiedPermissions(ctx context.Context) ThreadPermissions {
+	value, _ := ctx.Value(permissionsKey{}).(ThreadPermissions)
+	return value
+}
+
 type ModelCatalog interface {
 	ListModels(context.Context) ([]Model, error)
 }

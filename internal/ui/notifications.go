@@ -29,7 +29,11 @@ func (a *App) notifyCompletion(e agent.Event) {
 	} else if root.win != nil {
 		focused = root.win.IsFocused()
 	}
-	if focused && root.activeTab == sessionTabID(a.id) && !root.settingsOpen {
+	if w := root.peerWindows[a.session]; w != nil {
+		if w.IsFocused() {
+			return
+		}
+	} else if focused && root.activeTab == sessionTabID(a.id) && !root.settingsOpen {
 		return
 	}
 	sender := root.notificationSender
@@ -73,7 +77,7 @@ func (a *App) installNotificationActions() {
 			for _, s := range a.sessions {
 				if s.id == sessionID {
 					a.settingsOpen = false
-					a.selectSession(s)
+					a.jumpPeer(s)
 					break
 				}
 			}

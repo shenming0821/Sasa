@@ -22,6 +22,9 @@ import (
 // Only application-owned metadata belongs here. Messages and credentials stay
 // with Codex; pending protocol requests and secret form answers are never saved.
 type Session struct {
+	PeerPartner         string                    `json:",omitempty"`
+	TokenTotal          int64                     `json:",omitempty"`
+	TokenTurn           string                    `json:",omitempty"`
 	PeerID              string                    `json:",omitempty"`
 	PeerTurns           map[string]string         `json:",omitempty"`
 	Alias               string                    `json:",omitempty"`
@@ -153,6 +156,7 @@ type SleepBaseline struct {
 }
 
 type Preferences struct {
+	PeerRounds             int    `json:",omitempty"`
 	CommitsAllBranches     bool   `json:",omitempty"`
 	CommitsTree            bool   `json:",omitempty"`
 	DiffViewMode           string `json:",omitempty"`
