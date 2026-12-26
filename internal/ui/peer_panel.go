@@ -304,7 +304,7 @@ func (a *App) rightEditing() bool {
 	for _, pane := range visiblePaneLeaves(a.layouts[a.activeWorkspace].Root) {
 		for _, s := range a.sessions {
 			if pane.Active == sessionTabID(s.id) && s.saved.Side &&
-				(s.peer.focused || s.peer.composing || s.State.Draft != "" || s.edit != nil || len(s.State.DraftImages) > 0) {
+				(s.peer.focused || s.peer.composing || s.edit != nil || s.hasDraftContent() || len(s.saved.DraftPeers) > 0) {
 				return true
 			}
 		}

@@ -119,37 +119,6 @@ func peerStatusText(status string) string {
 	}
 }
 
-type peerProgress struct {
-	request, preview, status string
-	target                   *session
-}
-
-func (a *App) peerActivity(c *native.Context) {
-	jobs := a.peer.recent
-	if len(jobs) == 0 {
-		return
-	}
-	native.ScrollHorizontal(c).FillWidth().Height(32).Children(func() {
-		native.Row(c).Gap(6).Children(func() {
-			for _, job := range jobs {
-				status := job.status
-				if active := a.pending[job.request]; active != nil {
-					status = active.Status
-				}
-				label := job.target.saved.Alias + " · " + peerStatusText(status)
-				b := quietButton(c.Key(job.request), label).Tooltip(job.preview).Disabled(!job.target.open)
-				b.Children(func() { native.Text(c, label).FontSize(12).SingleLine() })
-				if b.Clicked() {
-					a.jumpPeer(job.target)
-				}
-			}
-			if a.peer.outstanding == 0 && quietButtonText(c, "收起") {
-				a.peer.recent = nil
-			}
-		})
-	})
-}
-
 func (a *App) peerOverview(c *native.Context) {
 	s := a.board
 	if s == nil {
@@ -195,7 +164,7 @@ func (a *App) peerOverview(c *native.Context) {
 									}
 								}
 								if quietButtonText(row, "@ 提及") {
-									s.State.Draft = "@" + escapeFileReferencePath(target.saved.Alias) + ": " + s.State.Draft
+									a.forSession(s).addDraftPeer(target)
 									s.completion.caret = len([]rune(s.State.Draft))
 									s.completion.focus = true
 									a.jumpPeer(s)
@@ -212,7 +181,7 @@ func (a *App) peerOverview(c *native.Context) {
 					native.Row(c).Gap(6).Children(func() {
 						for _, n := range []int{1, 3, 5, 10} {
 							if quietButtonText(c, fmt.Sprintf("最近 %d 轮", n)) {
-								a.appendContext(s, &peer.ContextSelection{RecentTurns: n})
+								a.appendContext(s, fmt.Sprintf("最近 %d 轮", n), &peer.ContextSelection{RecentTurns: n})
 								open = false
 							}
 						}
@@ -221,11 +190,11 @@ func (a *App) peerOverview(c *native.Context) {
 						native.Row(c.Key(ref.ID)).FillWidth().Gap(6).AlignItems(native.Center).Children(func() {
 							native.Text(c, ref.Preview).FontSize(12).SingleLine().Grow(1).MinWidth(0)
 							if quietButtonText(c, "引用消息") {
-								a.appendContext(s, &peer.ContextSelection{Messages: []string{ref.ID}})
+								a.appendContext(s, "消息 · "+ref.Preview, &peer.ContextSelection{Messages: []string{ref.ID}})
 								open = false
 							}
 							if ref.Images > 0 && quietButtonText(c, "引用图片") {
-								a.appendContext(s, &peer.ContextSelection{Images: []string{ref.ID}})
+								a.appendContext(s, "", &peer.ContextSelection{Images: []string{ref.ID}})
 								open = false
 							}
 						})
@@ -240,13 +209,13 @@ func (a *App) peerOverview(c *native.Context) {
 							continue
 						}
 						selection := &peer.ContextSelection{Files: []string{path}}
-						label := "引用文件 " + path
+						label := "文件 " + path
 						if d.gitReview != nil {
 							selection = &peer.ContextSelection{Diff: d.gitReview.Patch}
-							label = "引用 Diff " + path
+							label = "Diff " + path
 						}
-						if quietButtonText(c.Key(tab.ID), label) {
-							a.appendContext(s, selection)
+						if quietButtonText(c.Key(tab.ID), "引用 "+label) {
+							a.appendContext(s, label, selection)
 							open = false
 						}
 					}
@@ -259,42 +228,36 @@ func (a *App) peerOverview(c *native.Context) {
 	}
 }
 
-func (a *App) appendContext(s *session, selection *peer.ContextSelection) {
-	text, images, err := s.shareContext(s.State.Draft, selection)
-	if err != nil {
-		s.State.Error = err.Error()
-		return
-	}
-	s.State.Draft = strings.TrimLeft(text, "\n")
-	if len(images) > 0 {
-		a.forSession(s).addImages(images)
-	}
-	a.jumpPeer(s)
-}
-
 func (a *App) mentionItems(q completionQuery) []completionItem {
-	if a.endpoint == nil || q.start != 0 && !strings.HasPrefix(strings.TrimSpace(a.State.Draft), "@") {
+	if a.endpoint == nil {
 		return nil
 	}
 	var items []completionItem
 	for _, addr := range a.addresses(a.session, true) {
-		if !addr.Self && strings.Contains(strings.ToLower(addr.Alias), strings.ToLower(q.query)) {
-			items = append(items, completionItem{name: addr.Alias, description: "智能体 · " + addr.Model + " · " + peerStatusText(addr.Status), path: addr.Alias, mention: true})
+		if !addr.Self && !a.hasDraftPeer(addr.ID) && strings.Contains(strings.ToLower(addr.Alias), strings.ToLower(q.query)) {
+			items = append(items, completionItem{name: addr.Alias, description: "智能体 · " + addr.Model + " · " + peerStatusText(addr.Status), peerID: addr.ID})
 		}
 	}
 	return items
 }
 
-// Only leading aliases route a message. A workspace file with the same name
-// keeps its normal @path syntax; @alias: explicitly addresses an agent.
+// Chips bind to a stable peer ID. Keep accepting typed aliases at the start
+// of a task, with @alias: disambiguating a file with the same name.
 func (a *App) dispatchMention() bool {
 	root := a.application()
 	text := strings.TrimSpace(a.State.Draft)
-	if root.endpoint == nil || !strings.HasPrefix(text, "@") {
+	if len(a.saved.DraftPeers) == 0 && (root.endpoint == nil || !strings.HasPrefix(text, "@")) {
 		return false
 	}
 	addresses := root.addresses(a.session, true)
 	var targets []*session
+	for _, recipient := range a.saved.DraftPeers {
+		if root.endpoint == nil || !slices.ContainsFunc(addresses, func(addr peer.Address) bool { return !addr.Self && addr.ID == recipient.ID }) {
+			a.State.Error = "协作对象不可用：" + recipient.Alias + "，请移除或重新选择"
+			return true
+		}
+		targets = append(targets, root.findPeer(recipient.ID))
+	}
 	for strings.HasPrefix(text, "@") {
 		runes := []rune(text)
 		end := fileReferenceTokenEnd(runes, 0)
@@ -326,8 +289,11 @@ func (a *App) dispatchMention() bool {
 		a.State.Error = "请在当前任务结束后发送协作请求"
 		return true
 	}
-	if len(a.saved.DraftComments) > 0 {
-		text = codeCommentPrompt(a.saved.DraftComments, text)
+	task := text
+	text, err := a.draftPrompt(text)
+	if err != nil {
+		a.State.Error = err.Error()
+		return true
 	}
 	if text == "" && len(a.State.DraftImages) > 0 {
 		text = "请查看所附图片。"
@@ -353,12 +319,11 @@ func (a *App) dispatchMention() bool {
 			}
 			a.State.Error = fmt.Sprintf("%d 个请求已受理，%s 派发失败：%v", i, target.saved.Alias, err)
 			if i > 0 {
-				var remaining []string
+				a.saved.DraftPeers = nil
 				for _, dest := range targets[i:] {
-					remaining = append(remaining, "@"+escapeFileReferencePath(dest.saved.Alias)+":")
+					a.addDraftPeer(dest)
 				}
-				a.State.Draft = strings.Join(remaining, " ") + " " + text
-				a.saved.DraftComments = nil
+				a.State.Draft = task
 			}
 			return true
 		}
@@ -366,6 +331,9 @@ func (a *App) dispatchMention() bool {
 		job.direct = true
 	}
 	a.State.Draft, a.State.DraftImages, a.saved.DraftComments = "", nil, nil
+	a.saved.DraftPeers, a.saved.DraftReferences = nil, nil
+	a.peer.previewReference, a.expandedCodeComment = 0, 0
+	a.scheduleSave()
 	a.State.Error = ""
 	for _, target := range targets {
 		root.drainPeer(target)

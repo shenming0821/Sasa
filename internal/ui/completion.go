@@ -48,7 +48,7 @@ type completionItem struct {
 	skill             *agent.Skill
 	path              string
 	dir               bool
-	mention           bool
+	peerID            string
 }
 
 var slashCommands = []completionItem{
@@ -240,8 +240,12 @@ func (a *App) acceptCompletion(q completionQuery, item completionItem) {
 		r := []rune(a.State.Draft)
 		// Directories keep the token open so typing continues into their children.
 		token, caret := "@"+escapeFileReferencePath(item.path)+" ", 0
-		if item.mention {
-			token = "@" + escapeFileReferencePath(item.path) + ": "
+		if item.peerID != "" {
+			a.addDraftPeer(a.application().findPeer(item.peerID))
+			token = ""
+			if q.end < len(r) && unicode.IsSpace(r[q.end]) && (q.start == 0 || unicode.IsSpace(r[q.start-1])) {
+				q.end++
+			}
 		} else if item.dir {
 			token = "@" + escapeFileReferencePath(item.path) + "/"
 		} else if q.end < len(r) && unicode.IsSpace(r[q.end]) {
@@ -375,7 +379,7 @@ func (a *App) completionPanel(c *native.Context, editor native.Element, q comple
 						row.Padding(6, 8)
 						row.Children(func() {
 							native.Row(c).FillWidth().AlignItems(native.Center).Gap(8).Children(func() {
-								if item.mention {
+								if item.peerID != "" {
 									native.Icon(c, peersIcon).Size(13, 13).Shrink(0).TextColor(t.Accent)
 								} else if item.dir {
 									native.Icon(c, folderIcon).Size(13, 13).Shrink(0).TextColor(t.TextMuted)

@@ -274,6 +274,8 @@ func (a *App) snapshot() storage.Snapshot {
 			result.OpenTabs = append(result.OpenTabs, s.id)
 		}
 		item := s.saved
+		item.DraftPeers = slices.Clone(s.saved.DraftPeers)
+		item.DraftReferences = slices.Clone(s.saved.DraftReferences)
 		item.PendingInputs = slices.Clone(s.pendingInputs)
 		item.EditDraft = nil
 		if s.edit != nil {

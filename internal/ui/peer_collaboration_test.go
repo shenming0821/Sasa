@@ -135,7 +135,113 @@ func TestPeerReferencesAndPanel(t *testing.T) {
 	if err := tester.Click("设为协作对象"); err != nil || a.preferredPartner(main) != side.saved.PeerID {
 		t.Fatal(err)
 	}
-	if err := tester.Click("@ 提及"); err != nil || !strings.HasPrefix(main.State.Draft, "@"+side.saved.Alias+":") {
+	if err := tester.Click("@ 提及"); err != nil || !main.hasDraftPeer(side.saved.PeerID) || main.State.Draft != "" {
 		t.Fatal(err, main.State.Draft)
+	}
+}
+
+func TestPeerComposerChipsAndProgress(t *testing.T) {
+	a, _, _ := peerApp(t)
+	main := a.session
+	main.State.Busy = false
+	one, two := fixtureSide(a, a.State.Cwd), fixtureSide(a, a.State.Cwd)
+	one.State.Busy, two.State.Busy = true, true
+	a.dispatch = nil
+	tt := native.NewTester(func(c *native.Context) {
+		native.Column(c).Fill().Children(func() {
+			a.peerActivity(c.Key("activity"))
+			a.composer(c)
+		})
+	}, 410, 490)
+	if err := tt.Click("任务输入"); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []*session{one, two} {
+		tt.Type("@" + target.saved.Alias)
+		tt.Key(0, native.KeyTab)
+		tt.Frame()
+		if !main.hasDraftPeer(target.saved.PeerID) || main.State.Draft != "" {
+			t.Fatal("mention was not tokenized", main.State.Draft, tt.Texts())
+		}
+	}
+	a.addDraftPeer(one)
+	if len(main.saved.DraftPeers) != 2 || a.canSend() {
+		t.Fatal("duplicate or empty task")
+	}
+	if err := tt.Click("移除协作对象 " + two.saved.Alias); err != nil || main.hasDraftPeer(two.saved.PeerID) {
+		t.Fatal(err, tt.Texts())
+	}
+	a.addDraftPeer(two)
+	main.State.Draft = "请检查"
+	a.appendContext(main, "Diff change.go", &peer.ContextSelection{Diff: "+added"})
+	a.appendContext(main, "文件 a.go", &peer.ContextSelection{Files: []string{"a.go"}})
+	tt.Frame()
+	if err := tt.Click("预览Diff change.go"); err != nil || !tt.HasText("【Diff】\n+added") {
+		t.Fatal(err, tt.Texts())
+	}
+	if err := tt.Click("移除文件 a.go"); err != nil || len(main.saved.DraftReferences) != 1 || main.State.Draft != "请检查" {
+		t.Fatal(err, tt.Texts())
+	}
+	two.open = false
+	a.send()
+	if len(a.pending) != 0 || !main.hasDraftPeer(two.saved.PeerID) || !strings.Contains(main.State.Error, "不可用") {
+		t.Fatal("missing recipient sent elsewhere", main.State.Error)
+	}
+	two.open = true
+	a.send()
+	if len(a.pending) != 2 || a.hasComposerDraft() || main.State.Draft != "" {
+		t.Fatal("dispatch", main.State.Error)
+	}
+	for _, target := range []*session{one, two} {
+		if body := target.peer.queue[0].Input.Body; body != "请检查\n\n【Diff】\n+added" {
+			t.Fatal(body)
+		}
+	}
+	tt.Frame()
+	if err := tt.Click("协作任务 · 0/2 已结束"); err != nil || !main.peer.tasksExpanded || !tt.HasText("排队中") {
+		t.Fatal(err, tt.Texts())
+	}
+	main.State.Busy = true
+	for i, target := range []*session{one, two} {
+		job := target.peer.queue[0]
+		a.bindPeerTurn(job, target.State.ThreadID)
+		a.finishPeer(job, "replied", "", "ok")
+		if main.peer.tasksExpanded != (i == 0) || job.progress.finished.Before(job.progress.started) {
+			t.Fatal("incorrect timing or premature collapse")
+		}
+	}
+	tt.Frame()
+	if err := tt.Click("清除已结束任务"); err != nil || len(main.peer.recent) != 0 {
+		t.Fatal(err, tt.Texts())
+	}
+}
+
+func TestPeerDraftReferenceSnapshotAndLocalSend(t *testing.T) {
+	a, backend, updates := peerApp(t)
+	main := a.session
+	main.State.Busy = false
+	main.State.Messages = []*app.Message{{Role: "user", ID: "m1", Text: "before"}}
+	a.appendContext(main, "最近 1 轮", &peer.ContextSelection{RecentTurns: 1})
+	main.State.Messages[0].Text = "after"
+	main.State.Draft = strings.Repeat("x", 64<<10)
+	a.send()
+	if !strings.Contains(main.State.Error, "64 KiB") || len(main.saved.DraftReferences) != 1 {
+		t.Fatal(main.State.Error)
+	}
+	main.State.Draft = ""
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := a.store.Load()
+	if err != nil || len(snapshot.Sessions[0].DraftReferences) != 1 {
+		t.Fatal("lost draft reference", err)
+	}
+	a.send()
+	if len(main.saved.DraftReferences) != 0 || !main.State.Busy {
+		t.Fatal(main.State.Error)
+	}
+	pumpUpdate(t, updates)
+	if frame := <-backend.frames; frame.text != "【引用 · user】\nbefore" {
+		t.Fatal(frame)
 	}
 }

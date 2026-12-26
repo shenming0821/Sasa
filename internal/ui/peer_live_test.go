@@ -127,7 +127,9 @@ func TestLivePeerRoundTrip(t *testing.T) {
 		t.Fatal(second.State.Error)
 	}
 	before := main.State.Sequence
-	main.State.Draft = "@" + side.saved.Alias + ": @" + second.saved.Alias + ": Reply exactly SASA_PARALLEL_OK. No tools."
+	a.forSession(main).addDraftPeer(side)
+	a.forSession(main).addDraftPeer(second)
+	main.State.Draft = "Reply exactly SASA_PARALLEL_OK. No tools."
 	a.forSession(main).send()
 	if len(a.pending) != 2 {
 		t.Fatal("expected two parallel tasks", main.State.Error, len(a.pending))

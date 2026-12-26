@@ -230,12 +230,17 @@ func (a *App) Run() (runErr error) {
 }
 
 func (a *App) canSend() bool {
-	return a.edit == nil && a.canComposeTask() && len(a.pendingInputs) < 16 && a.hasComposerDraft()
+	return a.edit == nil && a.canComposeTask() && len(a.pendingInputs) < 16 && a.hasDraftContent()
 }
 
 func (a *App) hasComposerDraft() bool {
-	return strings.TrimSpace(a.State.Draft) != "" || len(a.State.DraftImages) > 0 || len(a.saved.DraftComments) > 0
+	return a.hasDraftContent() || len(a.saved.DraftPeers) > 0
 }
+
+func (s *session) hasDraftContent() bool {
+	return strings.TrimSpace(s.State.Draft) != "" || len(s.State.DraftImages) > 0 || len(s.saved.DraftComments) > 0 || len(s.saved.DraftReferences) > 0
+}
+
 func (a *App) canSubmitTask() bool {
 	return !a.State.Busy && a.canComposeTask()
 }
@@ -281,19 +286,25 @@ func (a *App) send() {
 	if a.dispatchMention() {
 		return
 	}
-	if comments := a.saved.DraftComments; len(comments) > 0 {
+	comments, refs := a.saved.DraftComments, a.saved.DraftReferences
+	if len(comments) > 0 || len(refs) > 0 {
 		draft := a.State.Draft
-		text := codeCommentPrompt(comments, draft)
-		a.State.Draft, a.saved.DraftComments = text, nil
+		text, err := a.draftPrompt(draft)
+		if err != nil {
+			a.State.Error = err.Error()
+			return
+		}
+		a.State.Draft, a.saved.DraftComments, a.saved.DraftReferences = text, nil, nil
 		if a.State.Busy || len(a.pendingInputs) > 0 {
 			a.enqueueInput(text, slices.Clone(a.State.DraftImages))
 		} else {
 			a.sendInput(text, slices.Clone(a.State.DraftImages), false)
 		}
 		if a.State.Draft == text {
-			a.State.Draft, a.saved.DraftComments = draft, comments
+			a.State.Draft, a.saved.DraftComments, a.saved.DraftReferences = draft, comments, refs
 		} else {
 			a.expandedCodeComment = 0
+			a.peer.previewReference = 0
 		}
 		return
 	}
@@ -479,7 +490,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 						if job != nil && job == a.peer.active {
 							root.finishPeer(job, "failed", "model_unavailable", "")
 						}
-						if !automatic && !edited && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+						if !automatic && !edited && a.State.Draft == "" && !a.hasComposerDraft() {
 							a.State.Draft = text
 						}
 						a.restoreSubmittedImages(text)
@@ -604,7 +615,7 @@ func (a *App) abortBeforeTurn(text string, err error) {
 	a.State.RejectSubmission()
 	a.State.Error, a.State.Phase = "会话状态未能保存，本次未发送："+err.Error(), "未发送"
 	a.editSendFailed()
-	if !a.lastAgentSubmission() && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !a.lastAgentSubmission() && !a.lastMessageEdited() && a.State.Draft == "" && !a.hasComposerDraft() {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)
@@ -653,7 +664,7 @@ func (a *App) applySubmissionFailure(sequence int, text string, err error, turnS
 		a.peer.notices = slices.DeleteFunc(a.peer.notices, func(m peer.Message) bool { return m.Kind != "note" })
 		a.pinPeer()
 	}
-	if !a.lastAgentSubmission() && !a.lastMessageEdited() && a.State.Draft == "" && len(a.State.DraftImages) == 0 {
+	if !a.lastAgentSubmission() && !a.lastMessageEdited() && a.State.Draft == "" && !a.hasComposerDraft() {
 		a.State.Draft = text
 	}
 	a.restoreSubmittedImages(text)

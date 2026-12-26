@@ -64,6 +64,8 @@ func (a *App) forkSession() {
 	}
 	bound := a.forSession(s)
 	images := slices.Clone(s.State.DraftImages)
+	recipients := slices.Clone(s.saved.DraftPeers)
+	references := slices.Clone(s.saved.DraftReferences)
 	threadID, draft, title := s.State.ThreadID, s.State.Draft, s.title()
 	s.forking, s.State.Error = true, ""
 	root.nextSession++
@@ -103,6 +105,7 @@ func (a *App) forkSession() {
 			}
 			branch.State.ThreadID, branch.State.Draft = result.ThreadMeta.ID, draft
 			branch.State.DraftImages = images
+			branch.saved.DraftPeers, branch.saved.DraftReferences = recipients, references
 			branch.selectedModel = s.selectedModel
 			branch.selectedEffort, branch.selectedTier = s.selectedEffort, s.selectedTier
 			branch.saved.Title = title + "（分叉）"

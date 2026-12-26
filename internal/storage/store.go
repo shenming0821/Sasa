@@ -43,7 +43,9 @@ type Session struct {
 	SelectedMode        agent.InteractionMode `json:",omitempty"`
 	ExecutedPlanID      string                `json:",omitempty"`
 	DraftImages         []attachment.Image
-	DraftComments       []CodeComment `json:",omitempty"`
+	DraftComments       []CodeComment    `json:",omitempty"`
+	DraftPeers          []DraftPeer      `json:",omitempty"`
+	DraftReferences     []DraftReference `json:",omitempty"`
 	ID                  int
 	ThreadID            string
 	Cwd                 string
@@ -63,6 +65,16 @@ type Session struct {
 	ScrollY             float32
 	AnchorOffset        float32
 	Expanded            map[string]bool
+}
+
+type DraftPeer struct {
+	ID, Alias string
+	Agent     agent.AgentKind
+}
+
+type DraftReference struct {
+	Label, Body string
+	File        string `json:",omitempty"`
 }
 
 type CodeComment struct {

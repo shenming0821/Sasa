@@ -49,6 +49,8 @@ type peerChoice struct {
 type peerSession struct {
 	permissions                          agent.ThreadPermissions
 	recent                               []*peerProgress
+	tasksExpanded                        bool
+	previewReference                     int
 	link                                 *peer.Connection
 	callerTurn                           string
 	startCancel                          context.CancelFunc
@@ -623,11 +625,10 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 		if call.Context != nil {
 			j.skills = slices.Clone(call.Context.Skills)
 		}
-		j.progress = &peerProgress{request: r.Request, target: dest, preview: fmt.Sprintf("%.160s", r.Input.Body), status: r.Status}
+		j.progress = &peerProgress{request: r.Request, message: r.Message, target: dest, started: r.Input.Created,
+			preview: strings.Join(strings.Fields(fmt.Sprintf("%.160s", r.Input.Body)), " "), status: r.Status}
 		s.peer.recent = append(s.peer.recent, j.progress)
-		if len(s.peer.recent) > 12 {
-			s.peer.recent = slices.Clone(s.peer.recent[len(s.peer.recent)-12:])
-		}
+		s.peer.trimProgress()
 		a.pending[r.Request] = j
 		s.peer.outstanding++
 		dest.peer.queue = append(dest.peer.queue, j)
@@ -734,6 +735,8 @@ func (a *App) finishPeer(j *peerJob, status, reason, body string) {
 	}
 	j.wake("")
 	j.progress.status = status
+	j.progress.finished = time.Now()
+	j.progress.turn = j.Turn
 	delete(a.pending, j.Request.Request)
 	s := j.to
 	s.peer.queue = slices.DeleteFunc(s.peer.queue, func(other *peerJob) bool { return j == other })
@@ -746,6 +749,10 @@ func (a *App) finishPeer(j *peerJob, status, reason, body string) {
 	s.pinPeer()
 	from := j.from
 	from.peer.outstanding = max(0, from.peer.outstanding-1)
+	from.peer.trimProgress()
+	if from.peer.outstanding == 0 {
+		from.peer.tasksExpanded = false
+	}
 	if result != nil && !wasWaiting && from.saved.PeerID == j.Source {
 		from.saved.Unread = true
 		if from.open && !from.State.Stopping() && !j.budget.parent.stopped {
