@@ -93,6 +93,54 @@ func fixtureSide(a *App, root string) *session {
 	return s
 }
 
+func TestPeerDispatchCheckpointsReadyTargetsTogether(t *testing.T) {
+	a, backend, updates := peerApp(t)
+	origin := a.session
+	origin.State.Busy = false
+	first, busy, last := fixtureSide(a, a.State.Cwd), fixtureSide(a, a.State.Cwd), fixtureSide(a, a.State.Cwd)
+	busy.State.Busy = true
+	for _, target := range []*session{first, busy, last} {
+		a.addDraftPeer(target)
+	}
+	origin.State.Draft = "check both"
+	a.send()
+	if !first.saved.Active || !last.saved.Active || busy.peer.active != nil || len(busy.peer.queue) != 1 {
+		t.Fatal("ready recipients or busy queue missing", origin.State.Error)
+	}
+	for range 2 {
+		pumpUpdate(t, updates)
+		if frame := <-backend.frames; frame.thread == busy.State.ThreadID {
+			t.Fatal("busy recipient was started")
+		}
+	}
+	busy.State.Busy = false
+	a.drainPeer(busy)
+	pumpUpdate(t, updates)
+	if frame := <-backend.frames; frame.thread != busy.State.ThreadID {
+		t.Fatal("queued recipient did not resume")
+	}
+}
+
+func TestPeerDispatchAbortsAllOnCheckpointFailure(t *testing.T) {
+	a, backend, _ := peerApp(t)
+	origin := a.session
+	origin.State.Busy = false
+	first, last := fixtureSide(a, a.State.Cwd), fixtureSide(a, a.State.Cwd)
+	a.addDraftPeer(first)
+	a.addDraftPeer(last)
+	origin.State.Draft = "check both"
+	a.store.Close()
+	a.send()
+	for _, s := range []*session{first, last} {
+		if s.State.Busy || s.submitCancel != nil || s.peer.active != nil || len(s.peer.queue) != 0 || s.State.Error == "" {
+			t.Fatal("failed recipient still active or missing error", s.State.Error)
+		}
+	}
+	if len(backend.frames) != 0 || len(a.pending) != 0 || origin.peer.outstanding != 0 || origin.State.Busy {
+		t.Fatal("failed checkpoint left running work")
+	}
+}
+
 func TestPeerQueueProofAndHumanInput(t *testing.T) {
 	a, backend, updates := peerApp(t)
 	side := fixtureSide(a, a.State.Cwd)
@@ -413,7 +461,7 @@ func TestPeerMessageShowsAsUserBubble(t *testing.T) {
 	side := fixtureSide(a, a.State.Cwd)
 	incoming := peer.Message{ID: "message", Request: "request", From: a.session.saved.Alias, To: side.saved.Alias, Kind: "ask", Body: "复核 peer_panel.go 的改动"}
 	stored := &app.Message{ID: incoming.ID, Role: "user", TurnID: "turn", Text: incoming.Prompt(), Delivery: "sent", Done: true}
-	side.saved.PeerTurns = map[string]string{"turn": peerDigest(stored.Text)}
+	side.saved.PeerTurns = map[string]string{"turn": stored.PeerDigest()}
 	if !side.agentMessage(stored) || a.forSession(side).messageEditReason(stored) != "Agent 消息只读" {
 		t.Fatal("a restored agent request must stay recognised and read-only")
 	}

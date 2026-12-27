@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -15,6 +16,7 @@ import (
 const MaxMessageBytes = MaxDisplayBytes - 1024
 
 type Message struct {
+	peerDigest        *messageDigest
 	AgentSource       bool
 	ContextCompaction bool
 	NativeID          string
@@ -32,6 +34,19 @@ type Message struct {
 	TurnID            string
 	Tool              *Tool
 	Interaction       *Interaction
+}
+
+type messageDigest struct {
+	text, sum string
+}
+
+// The projection can replace Text in place. Keep the digest only for the
+// lifetime of this message and invalidate it when the text changes.
+func (m *Message) PeerDigest() string {
+	if m.peerDigest == nil || m.peerDigest.text != m.Text {
+		m.peerDigest = &messageDigest{m.Text, fmt.Sprintf("%x", sha256.Sum256([]byte(m.Text)))}
+	}
+	return m.peerDigest.sum
 }
 
 // State is owned by the UI thread, including all event application.

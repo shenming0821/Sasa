@@ -36,12 +36,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 		return
 	}
 	if s.loaded && (!s.recoveryBlocked || s.writerOccupied) {
-		for _, saved := range a.application().snapshot().Sessions {
-			if saved.ID == s.id {
-				s.saved = saved
-				break
-			}
-		}
+		s.saved = cloneSessionRecord(s.snapshotFields())
 	}
 	bound := a.forSession(s)
 	s.recovering, s.recoveryBlocked = true, true

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -246,6 +247,10 @@ func (a *App) AttachStore(store *storage.Store) (resultErr error) {
 }
 
 func (a *App) snapshot() storage.Snapshot {
+	return a.buildSnapshot(false)
+}
+
+func (a *App) buildSnapshot(changesOnly bool) storage.Snapshot {
 	defer a.beginProjectFrame()()
 	result := storage.Snapshot{
 		SelectedPeers: maps.Clone(a.selectedPeers), PeerDefaults: maps.Clone(a.peerDefaults),
@@ -273,81 +278,11 @@ func (a *App) snapshot() storage.Snapshot {
 		if s.open {
 			result.OpenTabs = append(result.OpenTabs, s.id)
 		}
-		item := s.saved
-		item.DraftPeers = slices.Clone(s.saved.DraftPeers)
-		item.DraftReferences = slices.Clone(s.saved.DraftReferences)
-		item.PendingInputs = slices.Clone(s.pendingInputs)
-		item.EditDraft = nil
-		if s.edit != nil {
-			draft := *s.edit
-			draft.Images = slices.Clone(draft.Images)
-			draft.Skills = slices.Clone(draft.Skills)
-			item.EditDraft = &draft
+		item := s.snapshotFields()
+		if changesOnly && matchesCheckpoint(item, a.savedSessions[s.id]) {
+			continue
 		}
-		item.TurnTimings = maps.Clone(item.TurnTimings)
-		item.PeerTurns = maps.Clone(item.PeerTurns)
-		for _, message := range s.State.Messages {
-			if message.AgentSource && message.TurnID != "" {
-				if item.PeerTurns == nil {
-					item.PeerTurns = make(map[string]string)
-				}
-				item.PeerTurns[message.TurnID] = peerDigest(message.Text)
-			}
-			if message.Role == "user" && message.TurnID != "" && message.Timing != nil {
-				if item.TurnTimings == nil {
-					item.TurnTimings = make(map[string]app.TurnTiming)
-				}
-				item.TurnTimings[message.TurnID] = *message.Timing
-			}
-		}
-		item.ID, item.ThreadID, item.Cwd = s.id, s.State.ThreadID, s.State.Cwd
-		item.Draft, item.Title = s.State.Draft, s.title()
-		item.DraftImages = slices.Clone(s.State.DraftImages)
-		item.SelectedModel = s.selectedModel
-		item.SelectedEffort, item.SelectedTier = s.selectedEffort, s.selectedTier
-		item.SelectedMode, item.ExecutedPlanID = s.selectedMode, s.executedPlanID
-		item.Agent, item.Runtime, item.ModelAgent = s.kind.Normalized(), s.runtimeKey, s.kind.Normalized()
-		item.DraftSkills = make(map[string]string)
-		for _, skill := range s.draftSkills(s.State.Draft) {
-			item.DraftSkills[skill.Name] = skill.Path
-		}
-		if s.loaded && !s.recovering {
-			if !s.recoveryBlocked {
-				item.TurnID = s.State.TurnID
-			}
-			if !s.writerOccupied && !s.historyReadOnly {
-				item.Active = s.State.Busy || s.recoveryBlocked
-				// A Claude history mismatch alone does not start a submission.
-				if s.kind == agent.Claude && s.recoveryBlocked && !s.State.Disconnected && s.State.ThreadID != "" {
-					item.Active = s.State.Busy || s.saved.Active
-				}
-			}
-			item.Expanded = maps.Clone(s.saved.Expanded)
-			if item.Expanded == nil {
-				item.Expanded = make(map[string]bool)
-			}
-			for key, open := range s.commandGroups {
-				item.Expanded[key] = *open
-			}
-			for _, messages := range [][]*app.Message{s.State.Messages, s.history.messages} {
-				for _, m := range messages {
-					if m.Tool != nil {
-						item.Expanded[m.ID] = m.Tool.Expanded
-					}
-				}
-			}
-			if first, last := s.list.Visible(); last >= first && !s.restoreOffset {
-				item.AtEnd, item.ScrollY = s.list.AtEnd() && s.history.messages == nil, s.scroll.Y
-				position := s.readingPosition()
-				if position.id != "" {
-					item.Anchor = position.id
-					if position.measured {
-						item.AnchorOffset = position.inset
-					}
-				}
-			}
-		}
-		result.Sessions = append(result.Sessions, item)
+		result.Sessions = append(result.Sessions, cloneSessionRecord(item))
 	}
 	result.HistoryPreview = a.snapshotHistoryPreview(result.ActiveTabID)
 	return result
@@ -358,9 +293,140 @@ func (s *session) displayMessages() []*app.Message {
 	return s.projectedMessages
 }
 
-// The store upserts the supplied sessions and writes settings in the same
-// transaction. Compare encoded values because live maps (e.g. folded tools)
-// can be edited in place between saves.
+// Project cheap fields first. The save path only builds history maps and
+// hands the store a new record for sessions whose persisted state changed.
+func (s *session) snapshotFields() storage.Session {
+	item := s.saved
+	item.ID, item.ThreadID, item.Cwd = s.id, s.State.ThreadID, s.State.Cwd
+	item.Draft, item.Title = s.State.Draft, s.title()
+	item.DraftImages, item.PendingInputs, item.EditDraft = s.State.DraftImages, s.pendingInputs, s.edit
+	item.SelectedModel = s.selectedModel
+	item.SelectedEffort, item.SelectedTier = s.selectedEffort, s.selectedTier
+	item.SelectedMode, item.ExecutedPlanID = s.selectedMode, s.executedPlanID
+	item.Agent, item.Runtime, item.ModelAgent = s.kind.Normalized(), s.runtimeKey, s.kind.Normalized()
+	item.DraftSkills = make(map[string]string)
+	for _, skill := range s.draftSkills(s.State.Draft) {
+		item.DraftSkills[skill.Name] = skill.Path
+	}
+	var turnsChanged, timingsChanged, expandedChanged bool
+	for _, m := range s.State.Messages {
+		if m.TurnID == "" {
+			continue
+		}
+		if m.AgentSource {
+			setSnapshotValue(&item.PeerTurns, &turnsChanged, m.TurnID, m.PeerDigest())
+		}
+		if m.Role == "user" && m.Timing != nil {
+			setSnapshotValue(&item.TurnTimings, &timingsChanged, m.TurnID, *m.Timing)
+		}
+	}
+	if !s.loaded || s.recovering {
+		return item
+	}
+	if item.Expanded == nil {
+		item.Expanded = make(map[string]bool)
+		expandedChanged = true
+	}
+	for key, open := range s.commandGroups {
+		setSnapshotValue(&item.Expanded, &expandedChanged, key, *open)
+	}
+	for _, messages := range [][]*app.Message{s.State.Messages, s.history.messages} {
+		for _, m := range messages {
+			if m.Tool != nil {
+				setSnapshotValue(&item.Expanded, &expandedChanged, m.ID, m.Tool.Expanded)
+			}
+		}
+	}
+	if !s.recoveryBlocked {
+		item.TurnID = s.State.TurnID
+	}
+	if !s.writerOccupied && !s.historyReadOnly {
+		item.Active = s.State.Busy || s.recoveryBlocked
+		// A Claude history mismatch alone does not start a submission.
+		if s.kind == agent.Claude && s.recoveryBlocked && !s.State.Disconnected && s.State.ThreadID != "" {
+			item.Active = s.State.Busy || s.saved.Active
+		}
+	}
+	if first, last := s.list.Visible(); last >= first && !s.restoreOffset {
+		item.AtEnd, item.ScrollY = s.list.AtEnd() && s.history.messages == nil, s.scroll.Y
+		position := s.readingPosition()
+		if position.id != "" {
+			item.Anchor = position.id
+			if position.measured {
+				item.AnchorOffset = position.inset
+			}
+		}
+	}
+	return item
+}
+
+// Compare the large maps directly. The remaining fields include mutable
+// draft slices and nested edits, so pointer identity alone is insufficient.
+func matchesCheckpoint(item storage.Session, previous *storage.Session) bool {
+	if previous == nil || !maps.Equal(item.PeerTurns, previous.PeerTurns) ||
+		!maps.Equal(item.TurnTimings, previous.TurnTimings) || !maps.Equal(item.Expanded, previous.Expanded) {
+		return false
+	}
+	old := *previous
+	item.TurnTimings, item.PeerTurns, item.Expanded = nil, nil, nil
+	old.TurnTimings, old.PeerTurns, old.Expanded = nil, nil, nil
+	return reflect.DeepEqual(&item, &old)
+}
+
+// A projection starts with the live maps. Copy on the first change so a
+// failed write leaves the original session and its checkpoint untouched.
+func setSnapshotValue[T comparable](values *map[string]T, copied *bool, key string, value T) {
+	if old, ok := (*values)[key]; ok && old == value {
+		return
+	}
+	if !*copied {
+		*values = maps.Clone(*values)
+		if *values == nil {
+			*values = make(map[string]T)
+		}
+		*copied = true
+	}
+	(*values)[key] = value
+}
+
+func cloneSnapshotSkills(skills []agent.Skill) []agent.Skill {
+	result := slices.Clone(skills)
+	for i, skill := range result {
+		if skill.Interface != nil {
+			info := *skill.Interface
+			result[i].Interface = &info
+		}
+	}
+	return result
+}
+
+func cloneSessionRecord(item storage.Session) storage.Session {
+	item.TurnTimings = maps.Clone(item.TurnTimings)
+	item.PeerTurns = maps.Clone(item.PeerTurns)
+	item.Expanded = maps.Clone(item.Expanded)
+	item.ReplacedThreads = slices.Clone(item.ReplacedThreads)
+	item.HistorySources = slices.Clone(item.HistorySources)
+	item.DraftComments = slices.Clone(item.DraftComments)
+	item.DraftPeers = slices.Clone(item.DraftPeers)
+	item.DraftReferences = slices.Clone(item.DraftReferences)
+	item.DraftImages = slices.Clone(item.DraftImages)
+	item.DraftSkills = maps.Clone(item.DraftSkills)
+	item.PendingInputs = slices.Clone(item.PendingInputs)
+	for i := range item.PendingInputs {
+		input := &item.PendingInputs[i]
+		input.KnownIDs = slices.Clone(input.KnownIDs)
+		input.Images = slices.Clone(input.Images)
+		input.Skills = cloneSnapshotSkills(input.Skills)
+	}
+	if item.EditDraft != nil {
+		draft := *item.EditDraft
+		draft.Images = slices.Clone(draft.Images)
+		draft.Skills = cloneSnapshotSkills(draft.Skills)
+		item.EditDraft = &draft
+	}
+	return item
+}
+
 func (a *App) saveChanges(snapshot storage.Snapshot) error {
 	sessions := snapshot.Sessions
 	snapshot.Sessions = nil
@@ -368,24 +434,20 @@ func (a *App) saveChanges(snapshot storage.Snapshot) error {
 	if err != nil {
 		return err
 	}
-	encoded := make(map[int][]byte, len(sessions))
-	for _, item := range sessions {
-		raw, err := json.Marshal(item)
-		if err != nil {
-			return err
-		}
-		encoded[item.ID] = raw
-		if !bytes.Equal(raw, a.savedSessions[item.ID]) {
-			snapshot.Sessions = append(snapshot.Sessions, item)
-		}
-	}
-	if len(snapshot.Sessions) == 0 && bytes.Equal(settings, a.lastSaved) {
+	if len(sessions) == 0 && bytes.Equal(settings, a.lastSaved) {
 		return nil
 	}
+	snapshot.Sessions = sessions
 	if err := a.store.Save(snapshot); err != nil {
 		return err
 	}
-	a.lastSaved, a.savedSessions = settings, encoded
+	a.lastSaved = settings
+	if a.savedSessions == nil {
+		a.savedSessions = make(map[int]*storage.Session)
+	}
+	for _, item := range sessions {
+		a.savedSessions[item.ID] = &item
+	}
 	return nil
 }
 
@@ -394,7 +456,7 @@ func (a *App) persist() error {
 	if a.store == nil {
 		return nil
 	}
-	snapshot := a.snapshot()
+	snapshot := a.buildSnapshot(true)
 	a.viewSaveOnly = false
 	if err := a.saveChanges(snapshot); err != nil {
 		a.storageError = fmt.Sprintf("保存会话失败，退出前请重试：%v", err)
@@ -406,8 +468,17 @@ func (a *App) persist() error {
 	a.saveDue = time.Time{}
 	a.storageError = ""
 	a.historyPreview = snapshot.HistoryPreview
-	for i, s := range a.sessions {
-		s.saved = snapshot.Sessions[i]
+	// Changed records are a subsequence in session order. Keep the committed
+	// comparison copy separate from the maps and slices edited by the UI.
+	changed := snapshot.Sessions
+	for _, s := range a.sessions {
+		if len(changed) == 0 {
+			break
+		}
+		if s.id == changed[0].ID {
+			s.saved = cloneSessionRecord(changed[0])
+			changed = changed[1:]
+		}
 	}
 	return nil
 }

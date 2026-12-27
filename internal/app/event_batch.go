@@ -18,7 +18,7 @@ func (s *State) EventBatch() EventBatch {
 
 func (b *EventBatch) Apply(event agent.Event) {
 	s := b.state
-	if len(event.ID) != 0 || !isStreamDelta(event.Method) {
+	if !IsStreamDelta(event) {
 		b.items = nil
 		s.Apply(event)
 		return
@@ -44,8 +44,11 @@ func (b *EventBatch) Apply(event agent.Event) {
 	}
 }
 
-func isStreamDelta(method string) bool {
-	switch method {
+func IsStreamDelta(event agent.Event) bool {
+	if len(event.ID) != 0 || event.Err != nil {
+		return false
+	}
+	switch event.Method {
 	case "item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
 		return true
 	}

@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 )
 
 type peerState struct {
+	mainRefresh           streamRefresh
 	peerWindows           map[*session]*mygo.Window
 	detached              *session
 	board                 *session
@@ -47,6 +47,7 @@ type peerChoice struct {
 }
 
 type peerSession struct {
+	refresh                              streamRefresh
 	permissions                          agent.ThreadPermissions
 	recent                               []*peerProgress
 	tasksExpanded                        bool
@@ -633,6 +634,8 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 		s.peer.outstanding++
 		dest.peer.queue = append(dest.peer.queue, j)
 		s.pinPeer()
+		a.refreshPeer(s)
+		a.refreshPeer(dest)
 	}
 	if fresh {
 		a.sessions = append(a.sessions, dest)
@@ -661,13 +664,29 @@ func (a *App) acceptPeer(s, dest *session, t peer.Target, call peer.Call) (*peer
 	return j, nil, nil
 }
 
-func (a *App) drainPeer(s *session) {
-	if a.ledger == nil || !s.reachable() || !s.loaded || s.peer.starting || s.recovering || s.peer.active != nil || s.peer.paused || s.State.Busy || s.submitCancel != nil || s.followupSending || len(s.pendingInputs) > 0 || s.edit != nil || len(s.State.PendingInteractions()) > 0 || s.State.NeedsSnapshot || s.State.Incomplete || a.quitting || a.quitStopping {
+func (a *App) drainPeer(targets ...*session) {
+	var ready []func(error)
+	for _, target := range targets {
+		if start := a.preparePeer(target); start != nil {
+			ready = append(ready, start)
+		}
+	}
+	if len(ready) == 0 {
 		return
+	}
+	err := a.persist()
+	for _, start := range ready {
+		start(err)
+	}
+}
+
+func (a *App) preparePeer(s *session) func(error) {
+	if a.ledger == nil || !s.reachable() || !s.loaded || s.peer.starting || s.recovering || s.peer.active != nil || s.peer.paused || s.State.Busy || s.submitCancel != nil || s.followupSending || len(s.pendingInputs) > 0 || s.edit != nil || len(s.State.PendingInteractions()) > 0 || s.State.NeedsSnapshot || s.State.Incomplete || a.quitting || a.quitStopping {
+		return nil
 	}
 	bound := a.forSession(s)
 	if !bound.canSubmitTask() {
-		return
+		return nil
 	}
 	if len(s.peer.queue) > 0 {
 		j := s.peer.queue[0]
@@ -678,44 +697,45 @@ func (a *App) drainPeer(s *session) {
 			if j.Terminal() {
 				a.drainPeer(s)
 			}
-			return
+			return nil
 		}
 		if s.State.ThreadID == "" {
 			a.startSide(s)
-			return
+			return nil
 		}
 		if err := a.ledger.BindTarget(j.Request.Request, s.State.ThreadID); err != nil {
 			s.State.Error = err.Error()
 			s.peer.paused = true
 			j.wake("storage_error")
-			return
+			return nil
 		}
 		s.peer.active = j
 		j.previous = s.peer.budget
 		s.peer.budget = j.budget
 		s.peer.sending = true
-		bound.sendInputForMessage(j.Input.Prompt(), j.images, false, j.Message, bound.selectedTurnOptions())
+		start := bound.prepareInputForMessage(j.Input.Prompt(), j.images, false, j.Message, bound.selectedTurnOptions())
 		s.peer.sending = false
-		if !s.State.Busy && s.peer.active == j {
+		if start == nil && !s.State.Busy && s.peer.active == j {
 			a.finishPeer(j, "failed", "send_rejected", "")
 		}
-		return
+		return start
 	}
 	if s.peer.outstanding > 0 {
-		return
+		return nil
 	}
 	text, batch := s.peerMessages(false, true)
 	if len(text) == 0 || s.peer.composing {
-		return
+		return nil
 	}
 	if len(batch) > 1 {
 		text += "\n\n请汇总以上协作结果，说明已完成项和仍需处理的问题。"
 	}
 	s.peer.sending = true
 	s.peer.budget = nil
-	bound.sendInputForMessage(text, nil, false, "notice-"+rand.Text(), bound.selectedTurnOptions())
+	start := bound.prepareInputForMessage(text, nil, false, "notice-"+rand.Text(), bound.selectedTurnOptions())
 	s.peer.sending = false
 	s.pinPeer()
+	return start
 }
 
 func (a *App) finishPeer(j *peerJob, status, reason, body string) {
@@ -736,6 +756,8 @@ func (a *App) finishPeer(j *peerJob, status, reason, body string) {
 	j.wake("")
 	j.progress.status = status
 	j.progress.finished = time.Now()
+	a.refreshPeer(j.from)
+	a.refreshPeer(j.to)
 	j.progress.turn = j.Turn
 	delete(a.pending, j.Request.Request)
 	s := j.to
@@ -947,8 +969,6 @@ func (a *App) settlePeer(s *session) {
 	}
 }
 
-func peerDigest(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
-
 func (s *session) agentMessage(m *app.Message) bool {
 	if m == nil || m.Role != "user" {
 		return false
@@ -956,7 +976,7 @@ func (s *session) agentMessage(m *app.Message) bool {
 	if m.AgentSource {
 		return true
 	}
-	return strings.HasPrefix(m.Text, "【Sasa Agent 消息 · ") && m.TurnID != "" && s.saved.PeerTurns[m.TurnID] == peerDigest(m.Text)
+	return strings.HasPrefix(m.Text, "【Sasa Agent 消息 · ") && m.TurnID != "" && s.saved.PeerTurns[m.TurnID] == m.PeerDigest()
 }
 
 func (s *session) lastAgentSubmission() bool {

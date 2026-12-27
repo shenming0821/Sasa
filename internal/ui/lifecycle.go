@@ -142,7 +142,7 @@ func (a *App) mainWindowFocused() bool {
 }
 
 func (a *App) installLifecycle() {
-	a.win.OnFocus(a.win.Invalidate)
+	a.mainRefresh.attach(a.win)
 	a.win.OnBlur(a.win.Invalidate)
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if !a.quitting {

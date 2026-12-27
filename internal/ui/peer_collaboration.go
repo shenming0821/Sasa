@@ -314,9 +314,6 @@ func (a *App) dispatchMention() bool {
 		}
 		job, _, err := root.acceptPeer(a.session, target, peer.Target{Alias: target.saved.Alias}, call)
 		if err != nil || job == nil {
-			for _, accepted := range targets[:i] {
-				root.drainPeer(accepted)
-			}
 			a.State.Error = fmt.Sprintf("%d 个请求已受理，%s 派发失败：%v", i, target.saved.Alias, err)
 			if i > 0 {
 				a.saved.DraftPeers = nil
@@ -324,6 +321,7 @@ func (a *App) dispatchMention() bool {
 					a.addDraftPeer(dest)
 				}
 				a.State.Draft = task
+				root.drainPeer(targets[:i]...)
 			}
 			return true
 		}
@@ -335,8 +333,6 @@ func (a *App) dispatchMention() bool {
 	a.peer.previewReference, a.expandedCodeComment = 0, 0
 	a.scheduleSave()
 	a.State.Error = ""
-	for _, target := range targets {
-		root.drainPeer(target)
-	}
+	root.drainPeer(targets...)
 	return true
 }

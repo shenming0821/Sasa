@@ -90,7 +90,7 @@ type App struct {
 	store              *storage.Store
 	historyPreview     *storage.HistoryPreview
 	lastSaved          []byte
-	savedSessions      map[int][]byte
+	savedSessions      map[int]*storage.Session
 	storageError       string
 	historyOpen        bool
 	quitting           bool
@@ -338,27 +338,35 @@ func (a *App) sendInput(text string, images []attachment.Image, edited bool) {
 }
 
 func (a *App) sendInputForMessage(text string, images []attachment.Image, edited bool, messageID string, options agent.TurnOptions) {
+	if start := a.prepareInputForMessage(text, images, edited, messageID, options); start != nil {
+		start(a.persist())
+	}
+}
+
+// A prepared turn belongs to its session. Start it only after all ready
+// recipients have been checkpointed together on the UI thread.
+func (a *App) prepareInputForMessage(text string, images []attachment.Image, edited bool, messageID string, options agent.TurnOptions) func(error) {
 	if !a.canSubmitTask() || strings.TrimSpace(text) == "" && len(images) == 0 {
-		return
+		return nil
 	}
 	if isCompactCommand(text) {
 		if !a.validateCompact(text, images) {
-			return
+			return nil
 		}
 		if a.kind.Normalized() == agent.Codex {
 			a.sendCompact(text, messageID)
-			return
+			return nil
 		}
 	}
 	if len(images) > 0 {
 		if !supportsImageInput(a.sessionBackend()) {
 			a.State.Error = "当前连接不支持图片输入"
-			return
+			return nil
 		}
 		for _, image := range images {
 			if _, err := attachment.Read(image); err != nil {
 				a.State.Error = err.Error()
-				return
+				return nil
 			}
 		}
 	}
@@ -366,12 +374,12 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	modelBackend, supportsModels := backend.(modelSender)
 	if options.Model != "" && !supportsModels {
 		a.modelError = "当前连接不支持切换模型"
-		return
+		return nil
 	}
 	if options.Mode != "" {
 		if _, ok := a.sessionBackend().(optionSender); !ok {
 			a.State.Error = "当前连接不支持计划模式"
-			return
+			return nil
 		}
 	}
 	options = a.supportedTurnOptions(options)
@@ -435,15 +443,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 		a.edit.ID, a.edit.Submitted = message.ID, true
 		a.editSending = true
 	}
-	if err := a.persist(); err != nil {
-		a.abortBeforeTurn(text, err)
-		return
-	}
-	if !edited && !automatic {
-		a.editScrollHold = 0
-		a.list.FollowEnd = true
-		a.scrollToLatest()
-	}
+
 	sequence, cwd, threadID := a.State.Sequence, a.State.Cwd, a.State.ThreadID
 	models := a.models
 	ctx, cancel := agent.RequestContext()
@@ -452,9 +452,7 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 	if notes != "" {
 		ctx = peer.WithNotes(ctx, notes)
 	}
-	a.submitCancel = cancel
-	a.submitStop = false
-	go func() {
+	run := func() {
 		defer cancel()
 		if len(requestedSkills) > 0 {
 			var err error
@@ -605,7 +603,25 @@ func (a *App) sendInputForMessage(text string, images []attachment.Image, edited
 				root.drainPeer(a.session)
 			}
 		})
-	}()
+	}
+	return func(err error) {
+		if err != nil {
+			cancel()
+			a.abortBeforeTurn(text, err)
+			if job != nil && job == a.peer.active {
+				root.finishPeer(job, "failed", "storage_error", "")
+			}
+			return
+		}
+		if !edited && !automatic {
+			a.editScrollHold = 0
+			a.list.FollowEnd = true
+			a.scrollToLatest()
+		}
+		a.submitCancel = cancel
+		a.submitStop = false
+		go run()
+	}
 }
 
 func (a *App) abortBeforeTurn(text string, err error) {
@@ -746,13 +762,20 @@ func (a *App) receiveBackend(backend Backend, key backendKey) {
 			batch[i].Session.Agent = key.kind
 			batch[i].Session.Runtime = key.runtime
 		}
+		stream := scopeStreamBatch(batch)
 		applied := make(chan struct{})
-		a.update(func() {
+		work := func() {
 			defer close(applied)
-			a.applyBatch(batch)
-		})
-		// Window.Update is asynchronous. Bound outstanding UI batches as well as
-		// the protocol queue, so an unresponsive renderer cannot accumulate work.
+			mainChanged := a.applyBatch(batch)
+			a.scheduleSave()
+			a.refreshBatch(batch, stream, mainChanged)
+		}
+		if a.dispatch != nil {
+			a.dispatch(work)
+		} else {
+			mygo.RunOnMain(work)
+		}
+		// Bound outstanding callbacks even with an asynchronous dispatcher.
 		select {
 		case <-applied:
 		case <-a.shutdown:
@@ -761,9 +784,9 @@ func (a *App) receiveBackend(backend Backend, key backendKey) {
 	}
 }
 
-func (a *App) applyBatch(batch []agent.Event) {
+func (a *App) applyBatch(batch []agent.Event) bool {
 	if len(batch) == 0 {
-		return
+		return false
 	}
 	scope := batch[0].Session
 	var mixed map[agent.SessionKey]bool
@@ -775,17 +798,20 @@ func (a *App) applyBatch(batch []agent.Event) {
 			mixed[event.Session] = true
 		}
 	}
+	mainChanged := false
 	for _, s := range a.sessions {
-		if mixed == nil {
-			if s.acceptsScope(scope) {
-				a.forSession(s).applySessionBatch(batch)
-			}
-			continue
-		}
+		matches := s.acceptsScope(scope)
 		for key := range mixed {
 			if s.acceptsScope(key) {
-				a.forSession(s).applySessionBatch(batch)
+				matches = true
 				break
+			}
+		}
+		if matches {
+			unread := s.saved.Unread
+			a.forSession(s).applySessionBatch(batch)
+			if a.peerWindows[s] == nil || s.saved.Unread != unread {
+				mainChanged = true
 			}
 		}
 	}
@@ -796,6 +822,7 @@ func (a *App) applyBatch(batch []agent.Event) {
 			break
 		}
 	}
+	return mainChanged
 }
 
 func (a *App) applySessionBatch(batch []agent.Event) {

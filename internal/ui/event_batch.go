@@ -6,7 +6,30 @@ import (
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/app"
 )
+
+// Codex deltas may carry their scope only in params. Resolve it once on
+// the receiver goroutine, before fan-out to sessions on the UI thread.
+func scopeStreamBatch(batch []agent.Event) bool {
+	stream := true
+	for i := range batch {
+		event := &batch[i]
+		if !app.IsStreamDelta(*event) {
+			stream = false
+			continue
+		}
+		if event.Session.SessionID == "" {
+			var params struct{ ThreadID string }
+			if json.Unmarshal(event.Params, &params) != nil || params.ThreadID == "" {
+				stream = false
+				continue
+			}
+			event.Session.SessionID = params.ThreadID
+		}
+	}
+	return stream
+}
 
 type eventTurn struct {
 	thread, turn string

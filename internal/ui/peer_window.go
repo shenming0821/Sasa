@@ -1,9 +1,81 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/egoist/mygo"
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 )
+
+const backgroundFrameInterval = 200 * time.Millisecond
+
+type streamRefresh struct {
+	next  time.Time
+	timer *time.Timer
+}
+
+func (r *streamRefresh) reset() {
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	*r = streamRefresh{}
+}
+
+func (r *streamRefresh) attach(window *mygo.Window) {
+	restore := func() {
+		r.reset()
+		window.Invalidate()
+	}
+	window.OnFocus(restore)
+	window.OnShow(restore)
+	window.OnRestore(restore)
+}
+
+// Only the main thread touches the timer state. The trailing frame uses
+// MyGo's goroutine-safe Invalidate, even if the stream pauses here.
+func (r *streamRefresh) request(now time.Time, immediate bool, invalidate func()) {
+	if immediate {
+		r.reset()
+		invalidate()
+		return
+	}
+	if r.timer != nil && now.Before(r.next) {
+		return
+	}
+	r.next = now.Add(backgroundFrameInterval)
+	r.timer = time.AfterFunc(backgroundFrameInterval, invalidate)
+}
+
+func (a *App) refreshPeer(s *session) {
+	if window := a.peerWindows[s]; window != nil {
+		s.peer.refresh.reset()
+		window.Invalidate()
+	}
+}
+
+func (a *App) refreshBatch(batch []agent.Event, stream, mainChanged bool) {
+	if a.win == nil {
+		return
+	}
+	now := time.Now()
+	// The main window also owns the tab badges and collaboration panel.
+	if !stream || mainChanged {
+		a.mainRefresh.request(now, !stream || a.mainWindowFocused(), a.win.Invalidate)
+	}
+	for s, window := range a.peerWindows {
+		if !stream {
+			a.refreshPeer(s)
+			continue
+		}
+		for _, event := range batch {
+			if s.accepts(event) {
+				s.peer.refresh.request(now, window.IsFocused(), window.Invalidate)
+				break
+			}
+		}
+	}
+}
 
 func (a *App) openPeerWindow(s *session) {
 	if a.win == nil || !s.open {
@@ -42,8 +114,10 @@ func (a *App) openPeerWindow(s *session) {
 		}),
 	})
 	a.peerWindows[s] = window
+	s.peer.refresh.attach(window)
 	window.OnClosed(func() {
 		if a.peerWindows[s] == window {
+			s.peer.refresh.reset()
 			delete(a.peerWindows, s)
 		}
 		a.win.Invalidate()
@@ -55,6 +129,7 @@ func (a *App) openPeerWindow(s *session) {
 
 func (a *App) closePeerWindow(s *session) {
 	if window := a.peerWindows[s]; window != nil {
+		s.peer.refresh.reset()
 		delete(a.peerWindows, s)
 		window.Close()
 	}

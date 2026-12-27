@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
+	"github.com/shenming0821/Sasa/internal/app"
 	"github.com/shenming0821/Sasa/internal/storage"
 )
 
@@ -108,6 +109,31 @@ func TestScrollDefersViewCheckpointButNotAppUpdates(t *testing.T) {
 	}
 }
 
+func TestSessionDeltaCapturesMessageEditsAndSkipsUnchangedHistory(t *testing.T) {
+	a := savingApp(t)
+	first := a.session
+	message := &app.Message{Role: "user", TurnID: "turn", AgentSource: true, Text: "hello", Timing: &app.TurnTiming{Started: time.Now()}}
+	first.State.Messages = []*app.Message{message}
+	a.newSession("/second")
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.buildSnapshot(true).Sessions) != 0 || len(a.snapshot().Sessions) != 2 {
+		t.Fatal("unchanged sessions must only appear in a full snapshot")
+	}
+	old := a.savedSessions[first.id]
+	if old.PeerTurns["turn"] != "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" {
+		t.Fatal("peer digest changed format")
+	}
+	message.Text = "edited"
+	message.Timing.Finished = time.Now()
+	delta := a.buildSnapshot(true).Sessions
+	if len(delta) != 1 || delta[0].ID != first.id || delta[0].PeerTurns["turn"] == old.PeerTurns["turn"] ||
+		delta[0].TurnTimings["turn"] != *message.Timing || !old.TurnTimings["turn"].Finished.IsZero() {
+		t.Fatal("in-place edits leaked into the checkpoint or were skipped")
+	}
+}
+
 func TestSessionDeltaRetriesAfterFailureAndSeesInPlaceEdits(t *testing.T) {
 	a := savingApp(t)
 	first := a.session
@@ -120,7 +146,7 @@ func TestSessionDeltaRetriesAfterFailureAndSeesInPlaceEdits(t *testing.T) {
 	original := a.savedSessions[first.id]
 	first.saved.Expanded["group"] = true
 	a.State.ThreadID = "one"
-	if err := a.persist(); err == nil || !bytes.Equal(original, a.savedSessions[first.id]) {
+	if err := a.persist(); err == nil || original != a.savedSessions[first.id] || original.Expanded["group"] {
 		t.Fatal("failed transaction advanced the session cache")
 	}
 	a.State.ThreadID = "two"

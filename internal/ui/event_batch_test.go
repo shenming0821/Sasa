@@ -13,6 +13,57 @@ func deliveryEvent(method, thread, turn, delta string) agent.Event {
 	return agent.Event{Method: method, Params: params}
 }
 
+func TestStreamBatchScopeAndControlFlush(t *testing.T) {
+	a := New(nil, "test", "/tmp", nil)
+	a.State.ThreadID = "one"
+	batch := []agent.Event{
+		deliveryEvent("item/agentMessage/delta", "two", "turn", "text"),
+		deliveryEvent("item/commandExecution/outputDelta", "two", "turn", "output"),
+	}
+	if !scopeStreamBatch(batch) || a.applyBatch(batch) || a.session.accepts(batch[0]) {
+		t.Fatal("unrelated stream reached the selected session")
+	}
+	a.State.ThreadID = "two"
+	if !a.session.accepts(batch[0]) || !a.session.accepts(batch[1]) {
+		t.Fatal("missing stream owner")
+	}
+	for _, control := range []agent.Event{
+		{Method: "turn/completed"}, {Method: "sasa/disconnected"},
+		{Method: "item/commandExecution/requestApproval", ID: json.RawMessage("1")},
+		{Method: "item/agentMessage/delta", Params: json.RawMessage("{}")},
+	} {
+		if scopeStreamBatch(append(batch, control)) {
+			t.Fatal("control or unscoped event deferred", control.Method)
+		}
+	}
+}
+
+func TestBackgroundStreamRefreshCoalescesAndFlushes(t *testing.T) {
+	var refresh streamRefresh
+	defer refresh.reset()
+	frames := make(chan struct{}, 4)
+	draw := func() { frames <- struct{}{} }
+	now := time.Now()
+	refresh.request(now, false, draw)
+	timer := refresh.timer
+	for i := range 100 {
+		refresh.request(now.Add(time.Duration(i)*time.Millisecond), false, draw)
+	}
+	if timer == nil || timer != refresh.timer {
+		t.Fatal("background stream rescheduled its frame")
+	}
+	select {
+	case <-frames:
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing trailing frame")
+	}
+	refresh.request(time.Now(), false, draw)
+	refresh.request(time.Now(), true, draw)
+	if refresh.timer != nil || len(frames) != 1 {
+		t.Fatal("foreground update did not flush immediately")
+	}
+}
+
 func TestFirstContentAndInteractionsFlushWithoutTimer(t *testing.T) {
 	for _, event := range []agent.Event{
 		deliveryEvent("item/agentMessage/delta", "one", "turn", "first"),
