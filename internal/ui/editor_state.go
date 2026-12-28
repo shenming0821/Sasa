@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -332,7 +333,7 @@ func (a *App) openFileWithPreview(root, path string, preview bool) {
 	previous := a.files[pane.Active]
 	if previous != nil && previous.pendingPreview != nil {
 		pending := previous.pendingPreview
-		if pending.path == path {
+		if pending.kind == "file" && pending.path == path {
 			pending.preview = pending.preview && preview
 			return
 		}
@@ -363,7 +364,7 @@ func (a *App) openFileWithPreview(root, path string, preview bool) {
 	if d == nil {
 		d = &filePage{id: id, root: root, path: path, kind: "file", resync: true, preview: preview}
 		tab := storage.Tab{ID: id, Kind: "file", Workspace: root, Path: path}
-		if preview && previous != nil && previous.loaded && previous.preview && !previous.dirty() && a.canAsync() {
+		if preview && previous != nil && previous.kind == "file" && previous.loaded && previous.preview && !previous.dirty() && a.canAsync() {
 			previous.pendingPreview = d
 			a.readFileThen(d, false, func() bool {
 				if previous.pendingPreview != d {
@@ -394,17 +395,14 @@ func (a *App) placeFilePreview(d *filePage, tab storage.Tab) {
 	pane := a.tabTargetPane(a.layoutFor(a.workspaceRoot(d.root)))
 	for index, id := range pane.Tabs {
 		old := a.files[id]
-		if old == nil || !old.preview {
+		if old == nil || old.kind != "file" || !old.preview {
 			continue
 		}
 		if old.dirty() || old.saving || old.checkpointBusy {
 			old.preview = false
 			continue
 		}
-		a.cancelFileRead(old)
-		old.cancelFind()
-		old.cancelEditorHighlight()
-		old.cancelEditorWidth()
+		a.cancelFileTasks(old)
 		delete(a.files, id)
 		delete(a.tabHandles, id)
 		*a.tabByID(id) = tab
@@ -1046,10 +1044,7 @@ func (a *App) closeWorkspaceResources() {
 	}
 	a.terminalWorkers.Wait()
 	for _, d := range a.files {
-		a.cancelFileRead(d)
-		d.cancelFind()
-		d.cancelEditorHighlight()
-		d.cancelEditorWidth()
+		a.cancelFileTasks(d)
 	}
 	for _, w := range a.workspaces {
 		if w.gitGenerateCancel != nil {
@@ -1070,6 +1065,13 @@ func (a *App) closeWorkspaceResources() {
 			w.watcher.Close()
 		}
 	}
+}
+
+func (a *App) cancelFileTasks(d *filePage) {
+	a.cancelFileRead(d)
+	d.cancelFind()
+	d.cancelEditorHighlight()
+	d.cancelEditorWidth()
 }
 
 func (a *App) cancelPendingPreview(d *filePage) {
@@ -1215,23 +1217,65 @@ func (a *App) applyGitSnapshot(w *workspacePage, status gitview.Status, revision
 		}
 	}
 }
-func (a *App) openGitDiff(w *workspacePage, e gitview.Entry, staged bool) {
+func (a *App) openGitDiff(w *workspacePage, e gitview.Entry, staged bool) *filePage {
 	kind := "更改"
 	if staged {
 		kind = "已暂存"
 	}
-	id := "diff-" + editor.RecoveryID(w.root, e.Path+kind)
+	path := filepath.Join(w.root, e.Path)
+	// Staged and working tree changes share a tab in its original pane.
+	// Match by target as the preview's ID stays stable across files.
+	var previous *filePage
+	for _, page := range a.files {
+		if page.kind != "diff" || page.root != w.root {
+			continue
+		}
+		if page.path == path && page.compare == kind {
+			a.cancelPendingPreview(page)
+			a.selectFileInPane(page, false)
+			a.loadGitDiff(page, e, staged)
+			return page
+		}
+		if page.preview {
+			previous = page
+		}
+	}
+	d := &filePage{root: w.root, path: path, kind: "diff", compare: kind, preview: true, gitDiffState: gitDiffState{gitSplit: a.diffViewSplit()}}
+	if previous != nil {
+		if pending := previous.pendingPreview; pending != nil && pending.path == path && pending.compare == kind {
+			return pending
+		}
+		a.cancelPendingPreview(previous)
+		d.id = previous.id
+		if previous == a.currentFile() && previous.loaded && a.canAsync() {
+			// Keep the current diff visible until the next read completes.
+			previous.pendingPreview = d
+			a.loadGitDiff(d, e, staged)
+			return d
+		}
+	} else {
+		d.id = "diff-" + rand.Text()
+	}
+	a.placeGitDiff(previous, d)
+	a.loadGitDiff(d, e, staged)
+	return d
+}
+
+func (a *App) placeGitDiff(previous, d *filePage) {
+	tab := storage.Tab{ID: d.id, Kind: "diff", Workspace: d.root, Path: d.path, Compare: d.compare}
 	if a.files == nil {
 		a.files = map[string]*filePage{}
 	}
-	d := a.files[id]
-	if d == nil {
-		d = &filePage{id: id, root: w.root, path: filepath.Join(w.root, e.Path), kind: "diff", compare: kind, gitDiffState: gitDiffState{gitSplit: a.diffViewSplit()}}
-		a.files[id] = d
-		a.tabs = append(a.tabs, storage.Tab{ID: id, Kind: "diff", Workspace: w.root, Path: d.path, Compare: kind})
+	if previous == nil {
+		a.tabs = append(a.tabs, tab)
+	} else {
+		previous.pendingPreview = nil
+		a.cancelFileTasks(previous)
+		d.openedFrom = previous.openedFrom
+		*a.tabByID(d.id) = tab
 	}
-	a.selectFile(d)
-	a.loadGitDiff(d, e, staged)
+	a.files[d.id] = d
+	a.selectFileInPane(d, false)
 }
 
 type gitDiffReload struct {
@@ -1254,8 +1298,18 @@ func (a *App) loadGitDiff(d *filePage, e gitview.Entry, staged bool) {
 			review, err = gitview.ReadReview(ctx, d.root, e, staged)
 		}
 		a.update(func() {
-			if a.files[d.id] != d || d.readContext != ctx {
+			if d.readContext != ctx {
 				return
+			}
+			if previous := a.files[d.id]; previous != d {
+				if previous == nil || previous.pendingPreview != d {
+					return
+				}
+				if !previous.preview || a.currentFile() != previous {
+					previous.pendingPreview = nil
+					return
+				}
+				a.placeGitDiff(previous, d)
 			}
 			d.readContext, d.readCancel = nil, nil
 			d.loading = false

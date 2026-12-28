@@ -1959,10 +1959,7 @@ func (a *App) finishCloseFile(d *filePage) {
 	if d.kind == "file" && !d.dirty() && !a.clearRecovery(d) {
 		return
 	}
-	d.cancelEditorHighlight()
-	d.cancelEditorWidth()
-	a.cancelFileRead(d)
-	d.cancelFind()
+	a.cancelFileTasks(d)
 	// When the file was opened by jumping from another tab, closing it
 	// returns to that origin before falling back to a same-pane neighbor.
 	if origin := a.tabByID(d.openedFrom); origin != nil && a.activeTab == d.id {

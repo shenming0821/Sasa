@@ -8,7 +8,95 @@ import (
 	"time"
 
 	native "github.com/egoist/mygo/ui"
+	gitview "github.com/shenming0821/Sasa/internal/git"
 )
+
+func TestGitDiffPreviewSwitchAndKeep(t *testing.T) {
+	a, queue, root, git := gitWorkflowApp(t)
+	for _, name := range []string{"README.md", "internal/main.go"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("staged "+name+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", "--", "README.md", "internal/main.go")
+	readme := filepath.Join(root, "README.md")
+	if err := os.WriteFile(readme, []byte("worktree\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.openFileWithPreview(root, readme, true)
+	file := a.currentFile()
+	w := a.workspace(root)
+	tt := native.NewTester(a.view, 1400, 820)
+	tt.SetPreferences(native.Preferences{ReduceMotion: true, TextScale: 1})
+	p4Wait(t, tt, queue, func() bool { return file.loaded && len(gitEntries(w, "已暂存的更改")) == 2 })
+	click := func(row string) {
+		t.Helper()
+		tt.Advance(time.Second)
+		if err := tt.Click("Git " + row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("已暂存的更改 README.md")
+	first := a.currentFile()
+	p4Wait(t, tt, queue, func() bool { return first.gitReview != nil })
+	pane := focusedPane(a.layoutFor(root))
+	tabs := slices.Clone(pane.Tabs)
+	click("已暂存的更改 internal/main.go")
+	if a.currentFile() != first || first.pendingPreview == nil {
+		t.Fatal("replacing the diff blanked the current preview before the read completed")
+	}
+	click("更改 README.md")
+	p4Wait(t, tt, queue, func() bool { return a.currentFile() != first && a.currentFile().gitReview != nil })
+	current := a.currentFile()
+	if current.id != first.id || !current.preview || current.gitReview.Staged || current.path != readme ||
+		!slices.Equal(pane.Tabs, tabs) || a.files[file.id] != file || !file.preview {
+		t.Fatal("rapid switching lost the working tree target, tab position or file preview")
+	}
+	row, ok := tt.Find("Git 已暂存的更改 internal/main.go")
+	if !ok {
+		t.Fatal("missing staged file")
+	}
+	tt.Advance(time.Second)
+	tt.ClickAt(row.X+10, row.Y+10)
+	tt.ClickAt(row.X+10, row.Y+10)
+	p4Wait(t, tt, queue, func() bool { return a.currentFile() != current && a.currentFile().loaded })
+	kept := a.currentFile()
+	if kept.preview || kept.gitReview.Entry.Path != "internal/main.go" || !kept.gitReview.Staged {
+		t.Fatal("double click did not keep the staged target")
+	}
+	click("已暂存的更改 README.md")
+	next := a.currentFile()
+	if !next.preview || next.id == kept.id || len(pane.Tabs) != len(tabs)+1 {
+		t.Fatal("next preview replaced the kept diff")
+	}
+	click("已暂存的更改 internal/main.go")
+	if a.currentFile() != kept || kept.preview || a.files[next.id] != next {
+		t.Fatal("reopening a kept diff disturbed the preview")
+	}
+}
+
+func TestGitDiffPreviewRestoresInOriginalPane(t *testing.T) {
+	a := New(stubBackend{}, "test", t.TempDir(), nil)
+	store := imageStore(t, a)
+	root := a.activeWorkspace
+	first := a.openGitDiff(a.workspace(root), gitview.Entry{Path: "first.go"}, true)
+	a.splitPane(root, focusedPane(a.layoutFor(root)), "horizontal")
+	a.openFileWithPreview(root, filepath.Join(root, "file.go"), true)
+	file := a.currentFile()
+	if err := a.persist(); err != nil {
+		t.Fatal(err)
+	}
+	restored := New(stubBackend{}, "test", "", nil)
+	if err := restored.AttachStore(store); err != nil {
+		t.Fatal(err)
+	}
+	second := restored.openGitDiff(restored.workspace(root), gitview.Entry{Path: "second.go"}, false)
+	panes := paneLeaves(restored.layoutFor(root).Root)
+	if first.id != second.id || panes[0].Active != second.id || panes[1].Active != file.id ||
+		restored.tabByID(second.id).Path != filepath.Join(root, "second.go") {
+		t.Fatal("switching a restored diff moved the tab or replaced the file preview")
+	}
+}
 
 func TestFilePreviewTreeTabAndEdit(t *testing.T) {
 	a, queue, root := p4App(t)

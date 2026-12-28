@@ -502,12 +502,16 @@ func (a *App) gitFileRow(c *native.Context, w *workspacePage, group string, entr
 
 			})
 		})
-		if b.Clicked() {
+		clicked, double := b.Clicked(), !entry.Conflict && b.DoubleClicked()
+		if clicked || double {
 			if a.gitSelect(w, group, entry, b.ClickModifiers()) {
 				if entry.Conflict {
 					a.gitOpenConflict(w, entry)
 				} else {
-					a.openGitDiff(w, entry, staged)
+					d := a.openGitDiff(w, entry, staged)
+					if double {
+						d.preview = false
+					}
 				}
 			}
 		}
