@@ -1036,6 +1036,7 @@ func (a *App) startWatcher(w *workspacePage) {
 func (a *App) closeWorkspaceResources() {
 	a.closeAuxiliary()
 	for _, s := range a.sessions {
+		s.clearPromptSuggestion()
 		s.resetConversationIndex()
 	}
 	for _, page := range a.terminals {

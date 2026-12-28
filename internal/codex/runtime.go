@@ -314,9 +314,9 @@ func (r *Runtime) CompactThread(ctx context.Context, id string) error {
 	return err
 }
 
-func (r *Runtime) ListBackgroundTerminals(ctx context.Context, id string) ([]agent.BackgroundTerminal, error) {
-	// The panel observes the current process without starting an app server or
-	// resetting its idle timer. Client.Call handles closure during the request.
+// currentClient observes the active process without starting an app server or
+// resetting its idle timer. Client.Call handles closure during the request.
+func (r *Runtime) currentClient(ctx context.Context) (*Client, error) {
 	select {
 	case r.gate <- struct{}{}:
 	case <-r.ctx.Done():
@@ -326,8 +326,21 @@ func (r *Runtime) ListBackgroundTerminals(ctx context.Context, id string) ([]age
 	}
 	client := r.current
 	<-r.gate
-	if client == nil {
-		return nil, nil
+	return client, nil
+}
+
+func (r *Runtime) SamplePromptSuggestion(ctx context.Context, threadID, turnID string) (string, error) {
+	client, err := r.currentClient(ctx)
+	if err != nil || client == nil {
+		return "", err
+	}
+	return client.SamplePromptSuggestion(ctx, threadID, turnID)
+}
+
+func (r *Runtime) ListBackgroundTerminals(ctx context.Context, id string) ([]agent.BackgroundTerminal, error) {
+	client, err := r.currentClient(ctx)
+	if err != nil || client == nil {
+		return nil, err
 	}
 	return client.ListBackgroundTerminals(ctx, id)
 }

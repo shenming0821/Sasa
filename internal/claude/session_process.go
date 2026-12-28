@@ -29,6 +29,7 @@ type sessionProcess struct {
 	link                  *peer.Connection
 	next                  chan nextExecution
 	backgroundRuns        atomic.Int32
+	suggestions           promptSuggestions
 	model, effort, config string
 	permissionMode        string
 }

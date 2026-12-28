@@ -143,6 +143,15 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 		}
 		return nil
 	case <-ctx.Done():
+		if method == "thread/sample" {
+			// Cancel only this sample on its original connection. The caller
+			// has already stopped waiting, so discard the acknowledgement.
+			_ = c.write(map[string]any{
+				"id":     c.nextID.Add(1),
+				"method": "thread/sample/cancel",
+				"params": map[string]json.RawMessage{"requestId": json.RawMessage(id)},
+			})
+		}
 		return ctx.Err()
 	case <-c.done:
 		// EOF may follow a response already routed to this request.

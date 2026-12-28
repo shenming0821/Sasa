@@ -47,6 +47,17 @@ func Notes(ctx context.Context) string {
 	return value
 }
 
+type automaticKey struct{}
+
+func WithAutomatic(ctx context.Context) context.Context {
+	return context.WithValue(ctx, automaticKey{}, true)
+}
+
+func IsAutomatic(ctx context.Context) bool {
+	automatic, _ := ctx.Value(automaticKey{}).(bool)
+	return automatic
+}
+
 func WithConnection(ctx context.Context, c *Connection) context.Context {
 	if c == nil {
 		return ctx

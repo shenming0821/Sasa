@@ -57,6 +57,7 @@ type execution struct {
 	compactRequested      bool
 	localCommand          bool
 	compactBoundary       bool
+	suggestionRevision    uint64
 	lastUUID              string
 	messageID             string
 	blocks                map[int]*contentBlock
@@ -124,6 +125,7 @@ type frame struct {
 	ToolResult json.RawMessage `json:"tool_use_result"`
 	RequestID  string          `json:"request_id"`
 	Request    json.RawMessage `json:"request"`
+	Suggestion json.RawMessage `json:"suggestion"`
 	Response   controlReply    `json:"response"`
 	Origin     messageOrigin   `json:"origin"`
 	Message    struct {
@@ -284,6 +286,8 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 	run.turnDone = make(chan struct{})
 	run.connection = &sessionProcess{next: make(chan nextExecution), model: model, effort: effort, config: c.processConfiguration(s.Cwd)}
 	run.connection.link = peer.Link(ctx)
+	interactive := identity.ID != "" && len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].Command == "" && !peer.IsAutomatic(ctx)
+	run.connection.suggestions.enabled = (interactive || warm) && c.promptSuggestionRevision() != 0
 	run.diagnostics = diagnostics
 	if identity.ID != "" {
 		s.run = run
@@ -298,7 +302,9 @@ func (c *Client) spawn(ctx context.Context, s *session, identity agent.TurnIdent
 			hooks.(map[string]any)[event] = []any{map[string]any{"matcher": "", "hookCallbackIds": []string{"sasa-peer"}}}
 		}
 	}
-	raw, err := run.control(ctx, map[string]any{"subtype": "initialize", "hooks": hooks})
+	raw, err := run.control(ctx, map[string]any{
+		"subtype": "initialize", "hooks": hooks, "promptSuggestions": run.connection.suggestions.enabled,
+	})
 	if err != nil {
 		run.stopProcess()
 		if hint := diagnostics.hint(); hint != "" {
@@ -354,23 +360,32 @@ func (r *execution) write(value any) error {
 	return nil
 }
 
-func (r *execution) control(ctx context.Context, request any) (json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+func (r *execution) startControl(request any) (string, <-chan controlReply, error) {
 	id, err := uuid()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	reply, _ := r.controls.Register(id)
-	defer r.controls.Remove(id)
 	if value, ok := request.(map[string]any); ok && value["subtype"] == "interrupt" {
 		r.mu.Lock()
 		r.interruptID = id
 		r.mu.Unlock()
 	}
 	if err := r.write(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
+		r.controls.Remove(id)
+		return "", nil, err
+	}
+	return id, reply, nil
+}
+
+func (r *execution) control(ctx context.Context, request any) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	id, reply, err := r.startControl(request)
+	if err != nil {
 		return nil, err
 	}
+	defer r.controls.Remove(id)
 	select {
 	case result := <-reply:
 		if result.Subtype != "success" {
@@ -492,8 +507,16 @@ reading:
 			if message.SessionID != "" && message.SessionID != r.session.ID && r.identity.ID != "" {
 				continue
 			}
+			if message.Type == "prompt_suggestion" {
+				r.receivePromptSuggestion(message)
+				continue
+			}
 			if message.Type == "result" {
 				r.mu.Lock()
+				if r.result != nil {
+					// A later automatic result makes a suggestion's owner ambiguous.
+					r.suggestionRevision = 0
+				}
 				if !r.userAttempted || r.result != nil || !message.belongsToInput(r.identity.UserUUID) ||
 					!r.localCommand && message.emptyUnboundSuccess() {
 					r.mu.Unlock()
@@ -677,7 +700,8 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		return turn, err
 	}
 	s.Turns = append(s.Turns, checkpoint{ID: string(identity.ID), UserUUID: identity.UserUUID, Status: "inProgress"})
-	if strings.HasPrefix(strings.TrimSpace(text), "/") && len(text) <= 4096 {
+	localCommand := strings.HasPrefix(strings.TrimSpace(text), "/")
+	if localCommand && len(text) <= 4096 {
 		s.Turns[len(s.Turns)-1].Command = text
 	}
 	if s.Title == "" {
@@ -707,9 +731,11 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	if retiring != nil {
 		retiring.stopProcess()
 	}
+	suppressSuggestions := localCommand || peer.IsAutomatic(ctx)
 	var run *execution
 	if idle != nil {
-		if idle.connection.model == model && idle.connection.effort == effort && idle.connection.config == c.processConfiguration(s.Cwd) && idle.connection.link == peer.Link(ctx) {
+		if idle.connection.model == model && idle.connection.effort == effort && idle.connection.config == c.processConfiguration(s.Cwd) &&
+			idle.connection.link == peer.Link(ctx) && idle.canReuseForSuggestions(suppressSuggestions) {
 			run, err = idle.continueWith(ctx, identity)
 		} else {
 			idle.stopProcess()
@@ -722,6 +748,9 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		err = run.setMode(ctx, mode)
 		if err != nil {
 			run.stopProcess()
+		} else {
+			run.connection.suggestions.suppressed.Store(suppressSuggestions)
+			run.syncPromptSuggestions()
 		}
 	}
 	if err == nil && ctx.Err() != nil {
@@ -744,7 +773,10 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 	command := strings.Fields(text)
 	compactRequested := len(command) > 0 && command[0] == "/compact"
 	run.mu.Lock()
-	run.localCommand = strings.HasPrefix(strings.TrimSpace(text), "/")
+	run.localCommand = localCommand
+	if !suppressSuggestions && run.connection.suggestions.enabled {
+		run.suggestionRevision = c.promptSuggestionRevision()
+	}
 	run.compactRequested = compactRequested
 	run.userAttempted = true
 	run.promptText = text

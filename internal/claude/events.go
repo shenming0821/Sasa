@@ -75,21 +75,30 @@ func (q *eventQueue) push(event agent.Event) bool {
 		}
 	}()
 	for len(q.pending) >= agent.MaxQueueEvents || q.bytes+eventBytes(event) > agent.MaxQueueBytes {
+		if event.Method == "sasa/promptSuggestion" {
+			return true
+		}
 		drop := -1
 		for index, pending := range q.pending {
-			if pending.Method == "item/agentMessage/delta" {
+			if pending.Method == "sasa/promptSuggestion" {
 				drop = index
 				break
 			}
+			if drop < 0 && pending.Method == "item/agentMessage/delta" {
+				drop = index
+			}
 		}
-		q.gap = true
 		if drop < 0 {
+			q.gap = true
 			if event.Method == "item/agentMessage/delta" {
 				return true
 			}
 			failure := agent.Event{Method: "sasa/disconnected", Err: errors.New("Claude 控制事件队列超过容量，结果需要重新核验")}
 			q.pending, q.bytes, q.overflow = []agent.Event{failure}, eventBytes(failure), true
 			return false
+		}
+		if q.pending[drop].Method != "sasa/promptSuggestion" {
+			q.gap = true
 		}
 		q.bytes -= eventBytes(q.pending[drop])
 		copy(q.pending[drop:], q.pending[drop+1:])

@@ -75,6 +75,7 @@ func (a *App) installRuntime(result RuntimeConnection) {
 			a.backends[backendKey{kind: result.Kind, runtime: result.Runtime}] = result.Backend
 		}
 		delete(a.agentErrors, result.Kind)
+		a.configurePromptSuggestions(result.Backend)
 		go a.receiveBackend(result.Backend, backendKey{kind: result.Kind, runtime: result.Runtime})
 		if result.Kind == agent.Claude && a.preferences.AuxiliaryRuntime == "" {
 			previous := a.preferences

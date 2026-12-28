@@ -70,6 +70,7 @@ type session struct {
 	changeSummaries   map[string]cachedChangeSummary
 	streamedMessages  map[string]bool
 	completion        inputCompletion
+	suggestion        *promptSuggestion
 	find              conversationFind
 	selSeed           string
 	composerFocus     bool
@@ -250,6 +251,7 @@ func (a *App) closeSessionTab(s *session) {
 	if !s.open {
 		return
 	}
+	s.clearPromptSuggestion()
 	a.application().disconnectPeer(s, "closed")
 	a.closePeerWindow(s)
 	if a.aliasTarget == s {

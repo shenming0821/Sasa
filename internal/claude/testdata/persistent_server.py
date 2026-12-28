@@ -26,6 +26,8 @@ with open("spawn-args", "a") as file:
 prompt = None
 user_id = None
 permission_mode = "default"
+suggestions_enabled = False
+suggestions_paused = False
 settings = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "settings.json"
 if settings.exists():
     permission_mode = json.loads(settings.read_text()).get("permissions", {}).get("defaultMode", "default")
@@ -56,6 +58,19 @@ for line in sys.stdin:
     value = json.loads(line)
     if value["type"] == "control_request":
         subtype = value["request"]["subtype"]
+        if subtype == "initialize":
+            suggestions_enabled = value["request"].get("promptSuggestions", False)
+        if subtype == "set_prompt_suggestions_paused":
+            if Path("reject-suggestion-control").exists():
+                emit({"type": "control_response", "response": {"subtype": "error",
+                      "request_id": value["request_id"], "error": "unsupported"}})
+                continue
+            suggestions_paused = value["request"]["paused"]
+        if subtype == "fixture_suggestion":
+            emit({"type": "prompt_suggestion", "session_id": session_id, "suggestion": "late"})
+            emit({"type": "control_response", "response": {"subtype": "success", "request_id": value["request_id"],
+                  "response": {"enabled": suggestions_enabled, "paused": suggestions_paused}}})
+            continue
         if subtype == "mcp_set_servers":
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": value["request_id"],
                   "response": {"added": ["sasa"], "errors": {}}}})
@@ -80,7 +95,23 @@ for line in sys.stdin:
         with open("turn-pids", "a") as file:
             file.write(str(os.getpid()) + "\n")
         record({"type": "user", "uuid": user_id, "message": {"content": prompt}})
-        if prompt == "peer-hook":
+        if prompt == "suggest":
+            suggestion = {"type": "prompt_suggestion", "session_id": session_id, "suggestion": "stale"}
+            emit(suggestion)
+            complete()
+            if suggestions_enabled and not suggestions_paused:
+                emit({**suggestion, "session_id": "other"})
+                emit({**suggestion, "session_id": ""})
+                emit({**suggestion, "user_message_uuid": "previous"})
+                emit({**suggestion, "origin": {"kind": "task-notification"}})
+                emit({**suggestion, "suggestion": {}})
+                emit({**suggestion, "suggestion": "   "})
+                emit({**suggestion, "suggestion": "  show the code  "})
+                emit(suggestion)
+        elif prompt == "auto-compact":
+            emit({"type": "system", "subtype": "compact_boundary", "session_id": session_id})
+            complete()
+        elif prompt == "peer-hook":
             for tool in ["Write", "Bash", "mcp__other__side_effect", "Agent", "Read"]:
                 emit({"type": "control_request", "request_id": tool, "request": {
                     "subtype": "hook_callback", "callback_id": "sasa-peer", "input": {

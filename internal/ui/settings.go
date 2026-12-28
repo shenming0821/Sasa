@@ -237,6 +237,15 @@ func (a *App) savePreferences(previous storage.Preferences) {
 		return
 	}
 	a.settingsError = ""
+	if previous.HidePromptSuggestions != a.preferences.HidePromptSuggestions {
+		for _, backend := range a.backends {
+			a.configurePromptSuggestions(backend)
+		}
+		for _, s := range a.sessions {
+			s.clearPromptSuggestion()
+			a.refreshPeer(s)
+		}
+	}
 	a.auxiliaryPreferencesChanged(previous)
 	if a.win != nil {
 		if previous.Theme != a.preferences.Theme {
@@ -427,15 +436,21 @@ func (a *App) fontSetting(c *native.Context, label string, value *string, defaul
 }
 
 func (a *App) preferenceSwitch(c *native.Context, label, detail string, value *bool, disabled bool) {
+	previous := a.preferences
+	if settingsSwitch(c, label, detail, value, disabled) {
+		a.savePreferences(previous)
+	}
+}
+
+func settingsSwitch(c *native.Context, label, detail string, value *bool, disabled bool) bool {
+	var changed bool
 	native.Row(c.Key(label)).FillWidth().Gap(16).AlignItems(native.Center).Children(func() {
 		native.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
 			settingsFieldLabel(c, label, detail)
 		})
-		previous := a.preferences
-		if native.Switch(c, value).Label("切换" + label).Disabled(disabled).Changed() {
-			a.savePreferences(previous)
-		}
+		changed = native.Switch(c, value).Label("切换" + label).Disabled(disabled).Changed()
 	})
+	return changed
 }
 
 func fontDisplayName(name string) string {

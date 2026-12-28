@@ -44,6 +44,41 @@ func TestProtocolHelper(t *testing.T) {
 			os.Exit(0)
 		}
 		switch scenario {
+		case "prompt-suggestion":
+			switch m.Method {
+			case "thread/sample":
+				var params struct {
+					ThreadID, ExpectedTurnID, Prompt, Effort, TurnTrigger string
+					Model                                                 json.RawMessage
+					DisableMcp                                            bool
+				}
+				if json.Unmarshal(m.Params, &params) != nil || params.ThreadID != "thread" || params.Model != nil ||
+					params.TurnTrigger != "automation" || params.Effort != "low" || !params.DisableMcp || params.Prompt != promptSuggestion {
+					os.Exit(33)
+				}
+				source := params.ExpectedTurnID
+				var text any = "  继续。\n"
+				switch source {
+				case "pending":
+					held = m
+					enc.Encode(map[string]any{"method": "samplePending", "params": m.ID})
+					continue
+				case "stale":
+					source = "older"
+				case "empty":
+					text = nil
+				}
+				enc.Encode(map[string]any{"id": m.ID, "result": map[string]any{"sourceTurnId": source, "text": text}})
+			case "turn/start":
+				enc.Encode(envelope{ID: m.ID, Result: json.RawMessage(`{"turn":{"id":"main","status":"inProgress"}}`)})
+			case "thread/sample/cancel":
+				enc.Encode(map[string]any{"method": "sampleCancelled", "params": m})
+				enc.Encode(envelope{ID: m.ID, Result: json.RawMessage(`{}`)})
+				enc.Encode(envelope{ID: held.ID, Result: json.RawMessage(`{"sourceTurnId":"pending","text":"late"}`)})
+			default:
+				os.Exit(34)
+			}
+			continue
 		case "peer-context":
 			var params struct {
 				AdditionalContext             map[string]struct{ Kind, Name, Value string }

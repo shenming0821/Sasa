@@ -56,6 +56,14 @@ func (a *App) settingsCategories() []settingsCategory {
 			{"让这台 Mac 保持唤醒状态", "电源 睡眠 awake", a.awakeSetting},
 			{"辅助模型", "Claude Code model", a.auxiliaryModelRow},
 			{"自动生成会话标题", "辅助模型 title", a.auxiliaryTitleRow},
+			{"预测下一条输入", "输入建议 prompt suggestion Tab", func(c *native.Context) {
+				enabled := !a.preferences.HidePromptSuggestions
+				if settingsSwitch(c, "预测下一条输入", "回复结束后，在空输入框中显示建议。每次预测会额外消耗模型额度。", &enabled, false) {
+					previous := a.preferences
+					a.preferences.HidePromptSuggestions = !enabled
+					a.savePreferences(previous)
+				}
+			}},
 		}},
 		{"通知", settingsBellIcon, []settingsField{
 			{"后台任务完成通知", "notification", func(c *native.Context) {

@@ -176,6 +176,7 @@ type Preferences struct {
 	AuxiliaryModel         string
 	AuxiliaryModelName     string
 	AutoSessionTitle       bool
+	HidePromptSuggestions  bool `json:",omitempty"`
 	KeepAwake              string
 	KeepAwakeBaseline      *SleepBaseline
 	Terminal               string

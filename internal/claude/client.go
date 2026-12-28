@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 )
@@ -26,6 +27,7 @@ type Client struct {
 	catalogContext             context.Context
 	cancelCatalogs             context.CancelFunc
 	catalogWorkers             sync.WaitGroup
+	suggestionRevision         atomic.Uint64
 }
 
 type session struct {

@@ -205,6 +205,7 @@ func (a *App) Run() (runErr error) {
 			}
 		}
 		for key, backend := range a.backends {
+			a.configurePromptSuggestions(backend)
 			go a.receiveBackend(backend, key)
 		}
 		a.recoverSelectedSession()
@@ -354,6 +355,7 @@ func (a *App) prepareInputForMessage(text string, images []attachment.Image, edi
 			return nil
 		}
 		if a.kind.Normalized() == agent.Codex {
+			a.clearPromptSuggestion()
 			a.sendCompact(text, messageID)
 			return nil
 		}
@@ -420,6 +422,7 @@ func (a *App) prepareInputForMessage(text string, images []attachment.Image, edi
 		a.removeEditPlaceholder()
 	}
 	a.State.DraftImages = images
+	a.clearPromptSuggestion()
 	a.titleConversationChanged(time.Now())
 	a.State.BeginMessage(text, messageID)
 	if automatic {
@@ -448,6 +451,9 @@ func (a *App) prepareInputForMessage(text string, images []attachment.Image, edi
 	models := a.models
 	ctx, cancel := agent.RequestContext()
 	ctx = peer.WithConnection(ctx, link)
+	if automatic {
+		ctx = peer.WithAutomatic(ctx)
+	}
 	ctx = agent.WithThreadPermissions(ctx, a.peer.permissions)
 	if notes != "" {
 		ctx = peer.WithNotes(ctx, notes)
@@ -841,6 +847,10 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 		if !a.session.accepts(e) {
 			continue
 		}
+		if e.Method == "sasa/promptSuggestion" {
+			a.receivePromptSuggestion(e)
+			continue
+		}
 		if e.Method == "thread/tokenUsage/updated" {
 			a.session.recordPeerTokens(e)
 			continue
@@ -875,6 +885,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			continue
 		}
 		if e.Method == "sasa/disconnected" {
+			a.clearPromptSuggestion()
 			a.pauseInputs()
 			a.cancelHistoryLoad()
 			a.resetConversationIndex()
@@ -912,6 +923,7 @@ func (a *App) applySessionBatch(batch []agent.Event) {
 			delete(a.application().quitTargets, a.session.id)
 			if a.State.Phase == "本轮已完成" && a.peer.active == nil && a.hasTitleExchange() {
 				a.titleTurnCompleted(time.Now())
+				a.startPromptSuggestion()
 			}
 			a.notifyCompletion(e)
 			a.recordThreadHistory()

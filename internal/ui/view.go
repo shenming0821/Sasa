@@ -428,6 +428,22 @@ func (a *App) composer(c *native.Context) {
 			composer.Focus().SetTextSelection(a.completion.caret, a.completion.caret)
 			a.completion.focus = false
 		}
+		if suggestion := a.visiblePromptSuggestion(); suggestion != "" && !composer.Composing() {
+			composer.Placeholder(suggestion).Padding(2, 50, 2, 4)
+			use := quietIconButton(c.Key("use-suggestion"), "采纳输入建议").KeepFocus().
+				AttachTo(composer, native.AnchorTopRight, native.AnchorTopRight).
+				Top(2).Right(3).Size(36, 21).Radius(5).Border(1, t.Border)
+			use.Children(func() {
+				native.Text(c, "Tab").FontSize(11).TextColor(t.TextMuted)
+			})
+			a.focusPressedPane(use)
+			if use.Clicked() {
+				a.State.Draft = suggestion
+				a.clearPromptSuggestion()
+				a.focusComposer()
+				c.Invalidate()
+			}
+		}
 		composer.OnPaste(a.panePaste(func(_ string) bool { return a.pasteImages() }))
 		composing := composer.Composing()
 		if a.peer.composing && !composing && len(a.peer.notices) > 0 {
@@ -490,6 +506,18 @@ func (a *App) composer(c *native.Context) {
 						a.acceptCompletion(q, items[a.completion.selected%len(items)])
 						k.SetText(a.State.Draft)
 					}
+					return true
+				}
+			}
+			if k.Mods == 0 && k.Text() == "" && a.visiblePromptSuggestion() != "" {
+				switch k.Key {
+				case native.KeyTab, native.KeyRight:
+					k.SetText(a.suggestion.text)
+					a.clearPromptSuggestion()
+					a.focusComposer()
+					return true
+				case native.KeyEscape:
+					a.clearPromptSuggestion()
 					return true
 				}
 			}
