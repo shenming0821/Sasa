@@ -43,16 +43,35 @@ func Stage(ctx context.Context, root string, paths []string) error {
 	if err != nil {
 		return err
 	}
-	staged := make([]string, 0, len(paths))
-	for _, path := range paths {
-		if !ignored[path] {
-			staged = append(staged, path)
+	// git add -A can update a tracked file yet exit 1 when its parent
+	// directory is ignored. Use -u for those paths to avoid scanning for
+	// new files under ignored directories.
+	raw, err := run(ctx, root, append([]string{"ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--"}, paths...)...)
+	if err != nil {
+		return err
+	}
+	trackedIgnored := make(map[string]bool)
+	for _, path := range strings.Split(string(raw), "\x00") {
+		if path != "" {
+			trackedIgnored[path] = true
 		}
 	}
-	if len(staged) == 0 {
-		return nil
+	var regular, updates []string
+	for _, path := range paths {
+		if trackedIgnored[path] {
+			updates = append(updates, path)
+		} else if !ignored[path] {
+			regular = append(regular, path)
+		}
 	}
-	_, err = run(ctx, root, append([]string{"add", "-A", "--"}, staged...)...)
+	if len(regular) > 0 {
+		if _, err := run(ctx, root, append([]string{"add", "-A", "--"}, regular...)...); err != nil {
+			return err
+		}
+	}
+	if len(updates) > 0 {
+		_, err = run(ctx, root, append([]string{"add", "-u", "--"}, updates...)...)
+	}
 	return err
 }
 

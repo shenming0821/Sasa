@@ -113,6 +113,41 @@ func TestStageSkipsNewlyIgnoredPathsAndKeepsOtherChanges(t *testing.T) {
 	}
 }
 
+func TestStageTrackedFilesUnderIgnoredDirectory(t *testing.T) {
+	root, git := actionRepo(t)
+	if err := os.Mkdir(filepath.Join(root, "tests"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tests/edited", "base")
+	write("tests/deleted", "base")
+	write("tests/unselected", "base")
+	git("add", "tests")
+	write(".gitignore", "tests/\n")
+	git("add", ".gitignore")
+	git("commit", "-m", "base")
+
+	write("tests/edited", "changed")
+	write("tests/unselected", "changed")
+	write("tests/ignored", "ignored")
+	write("new", "new")
+	if err := os.Remove(filepath.Join(root, "tests/deleted")); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"new", "tests/edited", "tests/deleted", "tests/ignored"}
+	if err := Stage(context.Background(), root, paths); err != nil {
+		t.Fatal(err)
+	}
+	if got := git("diff", "--cached", "--name-status", "--no-renames"); got != "A\tnew\nD\ttests/deleted\nM\ttests/edited\n" {
+		t.Fatalf("unexpected staged changes: %q", got)
+	}
+}
+
 func TestCommitFilesUsesFirstParentForMerge(t *testing.T) {
 	root, git := actionRepo(t)
 	ctx := context.Background()
