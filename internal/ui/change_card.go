@@ -242,6 +242,7 @@ func (a *App) setTurnReviewFile(d *filePage) {
 	d.scroll, d.hscroll = native.ScrollState{}, native.ScrollState{}
 	d.gitLeftScroll, d.gitRightScroll = native.ScrollState{}, native.ScrollState{}
 	d.gitLeftHScroll, d.gitRightHScroll = native.ScrollState{}, native.ScrollState{}
+	d.gitSplitX, d.gitSplitY = 0, 0
 	for i := range a.tabs {
 		if a.tabs[i].ID == d.id {
 			a.tabs[i].Path = d.path

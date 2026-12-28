@@ -1123,7 +1123,7 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 				}
 			})
 			if d.kind == "diff" && d.gitReview != nil {
-				d.diffFoldButtons(c, palette, false, true, &d.lines, &d.scroll, d.hscroll.X, available)
+				d.diffFoldButtons(c, palette, false, &d.lines, &d.scroll, d.hscroll.X, available)
 				if d.canRevertDiff() {
 					first := max(0, d.lines.At(d.scroll.Y-8)-1)
 					last := min(len(d.gitRows), d.lines.At(d.scroll.Y+d.scroll.Bounds(c).H)+2)

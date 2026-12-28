@@ -71,7 +71,7 @@ func (a *App) requestEditorWidth(d *filePage, buffer *native.TextBuffer, snapsho
 				d.widthRequest = nil
 				return
 			}
-			d.contentWidth, d.gitLeftWidth, d.gitRightWidth = width, leftWidth, rightWidth
+			d.contentWidth, d.gitSplitWidth = width, max(leftWidth, rightWidth)
 			d.widthCache = cache
 		})
 	})

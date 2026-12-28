@@ -256,7 +256,7 @@ func (a *App) savePreferences(previous storage.Preferences) {
 		for _, d := range a.files {
 			d.cancelEditorWidth()
 			d.widthCache = editorWidthCache{}
-			d.contentWidth, d.gitLeftWidth, d.gitRightWidth = 0, 0, 0
+			d.contentWidth, d.gitSplitWidth = 0, 0
 		}
 	}
 }

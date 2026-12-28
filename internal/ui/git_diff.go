@@ -138,7 +138,7 @@ func (a *App) diffMidColumn(c *native.Context, d *filePage, palette editorPalett
 		// stands as tall as their 原版本/新版本 headers.
 		native.Text(c, " ").FontSize(10).Padding(5, 10).TextColor(native.RGBA(0, 0, 0, 0))
 		box := native.Box(c.Key("diff-mid-bands"))
-		box.FillWidth().Grow(1).MinHeight(0)
+		box.FillWidth().Grow(1).MinHeight(0).HandleInput(d.scrollSplitDiff)
 		if !d.gitRunsReady {
 			d.gitRuns = diffChangeRuns(d.gitPairs)
 			d.gitRunsReady = true
@@ -490,17 +490,56 @@ func (d *filePage) centerInitialDiff(split bool, viewportHeight float32) {
 	d.gitInitialCenter[layout] = false
 }
 
+// The two native scrollbars can each initiate a drag. The other pane
+// follows the one that moved since the last frame.
+func syncDiffOffset(shared, left, right *float32) {
+	if *left != *shared {
+		*shared = *left
+	} else {
+		*shared = *right
+	}
+	*left, *right = *shared, *shared
+}
+
+// The text area's vertical scroller would otherwise consume a diagonal
+// gesture before its horizontal parent sees it. Gaps and the middle gutter
+// use the same viewport even though they live outside both scrollers.
+func (d *filePage) scrollSplitDiff(event native.InputEvent) bool {
+	if event.Kind != native.InputScroll {
+		return false
+	}
+	dx, dy := event.DX, event.DY
+	if event.Mods&native.Shift != 0 && dx == 0 {
+		dx, dy = dy, 0
+	}
+	h, v := &d.gitLeftHScroll, &d.gitLeftScroll
+	x := min(h.MaxX, max(0, h.X+dx))
+	y := min(v.MaxY, max(0, v.Y+dy))
+	if x == h.X && y == v.Y {
+		return false
+	}
+	h.X, v.Y = x, y
+	return true
+}
+
 func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 	t := c.Theme()
 	palette := a.activeEditorPalette(t)
 	search := a.activePalette(t).searchFor(palette.accent, .45)
 	_, height := c.Size()
+	if d.gitRestoreSplitY {
+		// New text areas reveal their end caret on the first layout.
+		d.gitLeftScroll.Y, d.gitRightScroll.Y = d.gitSplitY, d.gitSplitY
+		d.gitRestoreSplitY = false
+	}
 	if d.gitLeft == nil || d.gitRight == nil {
 		if d.gitPairs == nil {
 			d.rebuildDiffRows()
 		}
 		left, right := diffPairText(d.gitPairs)
 		d.gitLeft, d.gitRight = native.NewTextBuffer(left), native.NewTextBuffer(right)
+		d.gitRestoreSplitY = true
+		c.AnimationFrame()
 	}
 	d.centerInitialDiff(true, d.gitLeftScroll.Bounds(c).H)
 	viewport := d.gitLeftScroll.Bounds(c).H
@@ -514,14 +553,8 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 	if d.gitInitialCenter[1] {
 		c.AnimationFrame()
 	}
-	// Both buffers contain the same number of aligned rows.
-	y := d.gitSplitY
-	if d.gitLeftScroll.Y != y {
-		y = d.gitLeftScroll.Y
-	} else if d.gitRightScroll.Y != y {
-		y = d.gitRightScroll.Y
-	}
-	d.gitSplitY, d.gitLeftScroll.Y, d.gitRightScroll.Y = y, y, y
+	syncDiffOffset(&d.gitSplitX, &d.gitLeftHScroll.X, &d.gitRightHScroll.X)
+	syncDiffOffset(&d.gitSplitY, &d.gitLeftScroll.Y, &d.gitRightScroll.Y)
 	leftName, rightName := "原版本", "新版本"
 	if d.compare == "外部更改" {
 		leftName, rightName = "本地编辑", "磁盘版本"
@@ -544,6 +577,7 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 	}
 	focusedSide := -1
 	a.requestHighlightAt(d, viewport)
+	width := max((available-diffMidW)/2, d.gitSplitWidth)
 	native.Row(c.Key("split")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		for sideIndex, side := range []struct {
 			name    string
@@ -551,9 +585,11 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 			scroll  *native.ScrollState
 			lines   *native.TextLines
 			hscroll *native.ScrollState
-			width   float32
 			color   native.Color
-		}{{leftName, d.gitLeft, &d.gitLeftScroll, &d.gitLeftLines, &d.gitLeftHScroll, d.gitLeftWidth, palette.deletedBackground}, {rightName, d.gitRight, &d.gitRightScroll, &d.gitRightLines, &d.gitRightHScroll, d.gitRightWidth, palette.addedBackground}} {
+		}{
+			{leftName, d.gitLeft, &d.gitLeftScroll, &d.gitLeftLines, &d.gitLeftHScroll, palette.deletedBackground},
+			{rightName, d.gitRight, &d.gitRightScroll, &d.gitRightLines, &d.gitRightHScroll, palette.addedBackground},
+		} {
 			if sideIndex == 1 {
 				a.diffMidColumn(c, d, palette)
 			}
@@ -562,9 +598,14 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 				if sideIndex == 0 {
 					d.gitSplitHeader = headerText.Bounds().H
 				}
-				native.ScrollHorizontal(c.Key("horizontal")).TrackScroll(side.hscroll).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				pane := native.ScrollHorizontal(c.Key("horizontal")).TrackScroll(side.hscroll).FillWidth().Grow(1).MinHeight(0)
+				pane.HandleInput(func(event native.InputEvent) bool {
+					// Leave single-axis wheel glide to the native scroller.
+					return event.DX != 0 && event.DY != 0 && d.scrollSplitDiff(event)
+				})
+				pane.Children(func() {
 					area := palette.area(native.TextAreaBufferBase(c, side.buffer)).Label("差异 "+side.name).ReadOnly(true).Font(a.codeFontFamily()).FontSize(12).
-						FixedLineHeight(20).NoWrap().Width(max((available-diffMidW)/2, side.width)).Shrink(0).FillHeight().Padding(6, 10, 6, diffSideTextX).TrackScroll(side.scroll).TrackLines(side.lines)
+						FixedLineHeight(20).NoWrap().Width(width).Shrink(0).FillHeight().Padding(6, 10, 6, diffSideTextX).TrackScroll(side.scroll).TrackLines(side.lines)
 					a.focusPressedPane(area)
 					highlights := d.gitLeftHighlights
 					if sideIndex == 1 {
@@ -786,69 +827,20 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 	})
 }
 
-// diffSplitFoldButtons draws Mayoi's gap rows across the whole split view,
-// as one strip over both panes with the rail at the left edge of the view,
-// the unfold icon at 13 DIP and the label at 31. The strip sits inside the
-// split row, above both text areas; horizontal scrolling moves it with the
-// left pane, as the unified row of a side by side diff.
+// The gap overlay is fixed to the viewport. Leave the native horizontal
+// track (thumb plus 3 DIP on each side) above the gap hit targets.
 func (d *filePage) diffSplitFoldButtons(c *native.Context, palette editorPalette, available float32) {
-	padding := float32(6)
-	header := d.gitSplitHeader
-	count := len(d.gitPairs)
-	lines := &d.gitLeftLines
-	scroll := &d.gitLeftScroll
-	height := scroll.Bounds(c).H
-	if height <= 0 {
-		_, height = c.Size()
-	}
-	first := max(0, lines.At(scroll.Y-padding)-1)
-	last := min(count, lines.At(scroll.Y+height-padding)+2)
-	top := lines.Top
-	if lines.Count() != count || lines.Top(1) < 20 {
-		top = func(index int) float32 { return float32(index) * 20 }
-		first = max(0, int((scroll.Y-padding)/20)-1)
-		last = min(count, int((scroll.Y+height-padding)/20)+2)
-	}
-	for index := first; index < last; index++ {
-		row := d.gitPairs[index].left
-		if !row.foldMarker() {
-			continue
+	var bottom float32
+	if d.gitLeftHScroll.MaxX > 0 {
+		width := c.Theme().ScrollbarWidth
+		if width <= 0 {
+			width = 6
 		}
-		fold := row.fold
-		y := header + padding + top(index) - scroll.Y
-		title := fmt.Sprintf("显示 %d 行未更改的内容", fold.count)
-		button := native.ButtonBase(c.Key(fold.start)).Label(title).Tooltip(title).Role(native.RoleDisclosure).Expanded(false).
-			Absolute().Left(d.gitLeftHScroll.X).Top(y).Width(available).Height(20)
-		button.HandleInput(func(event native.InputEvent) bool {
-			if event.Kind != native.InputScroll || event.DY == 0 || event.Mods&native.Shift != 0 {
-				return false
-			}
-			next := min(scroll.MaxY, max(0, scroll.Y+event.DY))
-			if next == scroll.Y {
-				return false
-			}
-			scroll.Y = next
-			return true
-		})
-		hovered := button.Hovered() || button.FocusVisible()
-		button.Draw(func(p *native.Painter, r native.Rect) {
-			background := palette.text.Alpha(0.025).Over(palette.background)
-			ink := palette.muted
-			if hovered {
-				background = palette.accent.Alpha(0.08).Over(palette.background)
-				ink = palette.text
-			}
-			p.Fill(r, background, 0)
-			p.Fill(native.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, palette.muted.Alpha(0.45), 0)
-			p.Icon(diffUnfoldIcon, native.Rect{X: r.X + 13, Y: r.Y + r.H/2 - 6, W: 12, H: 12}, ink)
-			p.Text(r.X+31, r.Y, title, 12, ink)
-		})
-		if button.Clicked() {
-			d.gitToggleFold = fold
-			d.gitFocusSide = 0
-			c.AnimationFrame()
-		}
+		bottom = width + 6
 	}
+	native.Box(c.Key("split-gaps")).Absolute().Left(0).Right(0).Top(d.gitSplitHeader).Bottom(bottom).Clip().PassThrough().Children(func() {
+		d.diffFoldButtons(c, palette, true, &d.gitLeftLines, &d.gitLeftScroll, 0, available)
+	})
 }
 
 // diffFoldButtons draws Mayoi's gap rows: a whole-row hover strip over the
@@ -858,7 +850,7 @@ func (d *filePage) diffSplitFoldButtons(c *native.Context, palette editorPalette
 // folds again. Clicking anywhere on the row or pressing Enter opens the gap.
 // In split diffs both halves share one accessibility control, and only the
 // left half carries the icon and label.
-func (d *filePage) diffFoldButtons(c *native.Context, palette editorPalette, split, showLabel bool, lines *native.TextLines, scroll *native.ScrollState, horizontal, width float32) {
+func (d *filePage) diffFoldButtons(c *native.Context, palette editorPalette, split bool, lines *native.TextLines, scroll *native.ScrollState, horizontal, width float32) {
 	padding, count := float32(8), len(d.gitRows)
 	if split {
 		padding, count = 6, len(d.gitPairs)
@@ -888,12 +880,12 @@ func (d *filePage) diffFoldButtons(c *native.Context, palette editorPalette, spl
 		fold := row.fold
 		y := padding + top(index) - scroll.Y
 		title := fmt.Sprintf("显示 %d 行未更改的内容", fold.count)
-		button := native.ButtonBase(c.Key(struct {
-			start int
-			label bool
-		}{fold.start, showLabel})).Label(title).Tooltip(title).Role(native.RoleDisclosure).Expanded(false).
+		button := native.ButtonBase(c.Key(fold.start)).Label(title).Tooltip(title).Role(native.RoleDisclosure).Expanded(false).
 			Absolute().Left(horizontal).Top(y).Width(width).Height(20)
 		button.HandleInput(func(event native.InputEvent) bool {
+			if split {
+				return d.scrollSplitDiff(event)
+			}
 			if event.Kind != native.InputScroll || event.DY == 0 || event.Mods&native.Shift != 0 {
 				return false
 			}
@@ -914,13 +906,12 @@ func (d *filePage) diffFoldButtons(c *native.Context, palette editorPalette, spl
 			}
 			p.Fill(r, background, 0)
 			p.Fill(native.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, palette.muted.Alpha(0.45), 0)
-			if showLabel {
-				p.Icon(diffUnfoldIcon, native.Rect{X: r.X + 13, Y: r.Y + r.H/2 - 6, W: 12, H: 12}, ink)
-				p.Text(r.X+31, r.Y, title, 12, ink)
-			}
+			p.Icon(diffUnfoldIcon, native.Rect{X: r.X + 13, Y: r.Y + r.H/2 - 6, W: 12, H: 12}, ink)
+			p.Text(r.X+31, r.Y, title, 12, ink)
 		})
 		if button.Clicked() {
 			d.gitToggleFold = fold
+			d.gitFocusSide = 0
 			c.AnimationFrame()
 		}
 	}

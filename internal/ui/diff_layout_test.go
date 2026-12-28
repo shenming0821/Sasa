@@ -88,11 +88,98 @@ func TestCodeSelectionScrollsHorizontallyWhileHeld(t *testing.T) {
 			tt.Release(r.X-20, y)
 			x = h.X
 			tt.Advance(200 * time.Millisecond)
-			if h.X != x || mode == "split-left" && d.gitRightHScroll.X != 0 || mode == "split-right" && d.gitLeftHScroll.X != 0 {
-				t.Fatal("drag scrolled after release or moved the other pane")
+			if h.X != x || split && d.gitRightHScroll.X != d.gitLeftHScroll.X {
+				t.Fatal("drag scrolled after release or left the panes out of sync")
 			}
 		})
 	}
+}
+
+func TestSplitDiffSharedScrollAndGaps(t *testing.T) {
+	a, q, root := p4App(t)
+	var patch, source strings.Builder
+	for n := 1; n <= 110; n++ {
+		line := fmt.Sprintf("line %d", n)
+		if n%13 == 9 {
+			fmt.Fprintf(&patch, "@@ -%d +%d @@\n-%s\n+%s\n", n, n, line, strings.Repeat("long line ", 40))
+		}
+		fmt.Fprintln(&source, line)
+	}
+	d := &filePage{id: "scroll", root: root, path: root + "/scroll.txt", kind: "diff", gitDiffState: gitDiffState{gitSplit: true}}
+	load := func(text string) {
+		review := gitview.ParsePatch(text)
+		review.Entry.Path = "scroll.txt"
+		review.BeforeKnown, review.BeforeText = true, source.String()
+		a.gitSetDiffText(d, text, &review)
+	}
+	load(patch.String())
+	a.files = map[string]*filePage{d.id: d}
+	tt := native.NewTester(func(c *native.Context) {
+		native.Row(c).Fill().Children(func() { a.fileView(c, d, false, false) })
+	}, 1000, 440)
+	wait := func() {
+		p4Wait(t, tt, q, func() bool { return !d.highlighting && d.contentWidth > 0 })
+	}
+	wait()
+	check := func(x, y float32) {
+		t.Helper()
+		tt.Frame()
+		if d.gitLeftHScroll.X != x || d.gitRightHScroll.X != x || d.gitLeftScroll.Y != y || d.gitRightScroll.Y != y {
+			t.Fatalf("want both at (%v,%v), left (%v,%v), right (%v,%v)", x, y, d.gitLeftHScroll.X, d.gitLeftScroll.Y, d.gitRightHScroll.X, d.gitRightScroll.Y)
+		}
+	}
+	gap := func() native.Rect {
+		t.Helper()
+		r, ok := tt.Find("显示 6 行未更改的内容")
+		if !ok || r.X != 0 || r.W != 1000 {
+			t.Fatalf("gap moved out of the viewport: %+v", r)
+		}
+		return r
+	}
+	// Only the new version has long lines. Both panes share its range.
+	y := gap().Y - 30
+	tt.Scroll(220, y, 120, 1)
+	check(120, 1)
+	tt.Scroll(760, y, 80, -1)
+	check(200, 0)
+	tt.Scroll(760, gap().Y+10, 1000, 0)
+	check(1200, 0)
+	tt.Scroll(220, gap().Y+10, -1200, 0)
+	check(0, 0)
+	tt.Scroll(500, y, 80, 0)
+	check(80, 0)
+	tt.Scroll(760, y, -80, 0)
+	check(0, 0)
+
+	// Put the next gap across the scrollbar. Dragging either thumb
+	// must scroll the text without opening the gap.
+	tt.Scroll(220, y, 0, 35)
+	for _, x := range []float32{35, 555} {
+		tt.Move(x, 435)
+		tt.Press(x, 435)
+		tt.Move(x+70, 435)
+		tt.Release(x+70, 435)
+		tt.Frame()
+		if len(d.gitOpenFolds) != 0 || d.gitLeftHScroll.X <= 0 {
+			t.Fatalf("drag at %v opened a gap or missed the thumb", x)
+		}
+		check(d.gitLeftHScroll.X, 35)
+		tt.Scroll(x, y, -10000, 0)
+		check(0, 35)
+	}
+	tt.Scroll(760, y, 180, 0)
+	tt.ClickAt(760, gap().Y+10)
+	wait()
+	if len(d.gitOpenFolds) != 1 {
+		t.Fatal("gap did not open")
+	}
+	check(180, 35)
+	load(strings.ReplaceAll(patch.String(), "long line", "long text"))
+	wait()
+	check(180, 35)
+	load(strings.ReplaceAll(patch.String(), strings.Repeat("long line ", 40), "short"))
+	wait()
+	check(0, 35)
 }
 
 func TestEditorVerticalScrollbarStaysAtViewportEdge(t *testing.T) {

@@ -113,9 +113,9 @@ type gitDiffState struct {
 	gitLeftLines, gitRightLines           native.TextLines
 	gitLeftHScroll                        native.ScrollState
 	gitRightHScroll                       native.ScrollState
-	gitLeftWidth                          float32
-	gitRightWidth                         float32
-	gitSplitY                             float32
+	gitSplitWidth                         float32
+	gitSplitX, gitSplitY                  float32
+	gitRestoreSplitY                      bool
 	gitSplitHeader                        float32
 	gitSplitAnchor                        [2]int
 	gitSplitCaret                         [2]int
@@ -694,7 +694,11 @@ func (a *App) gitSetDiffText(d *filePage, text string, review *gitview.Review) {
 	d.cancelEditorWidth()
 	d.contentWidth, d.highlightVersion = 0, 0
 	d.highlightWindow = editorHighlightWindow{}
-	d.gitLeftWidth, d.gitRightWidth = 0, 0
+	// Keep the shared scroll range until the replacement text is measured.
+	if previous == nil || review == nil || previous.Entry.Path != review.Entry.Path {
+		d.gitSplitWidth = 0
+		d.gitSplitX, d.gitLeftHScroll.X, d.gitRightHScroll.X = 0, 0, 0
+	}
 	d.highlights = nil
 	d.gitLeftHighlights, d.gitRightHighlights = nil, nil
 	d.buffer = native.NewTextBuffer(text)
