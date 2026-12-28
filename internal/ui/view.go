@@ -439,7 +439,6 @@ func (a *App) composer(c *native.Context) {
 			a.focusPressedPane(use)
 			if use.Clicked() {
 				a.State.Draft = suggestion
-				a.clearPromptSuggestion()
 				a.focusComposer()
 				c.Invalidate()
 			}
@@ -513,7 +512,6 @@ func (a *App) composer(c *native.Context) {
 				switch k.Key {
 				case native.KeyTab, native.KeyRight:
 					k.SetText(a.suggestion.text)
-					a.clearPromptSuggestion()
 					a.focusComposer()
 					return true
 				case native.KeyEscape:

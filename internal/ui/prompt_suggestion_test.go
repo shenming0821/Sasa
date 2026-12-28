@@ -54,10 +54,30 @@ func TestPromptSuggestionComposer(t *testing.T) {
 				return
 			}
 			tester.Type("。")
-			if a.State.Draft != "继续验证。" || a.suggestion != nil {
+			if a.State.Draft != "继续验证。" || a.visiblePromptSuggestion() != "" {
 				t.Fatal("accepted draft or caret incorrect", a.State.Draft)
 			}
 		})
+	}
+}
+
+func TestPromptSuggestionReturnsAfterAcceptedDraftIsCleared(t *testing.T) {
+	a := New(stubBackend{}, "test", "/workspace", nil)
+	a.State.ThreadID, a.State.TurnID = "thread", "turn"
+	a.suggestion = &promptSuggestion{thread: "thread", turn: "turn", text: "继续验证"}
+	tester := native.NewTester(func(c *native.Context) { a.composer(c) }, 640, 320)
+	if err := tester.Click("任务输入"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, native.KeyTab)
+	if a.State.Draft != "继续验证" {
+		t.Fatalf("accepted draft = %q", a.State.Draft)
+	}
+	for range []rune(a.State.Draft) {
+		tester.Key(0, native.KeyBackspace)
+	}
+	if a.State.Draft != "" || a.visiblePromptSuggestion() != "继续验证" {
+		t.Fatalf("suggestion did not return after clearing draft: draft=%q visible=%q", a.State.Draft, a.visiblePromptSuggestion())
 	}
 }
 
