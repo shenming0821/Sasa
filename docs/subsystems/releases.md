@@ -39,7 +39,7 @@
 python3 -B scripts/publish_update.py <已安装的构建ID>
 ```
 
-公开发布需要具备 `shenming0821/Sasa`  Release 权限的 `gh` 登录，并且构建对应源码提交已在 GitHub 上。命令核对本机晋升回执、应用清单和签名，上传 DMG 与版本清单并标记 Latest。`git push` 只在公开发布阶段执行。
+公开发布需要具备 `shenming0821/Sasa`  Release 权限的 `gh` 登录，并且构建对应源码提交已在 GitHub 上。命令核对本机晋升回执、应用清单和签名，上传 DMG 与版本清单并标记 Latest。源码在任务合入 `main` 时由集成流程自动推送。
 
 ## 回退
 

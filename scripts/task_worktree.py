@@ -130,6 +130,7 @@ class Tasks:
                     git(path, 'rebase', 'main')
                     head = text(path, 'rev-parse', 'HEAD')
                     git(self.main, 'merge', '--ff-only', head)
+                git(self.main, 'push', 'origin', 'main')
             commit = text(self.main, 'rev-parse', 'HEAD')
             if git(self.main, 'merge-base', '--is-ancestor', head, commit, check=False).returncode:
                 raise RuntimeError('任务提交尚未合入集成目录 HEAD；请先将任务分支 rebase 到主分支并快进合入。')

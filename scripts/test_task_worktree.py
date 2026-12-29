@@ -28,6 +28,11 @@ class TaskWorktreeTests(unittest.TestCase):
         (self.root / '.gitignore').write_text('.cache/\nbin/\n')
         (self.root / 'file.txt').write_text('base\n')
         self.commit(self.root, 'base')
+        self.remote = Path(self.temporary.name).resolve() / 'origin.git'
+        self.remote.mkdir()
+        git(self.remote, 'init', '--bare')
+        git(self.root, 'remote', 'add', 'origin', str(self.remote))
+        git(self.root, 'push', '--set-upstream', 'origin', 'main')
         self.tasks = Tasks(self.root)
         self.tasks.create('example')
         self.task = self.tasks.parent / 'example'
@@ -107,6 +112,10 @@ class TaskWorktreeTests(unittest.TestCase):
         self.assertEqual(text(self.root, 'rev-parse', 'HEAD^'), previous)
         self.assertEqual(text(self.task, 'rev-parse', 'HEAD'), self.records()['example']['integratedCommit'])
         self.assertEqual((self.root / 'file.txt').read_text(), 'task')
+        self.assertEqual(
+            text(self.root, 'rev-parse', 'HEAD'),
+            text(self.root, 'rev-parse', 'origin/main'),
+        )
 
     def test_integration_requires_clean_committed_task(self):
         with self.assertRaises(RuntimeError):
