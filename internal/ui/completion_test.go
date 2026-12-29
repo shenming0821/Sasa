@@ -99,6 +99,18 @@ func TestComposerSkillCompletionKeyboardEscapeAndClick(t *testing.T) {
 	if a.State.Draft != "$frontend-design next" {
 		t.Fatalf("mouse selection lost input focus: %q", a.State.Draft)
 	}
+	a.State.Draft = ""
+	a.completion.caret = 0
+	a.completion.focus = true
+	tt.Frame()
+	tt.Type("/front")
+	if _, ok := tt.Find("候选 /frontend-design"); !ok {
+		t.Fatal("Codex slash input did not open skill selector")
+	}
+	tt.Key(0, native.KeyTab)
+	if a.State.Draft != "$frontend-design " || len(a.draftSkills(a.State.Draft)) != 1 {
+		t.Fatalf("slash skill was not inserted as a Codex skill reference: %q", a.State.Draft)
+	}
 }
 
 func TestCompletionQueryUsesCaretAndKeepsOtherText(t *testing.T) {

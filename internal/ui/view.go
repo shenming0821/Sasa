@@ -455,8 +455,8 @@ func (a *App) composer(c *native.Context) {
 		anchor, caret := composer.TextAnchorCaret()
 		query, show := queryCompletion(a.State.Draft, anchor, caret, a.kind)
 		if show && !composing {
-			// Claude 的斜杠命令来自运行时目录，与技能共用这份按会话缓存。
-			if query.kind == '$' || query.kind == '/' && a.kind.Normalized() != agent.Codex {
+			// Claude 的斜杠命令来自运行时目录，Codex 的斜杠输入也可打开技能候选。
+			if query.kind == '$' || query.kind == '/' {
 				a.loadCompletionSkills()
 			}
 			if query.kind == '@' {

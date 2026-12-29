@@ -134,6 +134,27 @@ func (a *App) completionItems(q completionQuery) []completionItem {
 				items = append(items, item)
 			}
 		}
+		for i := range a.completion.skills {
+			skill := &a.completion.skills[i]
+			if !skill.Enabled || skill.Name == "" || skill.Path == "" {
+				continue
+			}
+			name, description := skill.Name, skill.ShortDescription
+			if description == "" {
+				description = skill.Description
+			}
+			if skill.Interface != nil {
+				if skill.Interface.DisplayName != "" {
+					name = skill.Interface.DisplayName
+				}
+				if skill.Interface.ShortDescription != "" {
+					description = skill.Interface.ShortDescription
+				}
+			}
+			if strings.Contains(strings.ToLower(name+" "+skill.Name+" "+description), query) {
+				items = append(items, completionItem{name: "/" + name, description: description, skill: skill})
+			}
+		}
 	} else if a.kind.Normalized() != agent.Codex {
 		for _, command := range a.completion.commands {
 			if !command.IsSkill {
@@ -225,7 +246,17 @@ func (a *App) runSlashCommand(text string) bool {
 
 func (a *App) acceptCompletion(q completionQuery, item completionItem) {
 	a.completion.dismissed = ""
-	if q.kind == '/' && item.name == "/compact" {
+	if item.skill != nil {
+		r := []rune(a.State.Draft)
+		token := "$" + item.skill.Name + " "
+		a.State.Draft = string(r[:q.start]) + token + string(r[q.end:])
+		if a.completion.chosen == nil {
+			a.completion.chosen = make(map[string]agent.Skill)
+		}
+		a.completion.chosen[item.skill.Name] = *item.skill
+		a.completion.caret = q.start + len([]rune(token))
+		a.completion.focus = true
+	} else if q.kind == '/' && item.name == "/compact" {
 		a.State.Draft = item.name + " "
 		a.completion.caret = len([]rune(a.State.Draft))
 		a.completion.focus = true
@@ -254,16 +285,6 @@ func (a *App) acceptCompletion(q completionQuery, item completionItem) {
 		}
 		a.State.Draft = string(r[:q.start]) + token + string(r[q.end:])
 		a.completion.caret = q.start + len([]rune(token)) + caret
-		a.completion.focus = true
-	} else {
-		r := []rune(a.State.Draft)
-		token := "$" + item.skill.Name + " "
-		a.State.Draft = string(r[:q.start]) + token + string(r[q.end:])
-		if a.completion.chosen == nil {
-			a.completion.chosen = make(map[string]agent.Skill)
-		}
-		a.completion.chosen[item.skill.Name] = *item.skill
-		a.completion.caret = q.start + len([]rune(token))
 		a.completion.focus = true
 	}
 }
@@ -308,20 +329,19 @@ func (a *App) completionPanel(c *native.Context, editor native.Element, q comple
 	}
 	panel.Children(func() {
 		runtimeSkills := q.kind == '/' && a.kind.Normalized() != agent.Codex
+		skillCompletion := q.kind == '$' || q.kind == '/' && a.kind.Normalized() == agent.Codex
 		title := "命令"
 		switch {
 		case q.kind == '@':
 			title = "智能体与路径"
-		case runtimeSkills:
+		case runtimeSkills || skillCompletion:
 			title = "技能与命令"
-		case q.kind == '$':
-			title = "技能"
 		}
 		native.Row(c).FillWidth().Children(func() {
 			native.Text(c, title).FontSize(11).TextColor(t.TextMuted)
 			native.Spacer(c)
 			native.Text(c, "↑↓ 选择 · Enter / Tab 确认 · Esc 关闭").FontSize(10).TextColor(t.TextMuted)
-			if q.kind == '$' || runtimeSkills {
+			if skillCompletion || runtimeSkills {
 				if quietButton(c, "刷新技能").KeepFocus().Disabled(a.completion.loading).Children(func() { native.Text(c, "刷新").FontSize(11) }).Clicked() {
 					a.loadCompletionCatalog(true)
 				}
@@ -332,7 +352,7 @@ func (a *App) completionPanel(c *native.Context, editor native.Element, q comple
 				}
 			}
 		})
-		if (q.kind == '$' || runtimeSkills) && a.completion.error != "" {
+		if (skillCompletion || runtimeSkills) && a.completion.error != "" {
 			native.Row(c).FillWidth().Gap(8).Children(func() {
 				native.Text(c, a.completion.error).FontSize(12).Grow(1).TextColor(t.TextMuted)
 				if quietButton(c, "重新读取").KeepFocus().Children(func() { native.Text(c, "重试").FontSize(12) }).Clicked() {
