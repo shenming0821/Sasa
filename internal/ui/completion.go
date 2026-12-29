@@ -25,6 +25,7 @@ type inputCompletion struct {
 	files           []completionFile
 	filesCwd        string
 	filesChecked    time.Time
+	filesRevision   uint64
 	filesLoading    bool
 	filesError      string
 	filesTruncated  bool

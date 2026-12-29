@@ -63,14 +63,12 @@ func readBackgroundOutputFile(path, sessionID, taskID string, tail bool) (string
 			continue
 		}
 		directory := filepath.Join(base, userDir)
-		resolvedParent, resolveErr := filepath.EvalSymlinks(filepath.Dir(path))
-		if resolveErr == nil {
-			path = filepath.Join(resolvedParent, filepath.Base(path))
-		}
-		// Claude may report the symlinked spelling of the temporary directory
-		// on macOS. Resolve the existing parent before checking the trusted
-		// relative path, while keeping the final file opened with nofollow.
+		// Accept either spelling of the trusted temp root, even before the
+		// task directory exists. Resolve descendants only through OpenRoot.
 		relative, err := filepath.Rel(directory, path)
+		if (err != nil || !filepath.IsLocal(relative)) && base != temp {
+			relative, err = filepath.Rel(filepath.Join(temp, userDir), path)
+		}
 		if err != nil || !filepath.IsLocal(relative) {
 			continue
 		}

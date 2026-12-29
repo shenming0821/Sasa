@@ -62,6 +62,7 @@ type workspacePage struct {
 	searchCancel                 context.CancelFunc
 	generation                   int
 	watcher                      *fsnotify.Watcher
+	filesRevision                uint64
 	cancel                       context.CancelFunc
 	git                          gitview.Status
 	gitError                     string
@@ -1390,6 +1391,10 @@ func (a *App) searchFiles(w *workspacePage) {
 	if key == w.searchQuery || !a.canAsync() {
 		return
 	}
+	a.runContentSearch(w, key, false)
+}
+
+func (a *App) runContentSearch(w *workspacePage, key string, refresh bool) {
 	w.searchQuery = key
 	if w.searchCancel != nil {
 		w.searchCancel()
@@ -1407,6 +1412,8 @@ func (a *App) searchFiles(w *workspacePage) {
 		return
 	}
 	w.searchLoading = true
+	a.startWatcher(w)
+	watcher := w.watcher
 	options := w.contentQuery()
 	ctx, cancel := a.projectContext(5 * time.Second)
 	w.searchCancel = cancel
@@ -1416,6 +1423,13 @@ func (a *App) searchFiles(w *workspacePage) {
 		err := ctx.Err()
 		if err == nil {
 			matches, err = workspace.SearchContent(ctx, w.root, options)
+			if err == nil && watcher != nil {
+				dirs := make(map[string]bool)
+				for _, match := range matches.Matches {
+					dirs[filepath.Dir(match.Path)] = true
+				}
+				watchWorkspaceDirs(ctx, watcher, dirs)
+			}
 		}
 		a.update(func() {
 			if generation != w.generation {
@@ -1424,8 +1438,12 @@ func (a *App) searchFiles(w *workspacePage) {
 			w.searchLoading = false
 			w.searchCancel = nil
 			w.contentSearch = matches
-			w.searchCollapsed = nil
-			w.searchIndex = 0
+			if refresh {
+				w.searchIndex = min(w.searchIndex, max(0, len(matches.Matches)-1))
+			} else {
+				w.searchCollapsed = nil
+				w.searchIndex = 0
+			}
 			if err != nil {
 				w.error = err.Error()
 			}

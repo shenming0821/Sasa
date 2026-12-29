@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -163,8 +164,10 @@ type editorPalette struct {
 }
 
 type editorSyntaxRangeCache struct {
-	tokens []syntaxToken
+	first  weak.Pointer[syntaxToken]
+	count  int
 	style  *chroma.Style
+	text   native.Color
 	start  int
 	end    int
 	ranges []native.TextRange
@@ -174,19 +177,24 @@ func (d *filePage) cachedSyntaxRanges(palette editorPalette, tokens []syntaxToke
 	if len(tokens) == 0 {
 		return nil
 	}
+	// Token slices are immutable. A weak key lets old lexer snapshots go
+	// as soon as an edit replaces them, even on a hidden tab.
+	first := weak.Make(&tokens[0])
 	for _, entry := range d.syntaxRangeCache {
-		if entry.style == palette.style && entry.start == start && entry.end == end &&
-			len(entry.tokens) == len(tokens) && &entry.tokens[0] == &tokens[0] {
+		if entry.style == palette.style && entry.text == palette.text && entry.start == start && entry.end == end &&
+			entry.count == len(tokens) && entry.first == first {
 			return entry.ranges
 		}
 	}
 	ranges := palette.ranges(tokens, start, end)
-	d.syntaxRangeCache = append(d.syntaxRangeCache, editorSyntaxRangeCache{
-		tokens: tokens, style: palette.style, start: start, end: end, ranges: ranges,
-	})
-	if len(d.syntaxRangeCache) > 16 {
-		d.syntaxRangeCache = d.syntaxRangeCache[len(d.syntaxRangeCache)-16:]
+	// One viewport uses at most the body and two boundary projections.
+	if len(d.syntaxRangeCache) == 3 {
+		copy(d.syntaxRangeCache, d.syntaxRangeCache[1:])
+		d.syntaxRangeCache = d.syntaxRangeCache[:2]
 	}
+	d.syntaxRangeCache = append(d.syntaxRangeCache, editorSyntaxRangeCache{
+		first: first, count: len(tokens), style: palette.style, text: palette.text, start: start, end: end, ranges: ranges,
+	})
 	return ranges
 }
 

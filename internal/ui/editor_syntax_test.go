@@ -192,6 +192,17 @@ func TestEditorSyntaxRangesReuseProjectionCache(t *testing.T) {
 	if len(d.syntaxRangeCache) != 1 || len(first) != 1 || &first[0] != &second[0] {
 		t.Fatal("syntax range projection was rebuilt instead of reused")
 	}
+	if ranges := d.cachedSyntaxRanges(palette, tokens, 7, 10); len(ranges) != 0 {
+		t.Fatal("reused a different viewport")
+	}
+	replaced := []syntaxToken{{Start: 2, End: 6, Type: chroma.Keyword}}
+	if ranges := d.cachedSyntaxRanges(palette, replaced, 0, 10); len(ranges) != 1 || ranges[0].Start != 2 {
+		t.Fatal("reused the previous token buffer after an edit")
+	}
+	dark := githubEditorPalette(true)
+	if ranges := d.cachedSyntaxRanges(dark, tokens, 0, 10); len(ranges) != 1 || ranges[0].Color != dark.syntaxColor(chroma.Keyword) {
+		t.Fatal("reused the previous theme")
+	}
 }
 
 func TestEditorGitHubThemesAcrossViews(t *testing.T) {

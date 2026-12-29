@@ -94,7 +94,7 @@ func TestWorkspaceBatchChecksOnlyAffectedFilesAndKeepsFollowup(t *testing.T) {
 
 func TestWorkspaceBatchRefreshesContentAndPickerIndexes(t *testing.T) {
 	application, queue, root := p4App(t)
-	path := filepath.Join(root, "result.txt")
+	path := filepath.Join(root, "internal", "result.txt")
 	if err := os.WriteFile(path, []byte("old result\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -106,29 +106,39 @@ func TestWorkspaceBatchRefreshesContentAndPickerIndexes(t *testing.T) {
 		return !w.searchLoading && len(w.contentSearch.Matches) == 1
 	})
 
-	application.quickOpen.filesRoot = root
-	application.quickOpen.filesChecked = time.Now()
-	if err := os.WriteFile(path, []byte("new result\n"), 0600); err != nil {
+	application.quickOpen.root = root
+	application.loadQuickOpenFiles(false)
+	application.loadCompletionFiles(false)
+	p4Wait(t, tt, queue, func() bool {
+		return !application.quickOpen.filesLoading && !application.completion.filesLoading
+	})
+	if err := os.WriteFile(path, []byte("\nnew result\n"), 0600); err != nil {
 		t.Fatal(err)
-	}
-	application.applyWorkspaceChanges(w, map[string]bool{path: true})
-	if !application.quickOpen.filesChecked.IsZero() {
-		t.Fatal("workspace change did not invalidate quick open")
-	}
-	probe := New(stubBackend{}, "test", root, nil)
-	defer close(probe.shutdown)
-	probe.completion.filesCwd = root
-	probe.completion.filesChecked = time.Now()
-	probe.quickOpen.filesRoot = root
-	probe.quickOpen.filesChecked = time.Now()
-	probe.applyWorkspaceChanges(probe.workspace(root), map[string]bool{path: true})
-	if !probe.completion.filesChecked.IsZero() || !probe.quickOpen.filesChecked.IsZero() {
-		t.Fatal("workspace change did not invalidate completion indexes")
 	}
 	p4Wait(t, tt, queue, func() bool {
 		return !w.searchLoading && len(w.contentSearch.Matches) == 1 &&
-			w.contentSearch.Matches[0].Text == "new result"
+			w.contentSearch.Matches[0].Text == "new result" && w.contentSearch.Matches[0].Line == 2
 	})
+	if err := os.Rename(path, filepath.Join(root, "internal", "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+	p4Wait(t, tt, queue, func() bool {
+		return !w.searchLoading && len(w.contentSearch.Matches) == 1 &&
+			filepath.Base(w.contentSearch.Matches[0].Path) == "moved.txt"
+	})
+	application.loadQuickOpenFiles(false)
+	application.loadCompletionFiles(false)
+	p4Wait(t, tt, queue, func() bool {
+		return !application.quickOpen.filesLoading && !application.completion.filesLoading
+	})
+	for name, want := range map[string]int{"moved.txt": 1, "result.txt": 0} {
+		if got := application.quickOpenItems(quickOpenQuery{name: name}).len(); got != want {
+			t.Fatalf("quick open %s: got %d, want %d", name, got, want)
+		}
+		if got := len(application.completionFileItems(completionQuery{query: name})); got != want {
+			t.Fatalf("completion %s: got %d, want %d", name, got, want)
+		}
+	}
 }
 
 func TestGitLargeChangesListReusesRowsAndRendersVisibleFiles(t *testing.T) {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"time"
@@ -48,9 +49,14 @@ func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
 		}
 	}
 	directories := make(map[string]bool)
+	filesChanged := paths[""]
+	gitDir := filepath.Join(w.root, ".git")
 	for path := range paths {
 		if path != "" {
 			directories[filepath.Dir(path)] = true
+			if workspace.Contains(w.root, path) && !workspace.Contains(gitDir, path) {
+				filesChanged = true
+			}
 		}
 		if skillCatalogPathChanged(path) {
 			for key, entry := range a.completionCatalogs {
@@ -71,20 +77,8 @@ func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
 			a.checkFile(document)
 		}
 	}
-	if w.query != "" {
-		w.searchQuery = ""
-		a.searchFiles(w)
-	}
-	if a.completion.filesCwd == w.root {
-		a.completion.filesChecked = time.Time{}
-		a.loadCompletionFiles(true)
-	}
-	q := &a.application().quickOpen
-	if q.filesRoot == w.root {
-		q.filesChecked = time.Time{}
-		if q.open {
-			a.loadQuickOpenFiles(true)
-		}
+	if filesChanged {
+		a.invalidateWorkspaceFiles(w)
 	}
 	if a.gitWorkspaceVisible(w) {
 		w.gitDirty = w.gitDirty || metadataChanged
@@ -102,6 +96,47 @@ func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
 			a.refreshGit(w)
 		}
 	}
+}
+
+func (a *App) invalidateWorkspaceFiles(w *workspacePage) {
+	w.filesRevision++
+	if strings.TrimSpace(w.query) != "" && a.canAsync() {
+		key := w.searchKey()
+		a.runContentSearch(w, key, key == w.searchQuery)
+	}
+	// The main window redraws on update. The file picker has its own window.
+	q := &a.application().quickOpen
+	if q.open && q.root == w.root && q.window != nil {
+		q.window.Invalidate()
+	}
+}
+
+func watchWorkspaceDirs(ctx context.Context, watcher *fsnotify.Watcher, dirs map[string]bool) {
+	for _, dir := range watcher.WatchList() {
+		delete(dirs, dir)
+	}
+	for dir := range dirs {
+		if ctx.Err() != nil {
+			return
+		}
+		_ = watcher.Add(dir)
+	}
+}
+
+func indexWorkspaceFiles(ctx context.Context, root string, watcher *fsnotify.Watcher) (workspace.SearchResult, error) {
+	result, err := workspace.Index(ctx, root)
+	// kqueue opens each child of every watched directory. Avoid subscribing
+	// to an entire large checkout just to populate a picker.
+	if err == nil && watcher != nil && len(result.Entries) <= 4096 {
+		dirs := make(map[string]bool)
+		for _, entry := range result.Entries {
+			if entry.Dir {
+				dirs[entry.Path] = true
+			}
+		}
+		watchWorkspaceDirs(ctx, watcher, dirs)
+	}
+	return result, err
 }
 
 func skillCatalogPathChanged(path string) bool {

@@ -19,14 +19,14 @@ func TestLiveBackgroundOutputReadsOnlyTheMatchingTaskLog(t *testing.T) {
 	t.Setenv("TMPDIR", alias)
 	const sessionID, taskID = "session", "task"
 	directory := filepath.Join(alias, fmt.Sprintf("claude-%d", os.Getuid()), "workspace.output.fixture", sessionID, "tasks")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(directory, taskID+".output")
 	receipt := "Command running in background with ID: " + taskID + ". Output is being written to: " + path + ". You will be notified when it completes."
 	client := &Client{}
 	if output, truncated, recognized, ok := client.ReadLiveBackgroundOutput(receipt, sessionID, taskID); output != "" || truncated || !recognized || !ok {
 		t.Fatalf("missing log was not recognized as an awaiting task: %q, %v, %v, %v", output, truncated, recognized, ok)
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", agent.MaxToolOutputBytes)+"\nlatest line\n"), 0600); err != nil {
 		t.Fatal(err)

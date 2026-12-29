@@ -50,6 +50,7 @@ func (a *App) trimEditorCaches() {
 	for _, d := range cache {
 		if size := d.highlightCacheBytes(); colors > 16<<20 && size > 0 {
 			colors -= size
+			d.syntaxRangeCache = nil
 			d.highlights = nil
 			d.gitLeftHighlights, d.gitRightHighlights = nil, nil
 			// Fresh read-only buffers also have version zero. Mark the
@@ -79,6 +80,7 @@ func (a *App) trimEditorCaches() {
 			total -= gitDocumentBytes(d)
 			d.buffer = nil
 			d.loaded = false
+			d.syntaxRangeCache = nil
 			d.highlightBuffer = nil
 			d.highlightPaintSnapshot = native.TextSnapshot{}
 			d.highlightBaseline = editorHighlightBaseline{}
@@ -115,19 +117,25 @@ func (a *App) trimEditorCaches() {
 			w.cancel()
 			w.watcher.Close()
 			w.watcher = nil
+			w.filesRevision++
+			w.searchQuery = ""
 			w.children = map[string][]workspace.Entry{}
 		}
 	}
 }
 
 func (d *filePage) highlightCacheBytes() int {
+	rangeBytes := 0
+	for _, entry := range d.syntaxRangeCache {
+		rangeBytes += cap(entry.ranges) * 32
+	}
 	extraTokens := 0
 	if len(d.highlightBaseline.tokens) != 0 && (len(d.highlights) == 0 || &d.highlightBaseline.tokens[0] != &d.highlights[0]) {
 		extraTokens = len(d.highlightBaseline.tokens)
 	}
 	return (len(d.highlights)+len(d.gitLeftHighlights)+len(d.gitRightHighlights)+
 		len(d.highlightWindow.startTokens)+len(d.highlightWindow.endTokens)+extraTokens)*32 +
-		len(d.highlightBaseline.text) + d.widthCache.bytes
+		len(d.highlightBaseline.text) + d.widthCache.bytes + rangeBytes
 }
 
 func gitDocumentBytes(d *filePage) int {

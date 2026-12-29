@@ -36,6 +36,7 @@ type quickOpenState struct {
 	files          []quickOpenFile
 	filesRoot      string
 	filesChecked   time.Time
+	filesRevision  uint64
 	filesLoading   bool
 	filesError     string
 	filesTruncated bool
@@ -141,7 +142,8 @@ func (a *App) loadQuickOpenFiles(force bool) {
 	if dir == "" || q.filesLoading || !a.canAsync() {
 		return
 	}
-	if !force {
+	w := root.workspace(dir)
+	if !force && q.filesRevision == w.filesRevision {
 		fresh := q.filesRoot == dir && q.filesError == "" && time.Since(q.filesChecked) < completionFilesTTL
 		retryWait := q.filesError != "" && time.Since(q.filesChecked) < completionRetryDelay
 		if fresh || retryWait {
@@ -149,10 +151,12 @@ func (a *App) loadQuickOpenFiles(force bool) {
 		}
 	}
 	q.filesLoading = true
+	root.startWatcher(w)
+	watcher, revision := w.watcher, w.filesRevision
 	ctx, cancel := a.projectContext(30 * time.Second)
 	a.runBackgroundFileTaskContext(ctx, func() {
 		defer cancel()
-		result, err := workspace.Index(ctx, dir)
+		result, err := indexWorkspaceFiles(ctx, dir, watcher)
 		var files []quickOpenFile
 		if err == nil {
 			files = indexQuickOpenFiles(dir, result.Entries)
@@ -160,9 +164,13 @@ func (a *App) loadQuickOpenFiles(force bool) {
 		a.update(func() {
 			qq := &root.quickOpen
 			qq.filesLoading = false
-			if qq.root != dir {
+			if qq.window != nil {
+				qq.window.Invalidate()
+			}
+			if qq.root != dir || revision != w.filesRevision {
 				return
 			}
+			qq.filesRevision = revision
 			qq.filesChecked = time.Now()
 			if err != nil {
 				qq.filesError = err.Error()
@@ -173,9 +181,6 @@ func (a *App) loadQuickOpenFiles(force bool) {
 			qq.filesVersion++
 			qq.filesTruncated = result.Truncated
 			qq.files = files
-			if qq.window != nil {
-				qq.window.Invalidate()
-			}
 		})
 	})
 }

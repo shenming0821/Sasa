@@ -27,7 +27,9 @@ func (a *App) loadCompletionFiles(force bool) {
 	if cwd == "" || c.filesLoading || !a.canAsync() {
 		return
 	}
-	if !force {
+	root := a.application()
+	w := root.workspace(cwd)
+	if !force && c.filesRevision == w.filesRevision {
 		fresh := c.filesCwd == cwd && c.filesError == "" && time.Since(c.filesChecked) < completionFilesTTL
 		retryWait := c.filesError != "" && time.Since(c.filesChecked) < completionRetryDelay
 		if fresh || retryWait {
@@ -35,17 +37,20 @@ func (a *App) loadCompletionFiles(force bool) {
 		}
 	}
 	c.filesLoading = true
+	root.startWatcher(w)
+	watcher, revision := w.watcher, w.filesRevision
 	s := a.session
 	ctx, cancel := a.projectContext(30 * time.Second)
 	a.runBackgroundFileTaskContext(ctx, func() {
 		defer cancel()
-		result, err := workspace.Index(ctx, cwd)
+		result, err := indexWorkspaceFiles(ctx, cwd, watcher)
 		a.update(func() {
 			cc := &s.completion
 			cc.filesLoading = false
-			if s.State.Cwd != cwd {
+			if s.State.Cwd != cwd || revision != w.filesRevision {
 				return
 			}
+			cc.filesRevision = revision
 			cc.filesChecked = time.Now()
 			if err != nil {
 				cc.filesError = err.Error()
