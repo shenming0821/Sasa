@@ -55,13 +55,22 @@ func readBackgroundOutputFile(path, sessionID, taskID string, tail bool) (string
 	if sessionID == "" || taskID == "" || !filepath.IsAbs(path) || filepath.Base(taskID) != taskID {
 		return "", false, backgroundOutputInvalid
 	}
+	path = filepath.Clean(path)
+	userDir := fmt.Sprintf("claude-%d", os.Getuid())
 	for _, temp := range []string{"/tmp", os.TempDir()} {
 		base, err := filepath.EvalSymlinks(temp)
 		if err != nil {
 			continue
 		}
-		directory := filepath.Join(base, fmt.Sprintf("claude-%d", os.Getuid()))
-		relative, err := filepath.Rel(directory, filepath.Clean(path))
+		directory := filepath.Join(base, userDir)
+		resolvedParent, resolveErr := filepath.EvalSymlinks(filepath.Dir(path))
+		if resolveErr == nil {
+			path = filepath.Join(resolvedParent, filepath.Base(path))
+		}
+		// Claude may report the symlinked spelling of the temporary directory
+		// on macOS. Resolve the existing parent before checking the trusted
+		// relative path, while keeping the final file opened with nofollow.
+		relative, err := filepath.Rel(directory, path)
 		if err != nil || !filepath.IsLocal(relative) {
 			continue
 		}

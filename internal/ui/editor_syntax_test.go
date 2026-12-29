@@ -183,6 +183,17 @@ func TestEditorTokenOffsetsAndThemeInheritance(t *testing.T) {
 	}
 }
 
+func TestEditorSyntaxRangesReuseProjectionCache(t *testing.T) {
+	d := &filePage{}
+	palette := githubEditorPalette(false)
+	tokens := []syntaxToken{{Start: 0, End: 7, Type: chroma.Keyword}}
+	first := d.cachedSyntaxRanges(palette, tokens, 0, 10)
+	second := d.cachedSyntaxRanges(palette, tokens, 0, 10)
+	if len(d.syntaxRangeCache) != 1 || len(first) != 1 || &first[0] != &second[0] {
+		t.Fatal("syntax range projection was rebuilt instead of reused")
+	}
+}
+
 func TestEditorGitHubThemesAcrossViews(t *testing.T) {
 	for _, mode := range []string{"file", "inline", "split"} {
 		t.Run(mode, func(t *testing.T) {

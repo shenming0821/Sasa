@@ -616,7 +616,7 @@ func (a *App) gitSplitView(c *native.Context, d *filePage, available float32) {
 					start, _ := snapshot.LineRange(firstLine)
 					_, end := snapshot.LineRange(min(snapshot.LineCount()-1, firstLine+int(height/20)+4))
 					if d.buffer != nil && d.highlightVersion == d.buffer.Version() {
-						area.TextRanges(palette.ranges(highlights, start, end)...)
+						area.TextRanges(d.cachedSyntaxRanges(palette, highlights, start, end)...)
 					}
 					anchor, caret := area.TextAnchorCaret()
 					focused := area.Focused()

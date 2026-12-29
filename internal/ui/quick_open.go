@@ -173,6 +173,9 @@ func (a *App) loadQuickOpenFiles(force bool) {
 			qq.filesVersion++
 			qq.filesTruncated = result.Truncated
 			qq.files = files
+			if qq.window != nil {
+				qq.window.Invalidate()
+			}
 		})
 	})
 }

@@ -71,6 +71,21 @@ func (a *App) applyWorkspaceChanges(w *workspacePage, paths map[string]bool) {
 			a.checkFile(document)
 		}
 	}
+	if w.query != "" {
+		w.searchQuery = ""
+		a.searchFiles(w)
+	}
+	if a.completion.filesCwd == w.root {
+		a.completion.filesChecked = time.Time{}
+		a.loadCompletionFiles(true)
+	}
+	q := &a.application().quickOpen
+	if q.filesRoot == w.root {
+		q.filesChecked = time.Time{}
+		if q.open {
+			a.loadQuickOpenFiles(true)
+		}
+	}
 	if a.gitWorkspaceVisible(w) {
 		w.gitDirty = w.gitDirty || metadataChanged
 		if !w.gitDirty {

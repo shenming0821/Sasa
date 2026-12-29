@@ -940,10 +940,10 @@ func (a *App) fileView(c *native.Context, d *filePage, left, right bool) {
 					if d.caret == paintSnapshot.Len() {
 						end = paintSnapshot.Len()
 					}
-					area.TextRanges(palette.ranges(window.startTokens, start, hi)...)
-					area.TextRanges(palette.ranges(window.endTokens, lo, end)...)
+					area.TextRanges(d.cachedSyntaxRanges(palette, window.startTokens, start, hi)...)
+					area.TextRanges(d.cachedSyntaxRanges(palette, window.endTokens, lo, end)...)
 				}
-				area.TextRanges(palette.ranges(d.highlights, lo, hi)...)
+				area.TextRanges(d.cachedSyntaxRanges(palette, d.highlights, lo, hi)...)
 			}
 			composing := area.Composing()
 			area.OnPaste(func(text string) bool {

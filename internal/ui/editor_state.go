@@ -144,6 +144,7 @@ type filePage struct {
 	highlightBuffer                                                     *native.TextBuffer
 	highlightLanguage                                                   string
 	highlightBaseline                                                   editorHighlightBaseline
+	syntaxRangeCache                                                    []editorSyntaxRangeCache
 	highlightVerification                                               context.CancelFunc
 	highlightRepair                                                     bool
 	highlightWindow                                                     editorHighlightWindow

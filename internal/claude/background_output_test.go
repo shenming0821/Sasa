@@ -11,13 +11,14 @@ import (
 )
 
 func TestLiveBackgroundOutputReadsOnlyTheMatchingTaskLog(t *testing.T) {
-	temp, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
+	temp := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "temporary")
+	if err := os.Symlink(temp, alias); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMPDIR", alias)
 	const sessionID, taskID = "session", "task"
-	directory := filepath.Join(temp, fmt.Sprintf("claude-%d", os.Getuid()), "workspace.output.fixture", sessionID, "tasks")
+	directory := filepath.Join(alias, fmt.Sprintf("claude-%d", os.Getuid()), "workspace.output.fixture", sessionID, "tasks")
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +30,15 @@ func TestLiveBackgroundOutputReadsOnlyTheMatchingTaskLog(t *testing.T) {
 	}
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", agent.MaxToolOutputBytes)+"\nlatest line\n"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{path, resolved} {
+		if output, ok := readBackgroundOutput(name, sessionID, taskID); !ok || !strings.HasPrefix(output, "xxx") {
+			t.Fatalf("could not read completed log %s", name)
+		}
 	}
 	if output, truncated, recognized, ok := client.ReadLiveBackgroundOutput(receipt, sessionID, taskID); !recognized || !ok || !truncated || !strings.HasSuffix(output, "\nlatest line\n") ||
 		len(output) > agent.MaxToolOutputBytes {

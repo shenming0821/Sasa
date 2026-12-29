@@ -162,6 +162,34 @@ type editorPalette struct {
 	codeColors                                         *editor.Theme
 }
 
+type editorSyntaxRangeCache struct {
+	tokens []syntaxToken
+	style  *chroma.Style
+	start  int
+	end    int
+	ranges []native.TextRange
+}
+
+func (d *filePage) cachedSyntaxRanges(palette editorPalette, tokens []syntaxToken, start, end int) []native.TextRange {
+	if len(tokens) == 0 {
+		return nil
+	}
+	for _, entry := range d.syntaxRangeCache {
+		if entry.style == palette.style && entry.start == start && entry.end == end &&
+			len(entry.tokens) == len(tokens) && &entry.tokens[0] == &tokens[0] {
+			return entry.ranges
+		}
+	}
+	ranges := palette.ranges(tokens, start, end)
+	d.syntaxRangeCache = append(d.syntaxRangeCache, editorSyntaxRangeCache{
+		tokens: tokens, style: palette.style, start: start, end: end, ranges: ranges,
+	})
+	if len(d.syntaxRangeCache) > 16 {
+		d.syntaxRangeCache = d.syntaxRangeCache[len(d.syntaxRangeCache)-16:]
+	}
+	return ranges
+}
+
 func (a *App) activeEditorPalette(theme *native.Theme) editorPalette {
 	return a.activePalette(theme).editorFor(theme.Dark)
 }
