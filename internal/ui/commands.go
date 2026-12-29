@@ -76,7 +76,7 @@ func (s *session) conversationRows() []conversationRow {
 		}
 		// Change cards stay outside the folded process so edited files remain
 		// visible after the turn collapses to its final reply.
-		if len(rows[index].changes) == 0 && !message.ContextCompaction && message.TaskList == nil &&
+		if len(rows[index].changes) == 0 && !message.ContextCompaction && message.TaskList == nil && !explicitResult(message) &&
 			(questionTurn == "" || message.TurnID == "" || message.TurnID == questionTurn) {
 			rows[index].processID = question
 		}

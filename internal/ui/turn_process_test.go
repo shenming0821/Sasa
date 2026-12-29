@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -10,8 +11,52 @@ import (
 	"time"
 
 	native "github.com/egoist/mygo/ui"
+	"github.com/shenming0821/Sasa/internal/agent"
 	"github.com/shenming0821/Sasa/internal/app"
 )
+
+func TestCompletedPlanKeepsExplanation(t *testing.T) {
+	answer := json.RawMessage(`{"id":"answer","type":"agentMessage","phase":"final_answer","text":"重复提交的原因"}`)
+	plan := json.RawMessage(`{"id":"plan","type":"plan","text":"低风险方案"}`)
+	progress := json.RawMessage(`{"id":"progress","type":"agentMessage","phase":"commentary","text":"正在检查"}`)
+	for _, items := range [][]json.RawMessage{{answer, plan}, {plan, answer}, {progress, answer, plan}, {progress, plan}} {
+		desktop := New(stubBackend{}, "test", "/tmp", nil)
+		desktop.State.Begin("解释一下")
+		for _, item := range items {
+			desktop.State.Apply(agent.Event{Method: "item/completed", Params: json.RawMessage(fmt.Sprintf(`{"item":%s}`, item))})
+		}
+		desktop.State.Busy = false
+		desktop.State.FinishTiming()
+		question := desktop.State.Messages[0]
+		hasProcess, _ := desktop.turnProcess(question)
+		if hasProcess != bytes.Equal(items[0], progress) {
+			t.Fatalf("unexpected disclosure for %s", items)
+		}
+		for _, expanded := range []bool{false, true, false} {
+			desktop.expandedProcesses = map[string]bool{question.ID: expanded}
+			var ids []string
+			for _, row := range desktop.conversationRows()[1:] {
+				ids = append(ids, row.message.ID)
+				if (row.processID != "") != (row.message.ID == "progress") {
+					t.Fatalf("wrong process membership for %s", row.message.ID)
+				}
+			}
+			var want []string
+			for _, item := range items {
+				var entry struct{ ID string }
+				if err := json.Unmarshal(item, &entry); err != nil {
+					t.Fatal(err)
+				}
+				if expanded || entry.ID != "progress" {
+					want = append(want, entry.ID)
+				}
+			}
+			if !slices.Equal(ids, want) {
+				t.Fatalf("got %v, want %v", ids, want)
+			}
+		}
+	}
+}
 
 func TestCompletedTurnProcessDisclosure(t *testing.T) {
 	for _, dark := range []bool{false, true} {

@@ -16,12 +16,14 @@ type conversationKey struct {
 	parent                      string
 	empty, interaction, changes bool
 	finished, expanded, compact bool
+	result                      bool
 }
 
 func messageConversationKey(message *app.Message) conversationKey {
 	key := conversationKey{
 		message: message, nativeID: message.NativeID, role: message.Role, turn: message.TurnID,
 		empty: app.HiddenConversationMessage(message), interaction: message.Interaction != nil, compact: message.ContextCompaction,
+		result: explicitResult(message),
 	}
 	if message.Tool != nil {
 		key.kind, key.status = message.Tool.Kind, message.Tool.Status

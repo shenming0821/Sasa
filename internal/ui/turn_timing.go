@@ -56,8 +56,13 @@ func timingText(timing *app.TurnTiming, now time.Time) string {
 	return fmt.Sprintf("%s%d秒", prefix, seconds)
 }
 
+// Codex can send the explanation and its proposed plan as separate items.
+func explicitResult(m *app.Message) bool {
+	return m.Role == "assistant" && m.Text != "" && (m.Plan || m.FinalAnswer)
+}
+
 func (s *session) turnProcess(question *app.Message) (bool, string) {
-	inTurn, hasReply, hasProcess := false, false, false
+	inTurn, pendingReply, hasProcess := false, false, false
 	var summary toolSummary
 	for _, message := range s.conversationMessages() {
 		if message.Role == "user" {
@@ -83,13 +88,10 @@ func (s *session) turnProcess(question *app.Message) (bool, string) {
 			}
 			continue
 		}
-		// Empty assistant placeholders are skipped by conversationRows; the
-		// final nonempty reply stays visible even when the process is folded.
+		// An unmarked reply becomes progress only when another reply follows.
 		if message.Text != "" {
-			if hasReply {
-				hasProcess = true
-			}
-			hasReply = true
+			hasProcess = hasProcess || pendingReply
+			pendingReply = !explicitResult(message)
 		}
 	}
 	return hasProcess, summary.text()
@@ -197,19 +199,17 @@ func (s *session) visibleConversationMessages() []*app.Message {
 				resultIndex = index
 			}
 		}
-		var result *app.Message
+		var results []*app.Message
 		for index, candidate := range messages[start+1 : end] {
-			if index == resultIndex {
-				result = candidate
+			if index == resultIndex || explicitResult(candidate) {
+				results = append(results, candidate)
 				continue
 			}
 			if !folded || candidate.ContextCompaction || app.ChangeRecord(candidate) || candidate.Role == "user" || candidate.TaskList != nil {
 				visible = append(visible, candidate)
 			}
 		}
-		if result != nil {
-			visible = append(visible, result)
-		}
+		visible = append(visible, results...)
 		start = end
 	}
 	return visible

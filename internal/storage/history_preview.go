@@ -21,4 +21,5 @@ type PreviewMessage struct {
 	SentAt               time.Time
 	Images               []attachment.Image `json:",omitempty"`
 	Plan                 bool               `json:",omitempty"`
+	FinalAnswer          bool               `json:",omitempty"`
 }

@@ -50,7 +50,8 @@ func (a *App) restoreHistoryPreview() {
 		s.startupMessages = append(s.startupMessages, &app.Message{
 			ID: cached.ID, NativeID: cached.NativeID, TurnID: cached.TurnID,
 			Role: cached.Role, Text: cached.Text, SentAt: cached.SentAt, Done: true, Plan: cached.Plan, Delivery: delivery,
-			Images: slices.Clone(cached.Images),
+			FinalAnswer: cached.FinalAnswer,
+			Images:      slices.Clone(cached.Images),
 		})
 	}
 	if len(s.startupMessages) > 0 {
@@ -111,6 +112,7 @@ func (a *App) snapshotHistoryPreview(activeTab string) *storage.HistoryPreview {
 		cached := storage.PreviewMessage{
 			ID: historyIdentity(message), NativeID: message.NativeID, TurnID: message.TurnID,
 			Role: message.Role, Text: historyPreviewText(message.Text), SentAt: message.SentAt, Plan: message.Plan,
+			FinalAnswer: message.FinalAnswer,
 		}
 		switch message.Role {
 		case "user":

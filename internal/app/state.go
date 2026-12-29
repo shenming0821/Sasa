@@ -30,6 +30,7 @@ type Message struct {
 	Text              string
 	Done              bool
 	Plan              bool
+	FinalAnswer       bool
 	TaskList          *agent.TaskList
 	TurnID            string
 	Tool              *Tool
@@ -214,6 +215,7 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 			ID               string          `json:"id"`
 			Type             string          `json:"type"`
 			Text             string          `json:"text"`
+			Phase            string          `json:"phase"`
 			Command          string          `json:"command"`
 			Status           string          `json:"status"`
 			Cwd              string          `json:"cwd"`
@@ -327,6 +329,9 @@ func (s *State) apply(event agent.Event, batch *EventBatch) {
 			m := s.item(p.Item.ID, "assistant")
 			m.TurnID = id
 			m.Plan = p.Item.Type == "plan"
+			if p.Item.Phase != "" {
+				m.FinalAnswer = p.Item.Phase == "final_answer"
+			}
 			if p.Item.Text != "" || m.Plan && event.Method == "item/completed" {
 				m.Text = bounded(p.Item.Text)
 				if event.Truncated {
