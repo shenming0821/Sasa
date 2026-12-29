@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	native "github.com/egoist/mygo/ui"
@@ -158,6 +159,18 @@ func (s *session) turnTiming(c *native.Context, message *app.Message, motions ..
 	}
 }
 
+// The plan may finish before its explanation. Hold matching fragments until
+// a revision diverges, including a trailing newline stripped by item/completed.
+func repeatsPlan(previous, current *app.Message) bool {
+	if previous == nil || !current.Plan {
+		return false
+	}
+	if current.Done {
+		return previous.Text == current.Text
+	}
+	return strings.HasPrefix(strings.TrimSpace(previous.Text), strings.TrimSpace(current.Text))
+}
+
 func (s *session) visibleConversationMessages() []*app.Message {
 	messages := s.conversationMessages()
 	var visible []*app.Message
@@ -176,8 +189,17 @@ func (s *session) visibleConversationMessages() []*app.Message {
 		for end < len(messages) && (messages[end].Role != "user" || message.TurnID != "" && messages[end].TurnID == message.TurnID) {
 			end++
 		}
-		if message.Timing == nil || message.Timing.Finished.IsZero() {
+		if message.Timing == nil {
 			visible = append(visible, messages[start:end]...)
+			start = end
+			continue
+		}
+		if message.Timing.Finished.IsZero() {
+			for _, candidate := range messages[start:end] {
+				if !repeatsPlan(priorPlan, candidate) {
+					visible = append(visible, candidate)
+				}
+			}
 			start = end
 			continue
 		}
@@ -221,7 +243,7 @@ func (s *session) visibleConversationMessages() []*app.Message {
 		if n := len(results); n > 0 && results[n-1].Plan && results[n-1].Done {
 			previousPlan = results[n-1]
 		}
-		if len(results) == 2 && results[0].FinalAnswer && previousPlan != nil && priorPlan != nil && priorPlan.Text == previousPlan.Text {
+		if len(results) == 2 && results[0].FinalAnswer && previousPlan != nil && repeatsPlan(priorPlan, previousPlan) {
 			s.repeatedPlan, s.originalPlan = previousPlan, priorPlan
 			previousPlan = priorPlan
 			results = results[:1]

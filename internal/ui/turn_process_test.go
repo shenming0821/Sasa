@@ -92,6 +92,42 @@ func TestRepeatedPlanStaysAboveFollowUp(t *testing.T) {
 	}
 }
 
+func TestRepeatedPlanNeverFlashesDuringStream(t *testing.T) {
+	a := New(stubBackend{}, "test", "/tmp", nil)
+	first := &app.Message{ID: "first", Role: "assistant", Text: "低风险方案", Plan: true, Done: true}
+	a.State.Messages = []*app.Message{
+		{ID: "question", Role: "user", Timing: &app.TurnTiming{Finished: time.Now()}},
+		first,
+	}
+	a.State.Begin("解释一下")
+	check := func(method, params string, wantPlans int) {
+		t.Helper()
+		a.State.Apply(agent.Event{Method: method, Params: json.RawMessage(params)})
+		rows := a.conversationRows()
+		count := 0
+		for _, row := range rows {
+			if row.message.Plan {
+				count++
+			}
+		}
+		if count != wantPlans || rows[1].message != first {
+			t.Fatalf("%s %s: got %d plans, want %d", method, params, count, wantPlans)
+		}
+	}
+	check("turn/started", `{"turn":{"id":"follow"}}`, 1)
+	check("item/plan/delta", `{"itemId":"repeat","delta":"低风险"}`, 1)
+	check("item/plan/delta", `{"itemId":"repeat","delta":"方案\n"}`, 1)
+	check("item/completed", `{"item":{"id":"repeat","type":"plan","text":"低风险方案"}}`, 1)
+	check("item/completed", `{"item":{"id":"answer","type":"agentMessage","phase":"final_answer","text":"解释"}}`, 1)
+	check("turn/completed", `{"turn":{"id":"follow","status":"completed"}}`, 1)
+	a.State.Begin("调整一下")
+	check("turn/started", `{"turn":{"id":"next"}}`, 1)
+	check("item/plan/delta", `{"itemId":"new","delta":"低风险"}`, 1)
+	check("item/plan/delta", `{"itemId":"new","delta":"修订方案"}`, 2)
+	check("item/completed", `{"item":{"id":"new","type":"plan","text":"低风险修订方案"}}`, 2)
+	check("turn/completed", `{"turn":{"id":"next","status":"completed"}}`, 2)
+}
+
 func TestCompletedTurnProcessDisclosure(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{640, 1000} {

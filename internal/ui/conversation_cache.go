@@ -27,8 +27,9 @@ func messageConversationKey(message *app.Message) conversationKey {
 		empty: app.HiddenConversationMessage(message), interaction: message.Interaction != nil, compact: message.ContextCompaction,
 		result: explicitResult(message),
 	}
-	if message.Plan && message.Done {
+	if message.Plan {
 		key.planText = message.Text
+		key.finished = message.Done
 	}
 	if message.Tool != nil {
 		key.kind, key.status = message.Tool.Kind, message.Tool.Status
