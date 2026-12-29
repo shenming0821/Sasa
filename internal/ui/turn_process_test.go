@@ -51,10 +51,44 @@ func TestCompletedPlanKeepsExplanation(t *testing.T) {
 					want = append(want, entry.ID)
 				}
 			}
+			if want[0] == "plan" && len(want) == 2 {
+				want = []string{"answer", "plan"}
+			}
 			if !slices.Equal(ids, want) {
 				t.Fatalf("got %v, want %v", ids, want)
 			}
 		}
+	}
+}
+
+func TestRepeatedPlanStaysAboveFollowUp(t *testing.T) {
+	a := New(stubBackend{}, "test", "/tmp", nil)
+	a.selectedMode = agent.ModePlan
+	a.State.Phase = "本轮已完成"
+	timing := &app.TurnTiming{Started: time.Now().Add(-time.Minute), Finished: time.Now()}
+	first := &app.Message{ID: "first", Role: "assistant", Text: "低风险方案", Plan: true, Done: true}
+	repeat := &app.Message{ID: "repeat", Role: "assistant", Text: first.Text, Plan: true, Done: true}
+	a.State.Messages = []*app.Message{
+		{ID: "risk", Role: "user", Text: "是否有风险", Timing: timing},
+		first,
+		{ID: "follow", Role: "user", Text: "解释一下", Timing: timing},
+		repeat,
+		{ID: "answer", Role: "assistant", Text: "原因", FinalAnswer: true, Done: true},
+	}
+	for _, expanded := range []bool{false, true} {
+		a.expandedProcesses = map[string]bool{"follow": expanded}
+		rows := a.conversationRows()
+		if len(rows) != 4 || rows[1].message != first || rows[2].message.ID != "follow" || rows[3].message.ID != "answer" {
+			t.Fatalf("wrong follow-up order: %+v", rows)
+		}
+		if !a.canExecutePlan(first) || a.canExecutePlan(repeat) {
+			t.Fatal("the visible plan should own the execution action")
+		}
+	}
+	repeat.Text += "（修订）"
+	rows := a.conversationRows()
+	if len(rows) != 5 || rows[4].message != repeat || a.canExecutePlan(first) || !a.canExecutePlan(repeat) {
+		t.Fatal("a changed plan should appear after the explanation and own the action")
 	}
 }
 

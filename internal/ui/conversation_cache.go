@@ -3,10 +3,11 @@ package ui
 import "github.com/shenming0821/Sasa/internal/app"
 
 type conversationCache struct {
-	projectionKeys    []conversationKey
-	projectedRows     []conversationRow
-	projectedMessages []*app.Message
-	navigationEntries []conversationEntry
+	projectionKeys             []conversationKey
+	projectedRows              []conversationRow
+	projectedMessages          []*app.Message
+	navigationEntries          []conversationEntry
+	repeatedPlan, originalPlan *app.Message
 }
 
 type conversationKey struct {
@@ -17,6 +18,7 @@ type conversationKey struct {
 	empty, interaction, changes bool
 	finished, expanded, compact bool
 	result                      bool
+	planText                    string
 }
 
 func messageConversationKey(message *app.Message) conversationKey {
@@ -24,6 +26,9 @@ func messageConversationKey(message *app.Message) conversationKey {
 		message: message, nativeID: message.NativeID, role: message.Role, turn: message.TurnID,
 		empty: app.HiddenConversationMessage(message), interaction: message.Interaction != nil, compact: message.ContextCompaction,
 		result: explicitResult(message),
+	}
+	if message.Plan && message.Done {
+		key.planText = message.Text
 	}
 	if message.Tool != nil {
 		key.kind, key.status = message.Tool.Kind, message.Tool.Status

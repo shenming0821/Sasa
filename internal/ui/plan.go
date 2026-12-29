@@ -86,7 +86,14 @@ func (a *App) latestPlan() *app.Message {
 }
 
 func (a *App) canExecutePlan(m *app.Message) bool {
-	return a.selectedMode == agent.ModePlan && m == a.latestPlan() && m.ID != a.executedPlanID &&
+	latest := a.latestPlan()
+	if latest == nil || latest.ID == a.executedPlanID {
+		return false
+	}
+	if latest == a.repeatedPlan {
+		latest = a.originalPlan
+	}
+	return a.selectedMode == agent.ModePlan && m == latest &&
 		!a.State.Incomplete && !a.State.Disconnected && a.State.Phase == "本轮已完成" &&
 		a.canSubmitTask() && len(a.pendingInputs) == 0 && a.edit == nil
 }
@@ -112,7 +119,7 @@ func (a *App) executePlan(m *app.Message) {
 		return
 	}
 	previous := a.executedPlanID
-	a.executedPlanID = m.ID
+	a.executedPlanID = a.latestPlan().ID
 	if !a.setPlanMode(false) {
 		a.executedPlanID = previous
 		return

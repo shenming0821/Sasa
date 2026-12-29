@@ -161,8 +161,12 @@ func (s *session) turnTiming(c *native.Context, message *app.Message, motions ..
 func (s *session) visibleConversationMessages() []*app.Message {
 	messages := s.conversationMessages()
 	var visible []*app.Message
+	var previousPlan *app.Message
+	s.repeatedPlan, s.originalPlan = nil, nil
 	for start := 0; start < len(messages); {
 		message := messages[start]
+		priorPlan := previousPlan
+		previousPlan = nil
 		if message.Role != "user" {
 			visible = append(visible, message)
 			start++
@@ -208,6 +212,19 @@ func (s *session) visibleConversationMessages() []*app.Message {
 			if !folded || candidate.ContextCompaction || app.ChangeRecord(candidate) || candidate.Role == "user" || candidate.TaskList != nil {
 				visible = append(visible, candidate)
 			}
+		}
+		// History may deliver the plan before the accompanying final answer.
+		// Keep identical plans at their first position across follow-up explanations.
+		if len(results) == 2 && results[0].Plan && results[1].FinalAnswer {
+			results[0], results[1] = results[1], results[0]
+		}
+		if n := len(results); n > 0 && results[n-1].Plan && results[n-1].Done {
+			previousPlan = results[n-1]
+		}
+		if len(results) == 2 && results[0].FinalAnswer && previousPlan != nil && priorPlan != nil && priorPlan.Text == previousPlan.Text {
+			s.repeatedPlan, s.originalPlan = previousPlan, priorPlan
+			previousPlan = priorPlan
+			results = results[:1]
 		}
 		visible = append(visible, results...)
 		start = end
