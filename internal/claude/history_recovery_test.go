@@ -11,6 +11,59 @@ import (
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
+func TestResumeAfterLostClaudeResult(t *testing.T) {
+	const prefix = `{"type":"mode"}` + "\n"
+	const prompt = `{"type":"user","sessionId":"SESSION","uuid":"input","promptId":"request","message":{"content":"question"}}
+`
+	const compact = `{"type":"system","uuid":"boundary","subtype":"compact_boundary"}
+{"type":"user","sessionId":"SESSION","uuid":"summary","parentUuid":"boundary","promptId":"request","isCompactSummary":true,"message":{"content":"summary"}}
+`
+	const reply = `{"type":"assistant","sessionId":"SESSION","uuid":"reply","parentUuid":"PARENT","message":{"id":"response","content":[{"type":"text","text":"answer"}],"stop_reason":"end_turn"}}
+`
+	const stop = `{"type":"system","uuid":"stop","parentUuid":"reply","subtype":"stop_hook_summary","preventedContinuation":false,"hookErrors":[]}
+`
+	for _, tc := range []struct {
+		name, history, parent string
+		verified              bool
+	}{
+		{"complete", prompt + reply + stop, "input", true},
+		{"compacted", prompt + compact + reply + stop, "summary", true},
+		{"missing stop", prompt + compact + reply, "summary", false},
+		{"foreign summary", prompt + strings.Replace(compact, "request", "other", 1) + reply + stop, "summary", false},
+		{"missing prompt", compact + reply + stop, "summary", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, saved, path := localCommandTestSession(t)
+			saved.Turns[0] = checkpoint{ID: "original", UserUUID: "input", Status: "inProgress"}
+			saved.Digest = digest([]byte(prefix))
+			raw := []byte(prefix + strings.NewReplacer("SESSION", saved.ID, "PARENT", tc.parent).Replace(tc.history))
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			result, err := client.ResumeThread(ctx, saved.ID)
+			if err != nil || (result.ThreadMeta.Status.Type == "idle") != tc.verified {
+				t.Fatal(result.ThreadMeta.Status, err)
+			}
+			if !tc.verified {
+				if saved.Digest != digest([]byte(prefix)) || saved.Turns[0].Status != "inProgress" {
+					t.Fatal("unverified checkpoint changed")
+				}
+				return
+			}
+			reopened, err := New("unused", client.home, client.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			page, err := reopened.ListTurns(ctx, saved.ID, nil)
+			if err != nil || len(page.Data) != 1 || page.Data[0].ID != "original" || page.Data[0].Status != "completed" || saved.Digest != digest(raw) || saved.Turns[0].LastUUID != "reply" {
+				t.Fatal("lost original turn after restart", err)
+			}
+		})
+	}
+}
+
 func TestTaskNotificationKeepsHistoryAndRecoveryInSeparateTurns(t *testing.T) {
 	const input = `{"type":"user","uuid":"input","message":{"content":"question"}}` + "\n"
 	const answer = `{"type":"assistant","uuid":"reply","parentUuid":"input","message":{"id":"response","content":[{"type":"text","text":"user answer"}],"stop_reason":"end_turn"}}

@@ -39,6 +39,10 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 		s.saved = cloneSessionRecord(s.snapshotFields())
 	}
 	bound := a.forSession(s)
+	rechecking := s.loaded && s.recoveryBlocked
+	if rechecking {
+		s.State.Notice = "正在核验原生会话…"
+	}
 	s.recovering, s.recoveryBlocked = true, true
 	s.cancelHistoryLoad()
 	s.resetConversationIndex()
@@ -104,6 +108,9 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				return
 			}
 			s.recovering = false
+			if rechecking {
+				s.State.Notice = ""
+			}
 			defer func() {
 				root := a.application()
 				if !s.reachable() || !s.loaded {
@@ -214,7 +221,10 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 				s.historyOverflow || unconfirmed || s.reviewRequired || occupied
 			if s.recoveryBlocked {
 				s.State.Phase = "旧任务待核验"
-				s.State.Notice = "已恢复历史，但旧任务尚无确定终态；无法重新附着旧 stdio 或恢复旧审批。核验前暂停发送。"
+				s.State.Notice = "已恢复历史，旧任务尚未确认结束，暂时无法发送。"
+				if rechecking {
+					s.State.Notice = "核验完成，旧任务仍未确认结束。请稍后重新核验。"
+				}
 			}
 			if s.reviewRequired && !unfinished && resumed.ThreadMeta.Status.Type == "idle" {
 				s.State.Notice = "上次发送未取得任务 ID，结果不能自动确认。请检查已恢复历史，确认后再继续；不会自动重发。"

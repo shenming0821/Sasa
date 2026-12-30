@@ -205,6 +205,44 @@ func TestUnfinishedLostAndUncertainSubmissionRemainExplicit(t *testing.T) {
 	}
 }
 
+func TestRecheckNativeSessionButtonRecoversAndShowsProgress(t *testing.T) {
+	b := recoveredBackend("inProgress")
+	a := New(b, "test", "/first", nil)
+	a.State.ThreadID, a.State.Draft, a.loaded = "native", "keep draft", false
+	a.saved = storage.Session{Active: true, TurnID: "old-turn"}
+	queue := make(chan func(), 4)
+	a.dispatch = func(fn func()) { queue <- fn }
+	a.recoverSession(a.session)
+	pumpUpdate(t, queue)
+	tester := native.NewTester(a.view, 1000, 760)
+	if !a.recoveryBlocked || a.canSend() {
+		t.Fatal("unfinished turn must remain blocked")
+	}
+	if err := tester.Click("重新核验原生会话"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.recovering || !tester.HasText("正在核验原生会话…") {
+		t.Fatalf("recheck did not show progress: recovering=%v phase=%q", a.recovering, a.State.Phase)
+	}
+	pumpUpdate(t, queue)
+	tester.Frame()
+	if !a.recoveryBlocked || !tester.HasText("核验完成，旧任务仍未确认结束。请稍后重新核验。") {
+		t.Fatalf("recheck did not explain why sending is blocked: %q", a.State.Notice)
+	}
+	b.pages[0].Data[0].Status = "completed"
+	if err := tester.Click("重新核验原生会话"); err != nil {
+		t.Fatal(err)
+	}
+	pumpUpdate(t, queue)
+	tester.Frame()
+	if a.recovering || a.recoveryBlocked || !a.canSend() || a.State.Draft != "keep draft" {
+		t.Fatal("recheck did not restore sending and preserve the draft")
+	}
+	if _, visible := tester.Find("重新核验原生会话"); visible {
+		t.Fatal("recheck button remained after verified recovery")
+	}
+}
+
 func TestClaudeBackgroundRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

@@ -438,8 +438,12 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 		return nil, "", err
 	}
 	checkpoints := map[string]checkpoint{}
+	summaries := map[string]string{}
 	for _, saved := range s.Turns {
 		checkpoints[saved.UserUUID] = saved
+		if saved.SummaryUUID != "" {
+			summaries[saved.SummaryUUID] = saved.ID
+		}
 	}
 	var turns []agent.HistoryTurn
 	var current *agent.HistoryTurn
@@ -510,6 +514,9 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 			if entry.Summary {
 				status = "completed"
 				turnID = "compact-" + entry.UUID
+				if original := summaries[entry.UUID]; original != "" {
+					turnID = original
+				}
 			}
 			turns = append(turns, agent.HistoryTurn{ID: turnID, Status: status, ItemsView: "full"})
 			current = &turns[len(turns)-1]
@@ -614,21 +621,29 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 			return agent.ResumedThread{}, fmt.Errorf("保存 Claude 后台回复核验结果：%w", err)
 		}
 	}
-	if s.run == nil && s.idle == nil && s.retiring == nil && len(s.Turns) > 0 && s.Digest != "" && s.Digest == currentDigest {
+	if s.run == nil && s.idle == nil && s.retiring == nil && len(s.Turns) > 0 {
 		last := len(s.Turns) - 1
 		saved := s.Turns[last]
-		if recovered := c.recoverCheckpoint(s, saved, turns); recovered != saved {
+		recovered := saved
+		if saved.Status == "inProgress" && s.ResumeSource == "" {
+			recovered = c.recoverFinishedTurn(s, saved, turns, currentDigest)
+		} else if s.Digest != "" && s.Digest == currentDigest {
+			recovered = c.recoverCheckpoint(s, saved, turns)
+		}
+		if recovered != saved {
 			c.mu.Lock()
 			live := c.sessions[id]
 			if live != nil && live.run == nil && live.idle == nil && live.retiring == nil &&
 				live.Generation == s.Generation && live.Digest == s.Digest && len(live.Turns) == len(s.Turns) && live.Turns[last] == saved {
 				s.Turns[last] = recovered
+				s.Digest = currentDigest
 				err = ctx.Err()
 				if err == nil {
 					err = c.save(&s)
 				}
 				if err == nil {
 					live.Turns[last] = s.Turns[last]
+					live.Digest = currentDigest
 				}
 			}
 			c.mu.Unlock()

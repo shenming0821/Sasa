@@ -52,11 +52,12 @@ type session struct {
 }
 
 type checkpoint struct {
-	ID       string `json:"id"`
-	UserUUID string `json:"userUuid"`
-	Status   string `json:"status"`
-	LastUUID string `json:"lastUuid"`
-	Command  string `json:"command,omitempty"`
+	ID          string `json:"id"`
+	UserUUID    string `json:"userUuid"`
+	SummaryUUID string `json:"summaryUuid,omitempty"`
+	Status      string `json:"status"`
+	LastUUID    string `json:"lastUuid"`
+	Command     string `json:"command,omitempty"`
 }
 
 func ResolveExecutable() (string, error) {
