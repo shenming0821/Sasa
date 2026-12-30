@@ -688,7 +688,11 @@ func (c *Client) send(ctx context.Context, id, text string, skills []agent.Skill
 		if err == nil && digest != s.Digest {
 			_, err = c.recoverBackgroundDigest(s, digest)
 		}
-		if err != nil || digest != s.Digest {
+		if err != nil {
+			c.mu.Unlock()
+			return turn, fmt.Errorf("核验 Claude 原生记录失败：%w", err)
+		}
+		if digest != s.Digest {
 			c.mu.Unlock()
 			return turn, fmt.Errorf("Claude 原生记录已变化，请先重新核验历史")
 		}

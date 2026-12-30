@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -9,24 +10,19 @@ import (
 )
 
 func (c *Client) historyChain(s session) ([]transcriptEntry, string, error) {
-	raw, err := c.transcript(s.ID)
+	chain, hash, err := c.transcriptChain(s.ID)
 	if err == nil {
-		chain, err := conversation(raw, s.ID)
-		return chain, digest(raw), err
+		return chain, hash, nil
 	}
-	if s.ResumeSource == "" {
+	if s.ResumeSource == "" || !errors.Is(err, errTranscriptMissing) {
 		return nil, "", err
 	}
-	raw, err = c.transcript(s.ResumeSource)
+	chain, hash, err = c.transcriptChain(s.ResumeSource)
 	if err != nil {
 		return nil, "", err
 	}
-	if digest(raw) != s.ResumeDigest {
+	if hash != s.ResumeDigest {
 		return nil, "", fmt.Errorf("编辑来源历史已变化，请重新核验会话")
-	}
-	chain, err := conversation(raw, s.ResumeSource)
-	if err != nil {
-		return nil, "", err
 	}
 	for index, entry := range chain {
 		if entry.UUID == s.ResumeAt {
@@ -118,7 +114,7 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 		ResumeSource: source.ID, ResumeAt: resumeAt, ResumeDigest: hash,
 	}
 	if source.ResumeSource != "" {
-		if _, err := c.transcript(source.ID); err != nil {
+		if _, err := c.transcriptPath(source.ID); errors.Is(err, errTranscriptMissing) {
 			branch.ResumeSource, branch.ResumeDigest = source.ResumeSource, source.ResumeDigest
 		}
 	}

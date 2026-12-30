@@ -10,17 +10,24 @@ import (
 
 // A restart can leave only the pre-send checkpoint. Verify the appended
 // prompt and its final reply even when compaction replaced the original input.
-func (c *Client) recoverFinishedTurn(s session, saved checkpoint, turns []agent.HistoryTurn, current string) checkpoint {
+func (c *Client) recoverFinishedTurn(s session, saved checkpoint, turns []agent.HistoryTurn, current string) (checkpoint, bool) {
 	if saved.Command != "" || saved.UserUUID == "" || len(turns) == 0 {
-		return saved
+		return saved, false
 	}
 	raw, err := c.transcript(s.ID)
 	if err != nil || digest(raw) != current {
-		return saved
+		return saved, false
 	}
 	offset := checkpointOffset(raw, s.Digest)
-	if offset == 0 && (len(s.Turns) != 1 || s.Digest != "") {
-		return saved
+	// Older releases lost the digest when a completed transcript crossed
+	// 64 MiB. Require both saved UUIDs and the original prompt's stop hook.
+	if saved.Status == "completed" && s.Digest == "" {
+		offset = completedPromptOffset(raw, saved.UserUUID)
+		if offset < 0 {
+			return saved, false
+		}
+	} else if offset == 0 && (len(s.Turns) != 1 || s.Digest != "") {
+		return saved, false
 	}
 	suffix := raw[offset:]
 	prompt, summary := "", ""
@@ -30,21 +37,21 @@ func (c *Client) recoverFinishedTurn(s session, saved checkpoint, turns []agent.
 		}
 		var entry transcriptEntry
 		if json.Unmarshal(line, &entry) != nil {
-			return saved
+			return saved, false
 		}
 		if entry.Type != "user" && entry.Type != "assistant" {
 			continue
 		}
 		if entry.Sidechain || entry.Team != "" || entry.SessionID != s.ID || entry.startsTaskNotificationTurn() {
-			return saved
+			return saved, false
 		}
 		if prompt == "" {
 			if entry.Type != "user" || entry.UUID != saved.UserUUID || entry.PromptID == "" || entry.Meta || entry.Summary {
-				return saved
+				return saved, false
 			}
 			prompt = entry.PromptID
 		} else if entry.Type == "user" && entry.PromptID != prompt {
-			return saved
+			return saved, false
 		}
 		if entry.Summary {
 			summary = entry.UUID
@@ -52,19 +59,22 @@ func (c *Client) recoverFinishedTurn(s session, saved checkpoint, turns []agent.
 	}
 	chain, err := conversation(raw, s.ID)
 	if err != nil || len(chain) == 0 || prompt == "" {
-		return saved
+		return saved, false
 	}
 	last := turns[len(turns)-1]
 	owner := saved.UserUUID
 	if summary != "" && last.ID == "compact-"+summary {
 		owner = summary
 	} else if last.ID != saved.ID {
-		return saved
+		return saved, false
 	}
 	tail := chain[len(chain)-1]
+	if saved.Status == "completed" && tail.UUID != saved.LastUUID {
+		return saved, false
+	}
 	if tail.Type != "assistant" || tail.APIError || tail.Synthetic || tail.Message.StopReason != "end_turn" ||
 		!completedStopHooks(suffix, tail.UUID) {
-		return saved
+		return saved, false
 	}
 	for _, entry := range chain {
 		if entry.UUID == owner && entry.Type == "user" && entry.PromptID == prompt {
@@ -72,10 +82,24 @@ func (c *Client) recoverFinishedTurn(s session, saved checkpoint, turns []agent.
 			if owner != saved.UserUUID {
 				saved.SummaryUUID = owner
 			}
-			break
+			return saved, true
 		}
 	}
-	return saved
+	return saved, false
+}
+
+func completedPromptOffset(raw []byte, userUUID string) int {
+	offset := 0
+	for line := range bytes.SplitAfterSeq(raw, []byte{'\n'}) {
+		if bytes.Contains(line, []byte(userUUID)) {
+			var entry transcriptEntry
+			if json.Unmarshal(line, &entry) == nil && entry.UUID == userUUID && entry.Type == "user" {
+				return offset
+			}
+		}
+		offset += len(line)
+	}
+	return -1
 }
 
 func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.HistoryTurn) checkpoint {

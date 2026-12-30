@@ -119,11 +119,7 @@ func (r *execution) expireIdle() {
 }
 
 func (c *Client) transcriptProjection(id string) (string, error) {
-	raw, err := c.transcript(id)
-	if err != nil {
-		return "", err
-	}
-	chain, err := conversation(raw, id)
+	chain, _, err := c.transcriptChain(id)
 	if err != nil {
 		return "", err
 	}

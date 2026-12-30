@@ -11,6 +11,31 @@ import (
 	"github.com/shenming0821/Sasa/internal/app"
 )
 
+func TestTranscriptOver64MiB(t *testing.T) {
+	client, saved, path := localCommandTestSession(t)
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	line := []byte(`{"type":"mode"}` + strings.Repeat(" ", 1<<20) + "\n")
+	for range 64 {
+		if _, err := file.Write(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := file.WriteString(`{"type":"user","uuid":"input","message":{"content":"question"}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	chain, hash, err := client.transcriptChain(saved.ID)
+	if err != nil || len(chain) != 1 || chain[0].UUID != "input" {
+		t.Fatal(len(chain), err)
+	}
+	if current, err := client.transcriptDigest(saved.ID); err != nil || current == "" || current != hash {
+		t.Fatal("send and history digests differ", err)
+	}
+}
+
 func TestResumeAfterLostClaudeResult(t *testing.T) {
 	const prefix = `{"type":"mode"}` + "\n"
 	const prompt = `{"type":"user","sessionId":"SESSION","uuid":"input","promptId":"request","message":{"content":"question"}}
@@ -23,19 +48,30 @@ func TestResumeAfterLostClaudeResult(t *testing.T) {
 	const stop = `{"type":"system","uuid":"stop","parentUuid":"reply","subtype":"stop_hook_summary","preventedContinuation":false,"hookErrors":[]}
 `
 	for _, tc := range []struct {
-		name, history, parent string
-		verified              bool
+		name, history, parent, lastUUID string
+		verified                        bool
 	}{
-		{"complete", prompt + reply + stop, "input", true},
-		{"compacted", prompt + compact + reply + stop, "summary", true},
-		{"missing stop", prompt + compact + reply, "summary", false},
-		{"foreign summary", prompt + strings.Replace(compact, "request", "other", 1) + reply + stop, "summary", false},
-		{"missing prompt", compact + reply + stop, "summary", false},
+		{"complete", prompt + reply + stop, "input", "", true},
+		{"compacted", prompt + compact + reply + stop, "summary", "", true},
+		{"missing stop", prompt + compact + reply, "summary", "", false},
+		{"foreign summary", prompt + strings.Replace(compact, "request", "other", 1) + reply + stop, "summary", "", false},
+		{"missing prompt", compact + reply + stop, "summary", "", false},
+		{"missing digest", prompt + reply + stop, "input", "reply", true},
+		{"missing digest after compaction", prompt + compact + reply + stop, "summary", "reply", true},
+		{"wrong final UUID", prompt + reply + stop, "input", "other", false},
+		{"unconfirmed stop", prompt + reply, "input", "reply", false},
+		{"wrong prompt", prompt + strings.Replace(compact, "request", "other", 1) + reply + stop, "summary", "reply", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, saved, path := localCommandTestSession(t)
 			saved.Turns[0] = checkpoint{ID: "original", UserUUID: "input", Status: "inProgress"}
 			saved.Digest = digest([]byte(prefix))
+			if tc.lastUUID != "" {
+				saved.Turns[0].Status = "completed"
+				saved.Turns[0].LastUUID = tc.lastUUID
+				saved.Digest = ""
+			}
+			before, previous := saved.Turns[0], saved.Digest
 			raw := []byte(prefix + strings.NewReplacer("SESSION", saved.ID, "PARENT", tc.parent).Replace(tc.history))
 			if err := os.WriteFile(path, raw, 0600); err != nil {
 				t.Fatal(err)
@@ -46,7 +82,7 @@ func TestResumeAfterLostClaudeResult(t *testing.T) {
 				t.Fatal(result.ThreadMeta.Status, err)
 			}
 			if !tc.verified {
-				if saved.Digest != digest([]byte(prefix)) || saved.Turns[0].Status != "inProgress" {
+				if saved.Digest != previous || saved.Turns[0] != before {
 					t.Fatal("unverified checkpoint changed")
 				}
 				return

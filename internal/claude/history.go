@@ -1,11 +1,13 @@
 package claude
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,6 +70,8 @@ func (entry transcriptEntry) startsTaskNotificationTurn() bool {
 		!entry.Meta && !entry.Synthetic && !entry.Summary
 }
 
+var errTranscriptMissing = errors.New("Claude 原生记录不存在")
+
 func (c *Client) transcriptPath(id string) (string, error) {
 	if !validID(id) {
 		return "", fmt.Errorf("Claude 会话标识无效")
@@ -90,43 +94,60 @@ func (c *Client) transcriptPath(id string) (string, error) {
 		}
 	}
 	if found == "" {
-		return "", fmt.Errorf("Claude 原生记录不存在：%s", id)
+		return "", fmt.Errorf("%w：%s", errTranscriptMissing, id)
 	}
 	return found, nil
 }
 
 func (c *Client) transcript(id string) ([]byte, error) {
-	found, err := c.transcriptPath(id)
+	var raw []byte
+	err := c.readTranscript(id, func(reader io.Reader, size int64) error {
+		raw = make([]byte, size)
+		_, err := io.ReadFull(reader, raw)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
+	return raw, nil
+}
+
+// Read a fixed snapshot and reject concurrent writes or file replacement.
+func (c *Client) readTranscript(id string, read func(io.Reader, int64) error) error {
+	found, err := c.transcriptPath(id)
+	if err != nil {
+		return err
+	}
 	file, err := os.Open(found)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer file.Close()
 	before, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, (64<<20)+1))
-	if err != nil {
-		return nil, err
+	size := before.Size()
+	if size > 0 {
+		var tail [1]byte
+		if _, err := file.ReadAt(tail[:], size-1); err != nil {
+			return err
+		}
+		if tail[0] != '\n' {
+			return fmt.Errorf("Claude 原生历史尾行尚未写完")
+		}
 	}
-	if len(raw) > 64<<20 {
-		return nil, fmt.Errorf("Claude 原生历史超过 64 MiB 读取上限，请使用原生 CLI 核验")
+	if err := read(io.LimitReader(file, size), size); err != nil {
+		return err
 	}
 	after, err := os.Stat(found)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return nil, fmt.Errorf("Claude 原生历史正在写入或已替换，请稍后重新核验")
+		return fmt.Errorf("Claude 原生历史正在写入或已替换，请稍后重新核验")
 	}
-	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
-		return nil, fmt.Errorf("Claude 原生历史尾行尚未写完")
-	}
-	return raw, nil
+	return nil
 }
 
 // Read each project directory once and stat only transcripts in this catalog.
@@ -191,11 +212,29 @@ func (c *Client) addTranscriptModTimes(ctx context.Context, threads []agent.Thre
 func digest(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
 
 func (c *Client) transcriptDigest(id string) (string, error) {
-	raw, err := c.transcript(id)
+	hash := sha256.New()
+	err := c.readTranscript(id, func(reader io.Reader, size int64) error {
+		_, err := io.CopyN(hash, reader, size)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
-	return digest(raw), nil
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func (c *Client) transcriptChain(id string) ([]transcriptEntry, string, error) {
+	hash := sha256.New()
+	var chain []transcriptEntry
+	err := c.readTranscript(id, func(reader io.Reader, _ int64) error {
+		var err error
+		chain, err = readConversation(io.TeeReader(reader, hash), id)
+		return err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return chain, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func summaryAnchoredToBoundary(nodes map[string]transcriptEntry, anchor transcriptEntry, boundary string) bool {
@@ -232,15 +271,19 @@ func preservedTailFollowsHead(nodes map[string]transcriptEntry, head, tail strin
 }
 
 func conversation(raw []byte, id string) ([]transcriptEntry, error) {
+	return readConversation(bytes.NewReader(raw), id)
+}
+
+func readConversation(reader io.Reader, id string) ([]transcriptEntry, error) {
 	nodes := map[string]transcriptEntry{}
 	order := []string{}
 	parents := map[string]bool{}
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64<<10), agent.MaxFrameBytes+1)
+	for scanner.Scan() {
+		line := scanner.Bytes()
 		if len(line) == 0 {
 			continue
-		}
-		if len(line) > agent.MaxFrameBytes {
-			return nil, fmt.Errorf("Claude 历史行超过协议上限")
 		}
 		var entry transcriptEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
@@ -267,6 +310,9 @@ func conversation(raw []byte, id string) ([]transcriptEntry, error) {
 		if len(nodes) > 100000 {
 			return nil, fmt.Errorf("Claude 历史记录数量超过读取上限")
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("读取 Claude 历史行失败：%w", err)
 	}
 	for _, key := range slices.Clone(order) {
 		boundary := nodes[key]
@@ -625,12 +671,15 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 		last := len(s.Turns) - 1
 		saved := s.Turns[last]
 		recovered := saved
-		if saved.Status == "inProgress" && s.ResumeSource == "" {
-			recovered = c.recoverFinishedTurn(s, saved, turns, currentDigest)
+		verified := false
+		missingDigest := saved.Status == "completed" && saved.LastUUID != "" && s.Digest == ""
+		if (saved.Status == "inProgress" || missingDigest) && s.ResumeSource == "" {
+			recovered, verified = c.recoverFinishedTurn(s, saved, turns, currentDigest)
 		} else if s.Digest != "" && s.Digest == currentDigest {
 			recovered = c.recoverCheckpoint(s, saved, turns)
+			verified = recovered != saved
 		}
-		if recovered != saved {
+		if verified {
 			c.mu.Lock()
 			live := c.sessions[id]
 			if live != nil && live.run == nil && live.idle == nil && live.retiring == nil &&
