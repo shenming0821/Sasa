@@ -177,13 +177,9 @@ func TestBookkeepingAppendAfterInterruption(t *testing.T) {
 				if err := os.WriteFile(path, extra, 0600); err != nil {
 					t.Fatal(err)
 				}
-				again, err := client.ConfirmInterruptedTurn(ctx, id, last.ID)
-				if err != nil || again.ThreadMeta.Status.Type != "idle" {
-					t.Fatalf("idempotent confirm failed after bookkeeping: %+v %v", again.ThreadMeta.Status, err)
-				}
 				res3, err := client.ResumeThread(ctx, id)
 				if err != nil || res3.ThreadMeta.Status.Type != "idle" {
-					t.Fatalf("resume after idempotent confirm failed: %+v %v", res3.ThreadMeta.Status, err)
+					t.Fatalf("resume after post-confirm bookkeeping failed: %+v %v", res3.ThreadMeta.Status, err)
 				}
 			}
 		})

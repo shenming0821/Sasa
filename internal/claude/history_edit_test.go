@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/shenming0821/Sasa/internal/agent"
 )
@@ -92,5 +94,56 @@ func TestClaudeEditHistoryUsesNativePrefixAndSurvivesRestart(t *testing.T) {
 	}
 	if _, err := client.EditHistory(ctx, source.ID, "turn-2", fmt.Sprint("missing")); err == nil {
 		t.Fatal("missing message was editable")
+	}
+}
+
+func TestEditHistoryCompactionBoundaryKeepsIdleProcess(t *testing.T) {
+	client, cwd := persistentFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	thread, err := client.StartThread(ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := thread.Thread.ID
+	if _, err := client.Send(ctx, id, "first"); err != nil {
+		t.Fatal(err)
+	}
+	waitTerminal(t, client, id)
+	idle := idleExecution(t, client, id)
+
+	s := client.sessions[id]
+	path, err := client.transcriptPath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte{'\n'})
+	var tail transcriptEntry
+	if err := json.Unmarshal(lines[len(lines)-1], &tail); err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, []byte(`{"type":"user","uuid":"summary","parentUuid":"`+tail.UUID+`","isCompactSummary":true,"sessionId":"`+id+`","message":{"content":"compacted"}}`+"\n")...)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.Digest = digest(raw)
+	if err := client.save(s); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := client.EditHistory(ctx, id, s.Turns[0].ID, s.Turns[0].UserUUID); !errors.Is(err, agent.ErrHistoryBoundaryUnavailable) {
+		t.Fatalf("compacted edit error = %v, want ErrHistoryBoundaryUnavailable", err)
+	}
+	if s.idle != idle {
+		t.Fatal("compacted edit released the idle process before boundary check")
+	}
+	select {
+	case <-idle.done:
+		t.Fatal("idle process exited during compacted edit check")
+	default:
 	}
 }

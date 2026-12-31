@@ -34,10 +34,23 @@ func (c *Client) historyChain(s session) ([]transcriptEntry, string, error) {
 
 func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID string) (agent.HistoryEdit, error) {
 	var result agent.HistoryEdit
+	source, err := c.sessionCopy(threadID)
+	if err != nil {
+		return result, err
+	}
+	preChain, preHash, err := c.historyChain(source)
+	if err != nil {
+		return result, err
+	}
+	for _, entry := range preChain {
+		if entry.Subtype == "compact_boundary" || entry.Summary || entry.RepeatsSummary {
+			return result, agent.ErrHistoryBoundaryUnavailable
+		}
+	}
 	if _, err := c.ReleaseIdleThread(ctx, threadID); err != nil {
 		return result, err
 	}
-	source, err := c.sessionCopy(threadID)
+	source, err = c.sessionCopy(threadID)
 	if err != nil {
 		return result, err
 	}
@@ -51,9 +64,12 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 	if hash != source.Digest {
 		return result, fmt.Errorf("Claude 历史已变化，请重新加载会话")
 	}
-	chain, _, err := c.historyChain(source)
-	if err != nil {
-		return result, err
+	chain := preChain
+	if hash != preHash {
+		chain, _, err = c.historyChain(source)
+		if err != nil {
+			return result, err
+		}
 	}
 	position := -1
 	for index, entry := range chain {
