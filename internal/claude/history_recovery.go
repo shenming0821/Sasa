@@ -231,6 +231,11 @@ func (c *Client) ConfirmInterruptedTurn(ctx context.Context, id, turnID string) 
 	if turnID != "" && len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].ID == turnID &&
 		(s.Turns[len(s.Turns)-1].Status == "interrupted" || s.Turns[len(s.Turns)-1].Status == "completed") &&
 		s.run == nil && s.idle == nil && s.retiring == nil {
+		if current, err := c.transcriptDigest(id); err == nil && current != s.Digest {
+			if _, err := c.recoverBackgroundDigest(s, current); err != nil {
+				return agent.ResumedThread{}, err
+			}
+		}
 		return resumedThread(*s), nil
 	}
 	if turnID == "" || len(s.Turns) == 0 || s.Turns[len(s.Turns)-1].ID != turnID {

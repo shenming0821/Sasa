@@ -15,14 +15,14 @@ func (c *Client) recoverBackgroundDigest(s *session, current string) (bool, erro
 		return false, nil
 	}
 	last := s.Turns[len(s.Turns)-1]
-	if last.Status != "completed" || last.LastUUID == "" {
+	if last.Status == "inProgress" || last.LastUUID == "" {
 		return false, nil
 	}
 	raw, err := c.transcript(s.ID)
 	if err != nil || digest(raw) != current {
 		return false, nil
 	}
-	background := verifiedBackgroundAppend(raw, s.Digest, s.ID, last)
+	background := last.Status == "completed" && verifiedBackgroundAppend(raw, s.Digest, s.ID, last)
 	if !background && !verifiedBookkeepingAppend(raw, s.Digest, s.ID, last) {
 		return false, nil
 	}

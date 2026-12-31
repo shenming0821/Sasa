@@ -121,3 +121,78 @@ func TestBookkeepingAppendRecovery(t *testing.T) {
 		t.Fatalf("resume failed: %v, %+v, digest=%t", err, resumed, s.Digest == digest(raw))
 	}
 }
+
+func TestBookkeepingAppendAfterInterruption(t *testing.T) {
+	const prefix = `{"type":"user","uuid":"input","promptId":"prompt","message":{"content":"question"}}
+{"type":"assistant","uuid":"call","parentUuid":"input","message":{"id":"msg-1","content":[{"type":"tool_use","id":"tool","name":"Bash"}],"stop_reason":"tool_use"}}
+`
+	const bookkeeping = `{"type":"tools-used","tools":["Bash"]}
+{"type":"cost-state"}
+`
+	for _, status := range []string{"interrupted", "unknown", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			client, cwd := persistentFixture(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			thread, err := client.StartThread(ctx, cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := thread.Thread.ID
+			s := client.sessions[id]
+			last := checkpoint{ID: "turn", UserUUID: "input", LastUUID: "call", Status: status}
+			s.Turns = []checkpoint{last}
+			s.Generation = 1
+			s.Digest = digest([]byte(prefix))
+			dir := filepath.Join(client.home, "projects", "fixture")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, id+".jsonl")
+			raw := []byte(prefix + bookkeeping)
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			resumed, err := client.ResumeThread(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Digest != digest(raw) || s.Turns[0] != last {
+				t.Fatalf("bookkeeping append did not sync digest for %s: digest=%s status=%s", status, s.Digest, s.Turns[0].Status)
+			}
+			if status != "unknown" && resumed.ThreadMeta.Status.Type != "idle" {
+				t.Fatalf("expected idle for %s, got %s", status, resumed.ThreadMeta.Status.Type)
+			}
+			if status == "unknown" {
+				if resumed.ConfirmableTurnID != last.ID {
+					t.Fatalf("expected confirmable turn %s, got %q", last.ID, resumed.ConfirmableTurnID)
+				}
+				confirmed, err := client.ConfirmInterruptedTurn(ctx, id, last.ID)
+				if err != nil || confirmed.ThreadMeta.Status.Type != "idle" {
+					t.Fatalf("confirm interrupted failed: %+v %v", confirmed.ThreadMeta.Status, err)
+				}
+				// Another bookkeeping append after confirmation must not block resume.
+				extra := append(append([]byte{}, raw...), []byte(`{"type":"last-prompt"}`+"\n")...)
+				if err := os.WriteFile(path, extra, 0600); err != nil {
+					t.Fatal(err)
+				}
+				again, err := client.ConfirmInterruptedTurn(ctx, id, last.ID)
+				if err != nil || again.ThreadMeta.Status.Type != "idle" {
+					t.Fatalf("idempotent confirm failed after bookkeeping: %+v %v", again.ThreadMeta.Status, err)
+				}
+				res3, err := client.ResumeThread(ctx, id)
+				if err != nil || res3.ThreadMeta.Status.Type != "idle" {
+					t.Fatalf("resume after idempotent confirm failed: %+v %v", res3.ThreadMeta.Status, err)
+				}
+			}
+		})
+	}
+
+	// Real user prompt must never be treated as bookkeeping, even for interrupted turns.
+	bad := prefix + `{"type":"user","uuid":"extra","parentUuid":"call","promptId":"other","message":{"content":"continue"}}` + "\n"
+	last := checkpoint{ID: "turn", UserUUID: "input", LastUUID: "call", Status: "interrupted"}
+	if verifiedBookkeepingAppend([]byte(bad), digest([]byte(prefix)), "session", last) {
+		t.Fatal("accepted appended user prompt as bookkeeping")
+	}
+}
