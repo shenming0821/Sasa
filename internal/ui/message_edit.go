@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,6 +66,22 @@ func (a *App) messageEditReason(message *app.Message) string {
 		return "命令消息暂不支持历史编辑"
 	}
 	return ""
+}
+
+func (a *App) messageEditAppendFallback(target *app.Message) bool {
+	if a.kind.Normalized() != agent.Claude || target == nil {
+		return false
+	}
+	messages := a.conversationMessages()
+	if !slices.Contains(messages, target) {
+		return false
+	}
+	for _, message := range messages {
+		if message.ContextCompaction {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) beginMessageEdit(message *app.Message) {
@@ -177,6 +194,15 @@ func (a *App) sendMessageEdit() {
 		a.sendInput(strings.TrimSpace(edit.Text), slices.Clone(edit.Images), true)
 		return
 	}
+	for _, message := range a.conversationMessages() {
+		if message.ID == edit.ID {
+			if a.messageEditAppendFallback(message) {
+				a.sendMessageEditAsAppend()
+				return
+			}
+			break
+		}
+	}
 	backend, ok := a.sessionBackend().(agent.HistoryEditor)
 	if !ok {
 		return
@@ -202,6 +228,10 @@ func (a *App) sendMessageEdit() {
 			}
 			if err != nil {
 				link.Revoke()
+				if errors.Is(err, agent.ErrHistoryBoundaryUnavailable) {
+					a.sendMessageEditAsAppend()
+					return
+				}
 				a.editError = "编辑未发送：" + err.Error()
 				return
 			}
@@ -216,6 +246,28 @@ func (a *App) sendMessageEdit() {
 			}
 		})
 	}()
+}
+
+func (a *App) sendMessageEditAsAppend() {
+	edit := a.edit
+	text := strings.TrimSpace(edit.Text)
+	images := slices.Clone(edit.Images)
+	draft, draftImages := a.State.Draft, a.State.DraftImages
+	start := a.prepareInputForMessage(text, images, false, "", a.selectedTurnOptions())
+	if start == nil {
+		a.State.Draft, a.State.DraftImages = draft, draftImages
+		if a.State.Error != "" {
+			a.editError = "编辑未发送：" + a.State.Error
+		} else {
+			a.editError = "当前会话暂不可发送，修改内容已保留"
+		}
+		return
+	}
+	a.State.Draft, a.State.DraftImages = draft, draftImages
+	a.edit, a.editError, a.editFocus, a.editScrollHold = nil, "", false, 0
+	a.list.FollowEnd = true
+	a.scrollToLatest()
+	start(a.persist())
 }
 
 func (a *App) installEditedHistory(result agent.HistoryEdit) error {
@@ -487,7 +539,11 @@ func (a *App) messageEditBox(c *native.Context, message *app.Message) {
 			if slices.ContainsFunc(a.pendingInputs, func(input storage.PendingInput) bool { return input.ID == edit.ID }) {
 				native.Spacer(c)
 			} else {
-				native.Text(c, "发送后将替换此处及后续对话").Grow(1).MinWidth(0).FontSize(11).TextColor(theme.TextMuted)
+				hint := "发送后将替换此处及后续对话"
+				if a.messageEditAppendFallback(message) {
+					hint = "会话已压缩，将作为新消息发送"
+				}
+				native.Text(c, hint).Grow(1).MinWidth(0).FontSize(11).TextColor(theme.TextMuted)
 			}
 			cancelButton := outlinedButton(c, "取消").Height(34).Padding(0, 12).Disabled(a.editPreparing || a.editSending)
 			cancelButton.Children(func() { native.Text(c, "取消").FontSize(13) })

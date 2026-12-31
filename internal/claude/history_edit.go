@@ -58,7 +58,7 @@ func (c *Client) EditHistory(ctx context.Context, threadID, turnID, messageID st
 	position := -1
 	for index, entry := range chain {
 		if entry.Subtype == "compact_boundary" || entry.Summary || entry.RepeatsSummary {
-			return result, fmt.Errorf("此会话已压缩，暂时无法可靠定位编辑边界")
+			return result, agent.ErrHistoryBoundaryUnavailable
 		}
 		if entry.UUID == messageID || entry.Type == "user" && entry.PromptID == messageID {
 			position = index

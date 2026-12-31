@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,9 +80,15 @@ func TestClaudeEditHistoryUsesNativePrefixAndSurvivesRestart(t *testing.T) {
 	}
 	entries = append(entries, map[string]any{"type": "system", "uuid": "compact", "parentUuid": parent, "subtype": "compact_boundary", "sessionId": source.ID})
 	entries = append(entries, map[string]any{"type": "user", "uuid": "summary", "parentUuid": "compact", "isCompactSummary": true, "sessionId": source.ID, "message": map[string]any{"content": "compacted history"}})
+	entries = append(entries, map[string]any{"type": "user", "uuid": "user-4", "parentUuid": "summary", "promptId": "prompt-4", "sessionId": source.ID, "message": map[string]any{"content": "after compact"}})
+	entries = append(entries, map[string]any{"type": "assistant", "uuid": "assistant-4", "parentUuid": "user-4", "sessionId": source.ID, "message": map[string]any{"id": "response-4", "content": []map[string]any{{"type": "text", "text": "after compact answer"}}}})
+	source.Turns = append(source.Turns, checkpoint{ID: "turn-4", UserUUID: "prompt-4", LastUUID: "assistant-4", Status: "completed"})
 	writeEntries()
-	if _, err := client.EditHistory(ctx, source.ID, "turn-2", "prompt-2"); err == nil {
-		t.Fatal("compacted history was editable")
+	if _, err := client.EditHistory(ctx, source.ID, "turn-2", "prompt-2"); !errors.Is(err, agent.ErrHistoryBoundaryUnavailable) {
+		t.Fatalf("compacted history error = %v, want ErrHistoryBoundaryUnavailable", err)
+	}
+	if _, err := client.EditHistory(ctx, source.ID, "turn-4", "prompt-4"); !errors.Is(err, agent.ErrHistoryBoundaryUnavailable) {
+		t.Fatalf("post-compaction history error = %v, want ErrHistoryBoundaryUnavailable", err)
 	}
 	if _, err := client.EditHistory(ctx, source.ID, "turn-2", fmt.Sprint("missing")); err == nil {
 		t.Fatal("missing message was editable")

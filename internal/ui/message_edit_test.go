@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -248,6 +249,222 @@ func TestMessageEditRestoresEditorOnPrepareFailure(t *testing.T) {
 	if !tester.HasText("编辑未发送") {
 		t.Fatal("error not surfaced in the restored edit box")
 	}
+}
+
+type appendEditBackend struct {
+	*editTestBackend
+	sendErr error
+}
+
+func (b *appendEditBackend) Send(ctx context.Context, thread, text string) (agent.Turn, error) {
+	turn, err := b.editTestBackend.Send(ctx, thread, text)
+	if err != nil || b.sendErr != nil {
+		return turn, b.sendErr
+	}
+	return turn, nil
+}
+
+func (b *appendEditBackend) SendWithSkills(ctx context.Context, thread, text string, _ []agent.Skill) (agent.Turn, error) {
+	return b.Send(ctx, thread, text)
+}
+
+func claudeCompactedEditApp() (*App, *appendEditBackend) {
+	_, base := editTestApp()
+	backend := &appendEditBackend{editTestBackend: base}
+	desktop := New(backend, "test", "/project", nil)
+	desktop.kind = agent.Claude
+	desktop.State.Agent = agent.Claude
+	desktop.backends = map[backendKey]Backend{{kind: agent.Claude}: backend}
+	desktop.State.ThreadID = "original"
+	desktop.State.Sequence = 3
+	desktop.State.Messages = []*app.Message{
+		{ID: "user-1", NativeID: "native-1", TurnID: "turn-1", Role: "user", Text: "question 1", Delivery: "sent", Done: true},
+		{ID: "answer-1", TurnID: "turn-1", Role: "assistant", Text: "answer 1", Done: true},
+		{ID: "compact-1", NativeID: "compact-1", TurnID: "compact-turn", Role: "assistant", Text: "上下文已压缩", ContextCompaction: true, Done: true},
+		{ID: "user-2", NativeID: "native-2", TurnID: "turn-2", Role: "user", Text: "question 2", Delivery: "sent", Done: true},
+		{ID: "answer-2", TurnID: "turn-2", Role: "assistant", Text: "answer 2", Done: true},
+	}
+	return desktop, backend
+}
+
+func TestClaudeCompactedEditAppendsWithoutTruncatingHistory(t *testing.T) {
+	desktop, backend := claudeCompactedEditApp()
+	queue := make(chan func(), 20)
+	desktop.dispatch = func(update func()) { queue <- update }
+	desktop.State.Draft = "composer draft"
+	originalMessages := slices.Clone(desktop.State.Messages)
+
+	// Claude 的 EditHistory 只要看到链上任意压缩标记就拒绝截断，包含压缩之后的新消息。
+	target := desktop.State.Messages[3]
+	desktop.beginMessageEdit(target)
+	desktop.edit.Text = "  需要先浏览器测一下吗  "
+	desktop.sendMessageEdit()
+	pumpUpdate(t, queue)
+
+	if got := <-backend.sends; got != "original/需要先浏览器测一下吗" {
+		t.Fatalf("fallback sent %q", got)
+	}
+	if desktop.State.ThreadID != "original" || desktop.edit != nil || desktop.editError != "" || desktop.State.Draft != "composer draft" {
+		t.Fatalf("fallback lost session or draft: thread=%q draft=%q edit=%+v err=%q", desktop.State.ThreadID, desktop.State.Draft, desktop.edit, desktop.editError)
+	}
+	if len(desktop.State.Messages) != len(originalMessages)+1 {
+		t.Fatalf("fallback changed message count: %d", len(desktop.State.Messages))
+	}
+	for index, message := range originalMessages {
+		if desktop.State.Messages[index] != message {
+			t.Fatalf("fallback replaced original history at %d", index)
+		}
+	}
+	appended := desktop.State.Messages[len(desktop.State.Messages)-1]
+	if appended.Role != "user" || appended.Text != "需要先浏览器测一下吗" || appended.Edited {
+		t.Fatalf("appended message mismatch: %+v", appended)
+	}
+
+	applyAppendEvent(t, desktop, "turn/started", `{"threadId":"original","turn":{"id":"edited-turn","status":"inProgress"}}`)
+	applyAppendEvent(t, desktop, "item/completed", `{"threadId":"original","turnId":"edited-turn","item":{"id":"native-appended","type":"userMessage","content":[{"type":"text","text":"需要先浏览器测一下吗"}]}}`)
+	applyAppendEvent(t, desktop, "turn/completed", `{"threadId":"original","turn":{"id":"edited-turn","status":"completed"}}`)
+	if appended.NativeID != "native-appended" || appended.Delivery != "sent" || desktop.State.Busy {
+		t.Fatalf("appended message did not complete natively: %+v", appended)
+	}
+
+	// 模拟重开核验：原生历史仍包含压缩前的完整对话和刚追加的新消息。
+	turns := []agent.HistoryTurn{
+		{ID: "turn-1", Status: "completed", ItemsView: "full", Items: []json.RawMessage{
+			json.RawMessage(`{"id":"native-1","type":"userMessage","content":[{"type":"text","text":"question 1"}]}`),
+			json.RawMessage(`{"id":"answer-1","type":"agentMessage","text":"answer 1"}`),
+		}},
+		{ID: "compact-turn", Status: "completed", ItemsView: "full", Items: []json.RawMessage{
+			json.RawMessage(`{"id":"compact-1","type":"contextCompaction"}`),
+		}},
+		{ID: "turn-2", Status: "completed", ItemsView: "full", Items: []json.RawMessage{
+			json.RawMessage(`{"id":"native-2","type":"userMessage","content":[{"type":"text","text":"question 2"}]}`),
+			json.RawMessage(`{"id":"answer-2","type":"agentMessage","text":"answer 2"}`),
+		}},
+		{ID: "edited-turn", Status: "completed", ItemsView: "full", Items: []json.RawMessage{
+			json.RawMessage(`{"id":"native-appended","type":"userMessage","content":[{"type":"text","text":"需要先浏览器测一下吗"}]}`),
+		}},
+	}
+	reloaded, unfinished, err := app.History(desktop.State.Cwd, "original", turns)
+	if err != nil || unfinished {
+		t.Fatalf("reloaded history failed: %v", err)
+	}
+	if len(reloaded.Messages) < 5 || reloaded.Messages[0].Text != "question 1" || reloaded.Messages[len(reloaded.Messages)-1].Text != "需要先浏览器测一下吗" {
+		t.Fatalf("reloaded history lost original or appended message: %+v", reloaded.Messages)
+	}
+}
+
+func applyAppendEvent(t *testing.T, desktop *App, method, params string) {
+	t.Helper()
+	desktop.State.Apply(agent.Event{Method: method, Params: json.RawMessage(params)})
+}
+
+func TestClaudeEditFallsBackOnDynamicBoundaryError(t *testing.T) {
+	desktop, backend := claudeCompactedEditApp()
+	// 压缩标记未出现在当前已加载窗口（例如分页裁剪）时，预检不拦截，依赖后端错误动态回退。
+	desktop.State.Messages = slices.DeleteFunc(desktop.State.Messages, func(message *app.Message) bool { return message.ContextCompaction })
+	target := desktop.State.Messages[0]
+	backend.err = fmt.Errorf("wrapped: %w", agent.ErrHistoryBoundaryUnavailable)
+	queue := make(chan func(), 20)
+	desktop.dispatch = func(update func()) { queue <- update }
+
+	desktop.beginMessageEdit(target)
+	desktop.edit.Text = "编辑压缩前的消息"
+	desktop.sendMessageEdit()
+	pumpUpdate(t, queue)
+
+	if got := <-backend.edits; got != "original/turn-1/native-1" {
+		t.Fatalf("expected EditHistory attempt first, got %q", got)
+	}
+	if got := <-backend.sends; got != "original/编辑压缩前的消息" {
+		t.Fatalf("dynamic fallback sent %q", got)
+	}
+	if desktop.State.ThreadID != "original" || desktop.edit != nil || desktop.editError != "" || len(desktop.State.Messages) != 5 {
+		t.Fatalf("dynamic fallback state wrong: thread=%q edit=%+v msgs=%d", desktop.State.ThreadID, desktop.edit, len(desktop.State.Messages))
+	}
+}
+
+func TestClaudeEditAppendFailureKeepsOriginalHistoryAndDraft(t *testing.T) {
+	desktop, backend := claudeCompactedEditApp()
+	backend.sendErr = &agent.NotSubmittedError{Err: errors.New("连接暂不可用")}
+	desktop.State.Draft = "keep composer draft"
+	queue := make(chan func(), 20)
+	desktop.dispatch = func(update func()) { queue <- update }
+
+	desktop.beginMessageEdit(desktop.State.Messages[3])
+	desktop.edit.Text = "追加失败的内容"
+	desktop.sendMessageEdit()
+	pumpUpdate(t, queue)
+
+	if desktop.State.ThreadID != "original" || desktop.State.Messages[3].Text != "question 2" {
+		t.Fatal("failed append damaged original history or composer draft")
+	}
+	if len(desktop.State.Messages) != 6 || desktop.State.Phase != "未发送" || !strings.Contains(desktop.State.Error, "连接暂不可用") {
+		t.Fatalf("failed append did not follow normal unsent semantics: phase=%q msgs=%+v", desktop.State.Phase, desktop.State.Messages[5])
+	}
+}
+
+func TestMessageEditAppendHintOnlyForCompactedClaude(t *testing.T) {
+	t.Run("claude after compaction", func(t *testing.T) {
+		desktop, _ := claudeCompactedEditApp()
+		message := desktop.State.Messages[3]
+		desktop.beginMessageEdit(message)
+		tester := native.NewTester(func(c *native.Context) { desktop.message(c, message) }, 700, 400)
+		if !tester.HasText("会话已压缩，将作为新消息发送") || tester.HasText("发送后将替换此处及后续对话") {
+			t.Fatal("compacted Claude edit did not show append hint")
+		}
+	})
+	t.Run("codex with compaction keeps replace hint", func(t *testing.T) {
+		desktop, _ := editTestApp()
+		desktop.State.Messages[1] = &app.Message{ID: "compact", TurnID: "compact", Role: "assistant", Text: "上下文已压缩", ContextCompaction: true, Done: true}
+		message := desktop.State.Messages[2]
+		desktop.beginMessageEdit(message)
+		tester := native.NewTester(func(c *native.Context) { desktop.message(c, message) }, 700, 400)
+		if !tester.HasText("发送后将替换此处及后续对话") || tester.HasText("会话已压缩，将作为新消息发送") {
+			t.Fatal("codex edit lost normal replace hint")
+		}
+	})
+}
+
+func TestCodexEditKeepsBranchReplacementWhenOtherErrorsOccur(t *testing.T) {
+	t.Run("normal edit replaces branch", func(t *testing.T) {
+		desktop, backend := editTestApp()
+		queue := make(chan func(), 20)
+		desktop.dispatch = func(update func()) { queue <- update }
+
+		desktop.beginMessageEdit(desktop.State.Messages[2])
+		desktop.edit.Text = "修改的问题"
+		desktop.sendMessageEdit()
+		pumpUpdate(t, queue)
+		pumpUpdate(t, queue)
+
+		if got := <-backend.edits; got != "original/turn-2/native-2" {
+			t.Fatalf("codex edit did not call EditHistory: %q", got)
+		}
+		if got := <-backend.sends; got != "replacement/修改的问题" {
+			t.Fatalf("codex edit did not send on replacement branch: %q", got)
+		}
+		if desktop.State.ThreadID != "replacement" || desktop.State.Messages[len(desktop.State.Messages)-1].Text != "修改的问题" {
+			t.Fatalf("codex edit replaced wrong state: thread=%q msg=%q", desktop.State.ThreadID, desktop.State.Messages[2].Text)
+		}
+	})
+	t.Run("generic boundary error stays in editor", func(t *testing.T) {
+		desktop, backend := editTestApp()
+		backend.err = errors.New("原生历史中未找到此消息，请重新加载会话")
+		queue := make(chan func(), 10)
+		desktop.dispatch = func(update func()) { queue <- update }
+
+		desktop.beginMessageEdit(desktop.State.Messages[2])
+		desktop.edit.Text = "修改的问题"
+		desktop.sendMessageEdit()
+		pumpUpdate(t, queue)
+
+		if got := <-backend.edits; got != "original/turn-2/native-2" {
+			t.Fatalf("codex edit did not call EditHistory: %q", got)
+		}
+		if len(backend.sends) != 0 || !strings.Contains(desktop.editError, "编辑未发送：原生历史中未找到此消息") || desktop.edit == nil || desktop.State.ThreadID != "original" {
+			t.Fatalf("generic boundary error fell back to append: sends=%d edit=%+v err=%q", len(backend.sends), desktop.edit, desktop.editError)
+		}
+	})
 }
 
 func TestComposerEscapeDismissesCompletionBeforeStopping(t *testing.T) {

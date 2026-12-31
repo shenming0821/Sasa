@@ -22,6 +22,8 @@ type BackgroundTerminalBackend interface {
 
 var ErrUnsupported = errors.New("当前 Agent 不支持此能力")
 
+var ErrHistoryBoundaryUnavailable = errors.New("此会话已压缩，暂时无法定位编辑边界")
+
 type NotSubmittedError struct {
 	Err error
 }
