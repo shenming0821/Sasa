@@ -58,6 +58,7 @@ type transcriptEntry struct {
 	} `json:"compactMetadata"`
 	Message struct {
 		ID         string          `json:"id"`
+		Model      string          `json:"model"`
 		Content    json.RawMessage `json:"content"`
 		StopReason string          `json:"stop_reason"`
 	} `json:"message"`
@@ -476,13 +477,23 @@ func readConversation(reader io.Reader, id string) ([]transcriptEntry, error) {
 }
 
 func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
+	turns, _, hash, err := c.historyWithChain(s)
+	return turns, hash, err
+}
+
+func (c *Client) historyWithChain(s session) ([]agent.HistoryTurn, []transcriptEntry, string, error) {
 	if len(s.Turns) == 0 {
-		return nil, "", nil
+		return nil, nil, "", nil
 	}
 	chain, hash, err := c.historyChain(s)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
+	turns, hash, err := projectTurnsFromChain(s, chain, hash)
+	return turns, chain, hash, err
+}
+
+func projectTurnsFromChain(s session, chain []transcriptEntry, hash string) ([]agent.HistoryTurn, string, error) {
 	checkpoints := map[string]checkpoint{}
 	summaries := map[string]string{}
 	for _, saved := range s.Turns {
@@ -589,6 +600,10 @@ func (c *Client) history(s session) ([]agent.HistoryTurn, string, error) {
 		}
 		for index, block := range blocks {
 			switch {
+			case entry.Type == "assistant" && entry.Message.Model == "<synthetic>" && block.Type == "text" && block.Text == "No response requested.":
+				// Claude writes this placeholder after synthesizing receipts for
+				// tools whose results were lost when the previous process exited.
+				continue
 			case entry.Type == "assistant" && block.Type == "text":
 				appendItem(map[string]any{"id": entry.Message.ID + "-" + strconv.Itoa(offsets[entry.Message.ID]+index), "type": "agentMessage", "text": block.Text})
 			case entry.Type == "assistant" && block.Type == "tool_use":
@@ -646,7 +661,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 	if err != nil {
 		return agent.ResumedThread{}, err
 	}
-	turns, currentDigest, err := c.history(s)
+	turns, chain, currentDigest, err := c.historyWithChain(s)
 	if err != nil {
 		return agent.ResumedThread{}, err
 	}
@@ -701,8 +716,19 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 			}
 		}
 	}
+	result := resumedThread(s)
+	if currentDigest != s.Digest {
+		result.ThreadMeta.Status.Type = "notLoaded"
+	} else {
+		result.ConfirmableTurnID = confirmableTurnID(s, turns, chain, currentDigest)
+	}
+	result.BackgroundParentTurnID = backgroundParent
+	return result, ctx.Err()
+}
+
+func resumedThread(s session) agent.ResumedThread {
 	status := "idle"
-	if s.run != nil || len(s.Turns) > 0 && (s.Turns[len(s.Turns)-1].Status == "inProgress" || s.Turns[len(s.Turns)-1].Status == "unknown" || currentDigest != s.Digest) {
+	if s.run != nil || len(s.Turns) > 0 && (s.Turns[len(s.Turns)-1].Status == "inProgress" || s.Turns[len(s.Turns)-1].Status == "unknown") {
 		status = "notLoaded"
 	}
 	model := s.EffectiveModel
@@ -713,7 +739,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 	if s.PermissionMode != "" {
 		policy, _ = json.Marshal(s.PermissionMode)
 	}
-	result := agent.ResumedThread{ThreadMeta: agent.ThreadMeta{ID: id, Cwd: s.Cwd, Preview: s.Title, Status: agent.ThreadStatus{Type: status}}, Cwd: s.Cwd, Model: model, RuntimeVersion: s.Version, Policy: policy, Sandbox: json.RawMessage(`{"type":"claudePermissions"}`)}
+	result := agent.ResumedThread{ThreadMeta: agent.ThreadMeta{ID: s.ID, Cwd: s.Cwd, Preview: s.Title, Status: agent.ThreadStatus{Type: status}}, Cwd: s.Cwd, Model: model, RuntimeVersion: s.Version, Policy: policy, Sandbox: json.RawMessage(`{"type":"claudePermissions"}`)}
 	if s.PermissionMode != "" {
 		mode := agent.ModeDefault
 		if s.PermissionMode == "plan" {
@@ -723,8 +749,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string) (agent.ResumedThre
 			Mode agent.InteractionMode `json:"mode"`
 		}{Mode: mode}
 	}
-	result.BackgroundParentTurnID = backgroundParent
-	return result, ctx.Err()
+	return result
 }
 
 func (c *Client) ListTurns(ctx context.Context, id string, cursor *string) (agent.TurnsPage, error) {

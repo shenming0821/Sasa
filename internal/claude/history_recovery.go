@@ -2,7 +2,9 @@ package claude
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/shenming0821/Sasa/internal/agent"
@@ -138,6 +140,123 @@ func (c *Client) recoverCheckpoint(s session, saved checkpoint, turns []agent.Hi
 		saved.Status = "completed"
 	}
 	return saved
+}
+
+// confirmableToolInterruption reports an unconfirmed turn whose native transcript
+// ended at one of its own assistant tool_use messages with a missing tool_result.
+// Claude CLI records the unknown-outcome tool receipt itself on the next resume.
+func confirmableToolInterruption(turns []agent.HistoryTurn, chain []transcriptEntry, saved checkpoint) bool {
+	if (saved.Status != "unknown" && saved.Status != "inProgress") || saved.Command != "" || saved.LastUUID == "" || len(turns) == 0 {
+		return false
+	}
+	lastTurn := turns[len(turns)-1]
+	if strings.HasPrefix(lastTurn.ID, taskNotificationTurnPrefix) || lastTurn.ID != saved.ID || lastTurn.Status != "inProgress" {
+		return false
+	}
+	pending := map[string]bool{}
+	promptSeen := false
+	var lastAction transcriptEntry
+	for _, entry := range chain {
+		if entry.Meta || entry.Sidechain || entry.Team != "" {
+			continue
+		}
+		if !promptSeen {
+			if entry.Type == "user" && (entry.UUID == saved.UserUUID || entry.PromptID == saved.UserUUID) {
+				promptSeen = true
+			}
+			continue
+		}
+		if entry.startsTaskNotificationTurn() {
+			break
+		}
+		var blocks []contentBlock
+		_ = json.Unmarshal(entry.Message.Content, &blocks)
+		isResultOnly := entry.Type == "user" && len(blocks) > 0
+		for _, block := range blocks {
+			if block.Type != "tool_result" {
+				isResultOnly = false
+			}
+		}
+		if entry.Type == "user" && !isResultOnly {
+			break
+		}
+		if !isResultOnly {
+			lastAction = entry
+			if entry.Type == "assistant" {
+				for _, block := range blocks {
+					if block.Type == "tool_use" && block.ID != "" {
+						pending[block.ID] = true
+					}
+				}
+			}
+			continue
+		}
+		for _, block := range blocks {
+			if block.Type == "tool_result" {
+				delete(pending, block.ToolUseID)
+			}
+		}
+	}
+	return promptSeen && lastAction.UUID == saved.LastUUID && lastAction.Type == "assistant" &&
+		!lastAction.APIError && !lastAction.Synthetic && lastAction.Message.StopReason == "tool_use" && len(pending) > 0
+}
+
+func confirmableTurnID(s session, turns []agent.HistoryTurn, chain []transcriptEntry, currentDigest string) string {
+	if s.run != nil || s.idle != nil || s.retiring != nil || s.ResumeSource != "" || s.Digest == "" || s.Digest != currentDigest || len(s.Turns) == 0 || len(turns) == 0 {
+		return ""
+	}
+	last := s.Turns[len(s.Turns)-1]
+	if last.Status != "unknown" && last.Status != "inProgress" {
+		return ""
+	}
+	if turns[len(turns)-1].ID != last.ID || strings.HasPrefix(turns[len(turns)-1].ID, taskNotificationTurnPrefix) {
+		return ""
+	}
+	if !confirmableToolInterruption(turns, chain, last) {
+		return ""
+	}
+	return last.ID
+}
+
+func (c *Client) ConfirmInterruptedTurn(ctx context.Context, id, turnID string) (agent.ResumedThread, error) {
+	if err := ctx.Err(); err != nil {
+		return agent.ResumedThread{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.sessions[id]
+	if c.closed || c.failed || s == nil {
+		return agent.ResumedThread{}, fmt.Errorf("Claude 会话不存在或已关闭")
+	}
+	if turnID != "" && len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].ID == turnID &&
+		(s.Turns[len(s.Turns)-1].Status == "interrupted" || s.Turns[len(s.Turns)-1].Status == "completed") &&
+		s.run == nil && s.idle == nil && s.retiring == nil {
+		return resumedThread(*s), nil
+	}
+	if turnID == "" || len(s.Turns) == 0 || s.Turns[len(s.Turns)-1].ID != turnID {
+		return agent.ResumedThread{}, fmt.Errorf("待确认的旧任务已变化，请重新核验历史")
+	}
+	if s.run != nil || s.idle != nil || s.retiring != nil {
+		return agent.ResumedThread{}, fmt.Errorf("Claude 进程仍在运行，不能确认中断")
+	}
+	if s.ResumeSource != "" || s.Digest == "" {
+		return agent.ResumedThread{}, fmt.Errorf("Claude 原生记录缺少稳定摘要，不能确认中断")
+	}
+	saved := s.Turns[len(s.Turns)-1]
+	chain, hash, err := c.transcriptChain(id)
+	if err != nil || hash != s.Digest {
+		return agent.ResumedThread{}, fmt.Errorf("Claude 原生记录已变化，请重新核验后再确认")
+	}
+	turns, _, err := projectTurnsFromChain(*s, chain, hash)
+	if err != nil || !confirmableToolInterruption(turns, chain, saved) {
+		return agent.ResumedThread{}, fmt.Errorf("Claude 当前记录不满足中断确认条件，请重新核验")
+	}
+	s.Turns[len(s.Turns)-1].Status = "interrupted"
+	if err := c.save(s); err != nil {
+		s.Turns[len(s.Turns)-1] = saved
+		return agent.ResumedThread{}, fmt.Errorf("保存 Claude 中断确认结果失败：%w", err)
+	}
+	return resumedThread(*s), nil
 }
 
 func checkpointTurnTail(chain []transcriptEntry, userUUID string) transcriptEntry {

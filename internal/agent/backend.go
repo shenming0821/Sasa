@@ -112,6 +112,12 @@ type HistoryBackend interface {
 	ListThreads(context.Context, *string) (ThreadsPage, error)
 }
 
+// InterruptedTurnConfirmer settles an unconfirmed turn as interrupted after the
+// user reviews its incomplete native history. It never replays the input.
+type InterruptedTurnConfirmer interface {
+	ConfirmInterruptedTurn(context.Context, string, string) (ResumedThread, error)
+}
+
 type HistoryResponder interface {
 	RespondHistory(context.Context, string) (RecoveryResult, error)
 }

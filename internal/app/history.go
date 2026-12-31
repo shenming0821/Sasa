@@ -75,7 +75,7 @@ func projectHistory(cwd, threadID string, turns []agent.HistoryTurn, limit bool)
 			}
 			params, _ := json.Marshal(map[string]any{"threadId": threadID, "turnId": turn.ID, "item": raw})
 			s.apply((agent.Event{Method: "item/completed", Params: params}).ForDisplay(), nil)
-			if turn.Status == "inProgress" {
+			if turn.Status == "inProgress" || turn.Status == "interrupted" {
 				for _, m := range s.Messages {
 					if m.ID == item.ID && m.Tool != nil && m.Tool.Status == "inProgress" {
 						m.Done = false

@@ -46,14 +46,17 @@ type ThreadStatus struct {
 type ResumedThread struct {
 	// BackgroundParentTurnID identifies a completed user turn whose late
 	// background reply was verified during this resume.
-	BackgroundParentTurnID string          `json:"-"`
-	ThreadMeta             ThreadMeta      `json:"thread"`
-	Model                  string          `json:"model"`
-	Cwd                    string          `json:"cwd"`
-	Policy                 json.RawMessage `json:"approvalPolicy"`
-	Sandbox                json.RawMessage `json:"sandbox"`
-	RuntimeVersion         string          `json:"runtimeVersion,omitempty"`
-	CollaborationMode      *struct {
+	BackgroundParentTurnID string `json:"-"`
+	// ConfirmableTurnID identifies an unconfirmed turn whose native history
+	// ended mid-turn and can be settled as interrupted by explicit user choice.
+	ConfirmableTurnID string          `json:"-"`
+	ThreadMeta        ThreadMeta      `json:"thread"`
+	Model             string          `json:"model"`
+	Cwd               string          `json:"cwd"`
+	Policy            json.RawMessage `json:"approvalPolicy"`
+	Sandbox           json.RawMessage `json:"sandbox"`
+	RuntimeVersion    string          `json:"runtimeVersion,omitempty"`
+	CollaborationMode *struct {
 		Mode InteractionMode `json:"mode"`
 	} `json:"collaborationMode,omitempty"`
 }

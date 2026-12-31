@@ -217,6 +217,9 @@ func (a *App) sessionView(c *native.Context) {
 					if a.State.ThreadID != "" && actionButton(c, "重新核验原生会话").Clicked() {
 						a.application().recoverSession(a.session)
 					}
+					if a.confirmableTurnID != "" && actionButton(c, "确认中断并继续").Clicked() {
+						a.application().confirmInterruptedTurn(a.session)
+					}
 					if a.reviewRequired && actionButton(c, "确认历史后继续").Clicked() {
 						a.reviewRequired, a.recoveryBlocked = false, false
 						a.saved.Active = false

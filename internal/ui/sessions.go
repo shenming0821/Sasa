@@ -85,6 +85,7 @@ type session struct {
 	loaded            bool
 	recovering        bool
 	recoveryBlocked   bool
+	confirmableTurnID string
 	historyLoading    bool
 	historyAtTop      bool
 	historyCursor     *string

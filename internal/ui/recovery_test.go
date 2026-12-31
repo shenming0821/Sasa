@@ -20,9 +20,12 @@ import (
 
 type recoveryBackend struct {
 	stubBackend
-	resumed codex.ResumedThread
-	pages   []codex.TurnsPage
-	err     error
+	resumed      codex.ResumedThread
+	pages        []codex.TurnsPage
+	err          error
+	confirmed    []string
+	confirmErr   error
+	afterConfirm string
 }
 
 func (b *recoveryBackend) ResumeThread(context.Context, string) (codex.ResumedThread, error) {
@@ -36,6 +39,19 @@ func (b *recoveryBackend) ListTurns(_ context.Context, _ string, cursor *string)
 }
 func (b *recoveryBackend) ListThreads(context.Context, *string) (codex.ThreadsPage, error) {
 	return codex.ThreadsPage{}, nil
+}
+
+func (b *recoveryBackend) ConfirmInterruptedTurn(_ context.Context, threadID, turnID string) (codex.ResumedThread, error) {
+	if b.confirmErr != nil {
+		return codex.ResumedThread{}, b.confirmErr
+	}
+	b.confirmed = append(b.confirmed, threadID+":"+turnID)
+	if b.afterConfirm != "" {
+		b.pages[0].Data[0].Status = b.afterConfirm
+	}
+	b.resumed.ThreadMeta.Status.Type = "idle"
+	b.resumed.ConfirmableTurnID = ""
+	return b.resumed, nil
 }
 
 func pumpUpdate(t *testing.T, queue <-chan func()) {
@@ -839,5 +855,110 @@ func TestThreadHistorySortsByLastActivityAndSkipsEpoch(t *testing.T) {
 	}
 	if !tt.HasText(time.UnixMilli(older).Local().Format("01-02")) {
 		t.Fatal("older row did not show date", tt.Texts())
+	}
+}
+
+func TestConfirmInterruptedTurnButtonSettlesBlockedClaudeSession(t *testing.T) {
+	store, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Save(storage.Snapshot{Selected: 1, Sessions: []storage.Session{{
+		ID: 1, Agent: agent.Claude, Runtime: "fixture", ThreadID: "native", Cwd: "/first", Draft: "next draft", Active: true, TurnID: "old-turn",
+		TurnTimings: map[string]app.TurnTiming{"old-turn": {Started: time.Now().Add(-time.Minute)}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	b := recoveredBackend("inProgress")
+	b.resumed.ConfirmableTurnID = "old-turn"
+	b.afterConfirm = "interrupted"
+	a := New(stubBackend{}, "test", "", nil)
+	if err := a.RegisterBackend(agent.Claude, "fixture", b); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AttachStore(store); err != nil {
+		t.Fatal(err)
+	}
+	queue := make(chan func(), 16)
+	a.dispatch = func(fn func()) { queue <- fn }
+	s := a.session
+	s.loaded = false
+	a.recoverSession(s)
+	pumpUpdate(t, queue)
+	if !s.recoveryBlocked || s.State.Draft != "next draft" || a.canSend() {
+		t.Fatalf("initial recovery should block unfinished turn and keep draft: %+v", s)
+	}
+	if s.confirmableTurnID != "old-turn" || !strings.Contains(s.State.Notice, "最后一条工具调用未返回结果") {
+		t.Fatalf("confirmable interruption was not explained: id=%q notice=%q", s.confirmableTurnID, s.State.Notice)
+	}
+	tester := native.NewTester(a.view, 1000, 760)
+	if err := tester.Click("重新核验原生会话"); err != nil {
+		t.Fatal(err)
+	}
+	pumpUpdate(t, queue)
+	tester.Frame()
+	if !tester.HasText("确认中断并继续") || !strings.Contains(s.State.Notice, "请确认其是否已生效后点击") {
+		t.Fatalf("recheck did not offer interruption confirmation: notice=%q texts=%v", s.State.Notice, tester.Texts())
+	}
+
+	// Confirm button must not auto-replay the old prompt or lose the draft.
+	beforeConfirmed := len(b.confirmed)
+	if err := tester.Click("确认中断并继续"); err != nil {
+		t.Fatal(err)
+	}
+	if s.confirmableTurnID != "" || !s.recovering {
+		t.Fatal("confirmation click did not clear confirmable action and start recovery")
+	}
+	pumpUpdate(t, queue)
+	pumpUpdate(t, queue)
+	tester.Frame()
+	if len(b.confirmed) != beforeConfirmed+1 || b.confirmed[len(b.confirmed)-1] != "native:old-turn" {
+		t.Fatalf("unexpected backend confirmations: %v", b.confirmed)
+	}
+	if s.recoveryBlocked || !s.loaded || !a.canSend() || s.State.Draft != "next draft" || s.saved.Active || s.State.Phase != "已中断" {
+		t.Fatalf("draft/phase/active mismatch after confirmation: draft=%q active=%v phase=%q canSend=%v", s.State.Draft, s.saved.Active, s.State.Phase, a.canSend())
+	}
+	if timing := s.saved.TurnTimings["old-turn"]; timing.Finished.IsZero() {
+		t.Fatal("interrupted turn timing was left unfinished")
+	}
+	tester.Frame()
+	if tester.HasText("确认中断并继续") || tester.HasText("重新核验原生会话") {
+		t.Fatal("recovery buttons remained after confirmed interruption")
+	}
+	snapshot, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Sessions[0].Active {
+		t.Fatal("SQLite snapshot still marked session active")
+	}
+}
+
+func TestConfirmInterruptedTurnFailureKeepsSessionBlocked(t *testing.T) {
+	b := recoveredBackend("inProgress")
+	b.resumed.ConfirmableTurnID = "old-turn"
+	b.confirmErr = errors.New("Claude 原生记录已变化")
+	a := New(stubBackend{}, "test", "/first", nil)
+	if err := a.RegisterBackend(agent.Claude, "fixture", b); err != nil {
+		t.Fatal(err)
+	}
+	a.kind, a.runtimeKey, a.State.Agent = agent.Claude, "fixture", agent.Claude
+	a.State.ThreadID, a.loaded, a.recoveryBlocked = "native", true, true
+	a.confirmableTurnID = "old-turn"
+	a.saved.Active, a.saved.TurnID = true, "old-turn"
+	queue := make(chan func(), 8)
+	a.dispatch = func(fn func()) { queue <- fn }
+	tester := native.NewTester(a.view, 1000, 760)
+	if err := tester.Click("确认中断并继续"); err != nil {
+		t.Fatal(err)
+	}
+	pumpUpdate(t, queue)
+	tester.Frame()
+	if !a.recoveryBlocked || a.canSend() || a.saved.Active != true || !strings.Contains(a.State.Notice, "确认中断失败") {
+		t.Fatalf("failed confirmation unlocked session: blocked=%v notice=%q", a.recoveryBlocked, a.State.Notice)
+	}
+	if _, visible := tester.Find("确认中断并继续"); visible {
+		t.Fatal("confirm button remained after backend rejected confirmation; recheck is required first")
 	}
 }

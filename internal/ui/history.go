@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -44,6 +45,7 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 		s.State.Notice = "正在核验原生会话…"
 	}
 	s.recovering, s.recoveryBlocked = true, true
+	s.confirmableTurnID = ""
 	s.cancelHistoryLoad()
 	s.resetConversationIndex()
 	s.historyOverflow = false
@@ -222,7 +224,16 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			if s.recoveryBlocked {
 				s.State.Phase = "旧任务待核验"
 				s.State.Notice = "已恢复历史，旧任务尚未确认结束，暂时无法发送。"
-				if rechecking {
+				s.confirmableTurnID = resumed.ConfirmableTurnID
+				if s.confirmableTurnID != "" && (s.reviewRequired || s.historyOverflow || unconfirmed || occupied || s.writerOccupied) {
+					s.confirmableTurnID = ""
+				}
+				if s.confirmableTurnID != "" {
+					s.State.Notice = "最后一条工具调用未返回结果，执行结果未知。请先检查该操作是否已生效，确认中断后可继续发送（不会重发上次请求）。"
+					if rechecking {
+						s.State.Notice = "核验完成：最后一条工具调用仍未返回结果。请确认其是否已生效后点击“确认中断并继续”，或稍后重新核验。"
+					}
+				} else if rechecking {
 					s.State.Notice = "核验完成，旧任务仍未确认结束。请稍后重新核验。"
 				}
 			}
@@ -260,6 +271,58 @@ func (a *App) loadSessionHistory(s *session, fork *agent.ResumedThread) {
 			if s.restoreOffset && !s.hasSavedAnchor() && s.hasOlderHistory() {
 				bound.loadOlder()
 			}
+		})
+	}()
+}
+
+func (a *App) confirmInterruptedTurn(s *session) {
+	bound := a.forSession(s)
+	confirmer, ok := bound.sessionBackend().(agent.InterruptedTurnConfirmer)
+	if !ok || !s.recoveryBlocked || s.recovering || s.releasing || s.writerOccupied || s.confirmableTurnID == "" {
+		return
+	}
+	threadID, turnID := s.State.ThreadID, s.confirmableTurnID
+	if threadID == "" {
+		return
+	}
+	s.confirmableTurnID = ""
+	s.recovering, s.recoveryBlocked = true, true
+	s.cancelHistoryLoad()
+	s.State.Notice = "正在确认旧任务中断…"
+	s.State.Error = ""
+	go func() {
+		ctx, cancel := agent.RequestContext()
+		defer cancel()
+		_, err := confirmer.ConfirmInterruptedTurn(ctx, threadID, turnID)
+		bound.update(func() {
+			if s.State.ThreadID != threadID {
+				return
+			}
+			s.recovering = false
+			if err != nil {
+				s.recoveryBlocked = true
+				s.State.Phase = "旧任务待核验"
+				s.State.Notice = "确认中断失败：" + err.Error()
+				return
+			}
+			finishedAt := time.Now()
+			s.recoveryBlocked, s.reviewRequired = false, false
+			s.saved.Active = false
+			timings := maps.Clone(s.saved.TurnTimings)
+			if timing, exists := timings[turnID]; exists && timing.Finished.IsZero() {
+				timing.Finished = finishedAt
+				timings[turnID] = timing
+				s.saved.TurnTimings = timings
+			}
+			for _, m := range s.State.Messages {
+				if m.TurnID == turnID && m.Timing != nil && m.Timing.Finished.IsZero() {
+					m.Timing.Finished = finishedAt
+				}
+			}
+			if err := a.persist(); err != nil {
+				s.State.Error = "中断状态已确认，但保存会话状态失败：" + err.Error()
+			}
+			a.loadSessionHistory(s, nil)
 		})
 	}()
 }
